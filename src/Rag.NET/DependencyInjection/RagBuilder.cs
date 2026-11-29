@@ -347,10 +347,21 @@ public sealed class RagBuilder(IServiceCollection services) : IRagBuilder
     /// <remarks>
     /// Requires <c>IChatClient</c> to be registered in DI.
     /// When <paramref name="schema"/> is provided, extraction is constrained to the listed fields.
+    /// The model never writes a key in <see cref="ReservedMetadataKeys.All"/>, and never replaces a
+    /// key the host's tags or the framework already set: it reads untrusted document text.
     /// </remarks>
     /// <param name="schema">Optional list of fields to extract. When null, the LLM extracts freely.</param>
+    /// <exception cref="ArgumentException"><paramref name="schema"/> names a reserved metadata key.</exception>
     public RagBuilder UseLlmMetadataExtraction(IReadOnlyList<AttributeInfo>? schema = null)
     {
+        if (schema?.FirstOrDefault(a => ReservedMetadataKeys.IsReserved(a.Name)) is { } reserved)
+        {
+            throw new ArgumentException(
+                $"The metadata extraction schema names '{reserved.Name}', a reserved key the framework writes itself. " +
+                "Extracted values never replace it, so remove it from the schema.",
+                nameof(schema));
+        }
+
         Services.AddSingleton(new LlmMetadataExtractionOptions { Schema = schema });
         return this;
     }

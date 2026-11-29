@@ -54,6 +54,9 @@ internal static partial class RagPipelineLog
     [LoggerMessage(EventId = 526312510, EventName = "metadata_extraction_completed", Level = LogLevel.Debug, Message = "LLM metadata extraction produced {TagCount} tag(s) for chunk {ChunkIndex}")]
     internal static partial void MetadataExtractionCompleted(ILogger logger, int tagCount, int chunkIndex);
 
+    [LoggerMessage(EventId = 1251969073, EventName = "metadata_extraction_reserved_key_dropped", Level = LogLevel.Warning, Message = "LLM metadata extraction returned the reserved key {Key} for chunk {ChunkIndex}; dropped, because the framework owns it")]
+    internal static partial void MetadataExtractionReservedKeyDropped(ILogger logger, string key, int chunkIndex);
+
     [LoggerMessage(EventId = 1251969072, EventName = "metadata_extraction_failed", Level = LogLevel.Warning, Message = "LLM metadata extraction failed for chunk {ChunkIndex}, skipping: {Error}")]
     internal static partial void MetadataExtractionFailed(ILogger logger, int chunkIndex, string error);
 

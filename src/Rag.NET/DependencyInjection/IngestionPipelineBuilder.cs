@@ -13,8 +13,10 @@ public sealed class IngestionPipelineBuilder
         typeof(OverwriteBehavior),
         typeof(ParseBehavior),
         typeof(ChunkingBehavior),
-        typeof(LlmMetadataExtractionBehavior),
+        // After MetadataBehavior, so the host's tags and the framework's keys are already on the
+        // chunk and the model's TryAdd cannot shadow them: the model reads untrusted text.
         typeof(MetadataBehavior),
+        typeof(LlmMetadataExtractionBehavior),
         typeof(TagIngestionBehavior),
         typeof(ChunkSanitiserBehavior),
         typeof(ParentDocumentIngestionBehavior),

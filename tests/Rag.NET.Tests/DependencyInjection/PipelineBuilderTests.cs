@@ -42,8 +42,8 @@ public class PipelineBuilderTests
         Assert.DoesNotContain(typeof(EmbeddingBehavior), types);
         Assert.Contains(typeof(NoOpIngestionBehavior), types);
         Assert.Equal(11, types.Count); // count unchanged
-        // Pipeline order (0-based): Overwrite=0, Parse=1, Chunking=2, LlmMetadataExtraction=3,
-        // Metadata=4, TagIngestion=5, ChunkSanitiser=6, ParentDoc=7, Embedding=8,
+        // Pipeline order (0-based): Overwrite=0, Parse=1, Chunking=2, Metadata=3,
+        // LlmMetadataExtraction=4, TagIngestion=5, ChunkSanitiser=6, ParentDoc=7, Embedding=8,
         // SparseEmbedding=9, Storage=10
         var embeddingIdx = 8;
         Assert.Equal(typeof(NoOpIngestionBehavior), types.ToList()[embeddingIdx]);

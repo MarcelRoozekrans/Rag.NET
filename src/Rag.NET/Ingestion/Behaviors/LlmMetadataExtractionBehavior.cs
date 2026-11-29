@@ -34,6 +34,16 @@ public sealed class LlmMetadataExtractionBehavior : IIngestionBehavior
                 var tags = result.Value;
                 foreach (var (key, value) in tags)
                 {
+                    // The model reads untrusted document text, so it never writes a key the
+                    // framework owns: an injected allowed_roles or trust_level would otherwise
+                    // decide what the retrieval guards let through.
+                    if (ReservedMetadataKeys.IsReserved(key))
+                    {
+                        RagPipelineLog.MetadataExtractionReservedKeyDropped(
+                            (ILogger?)Logger ?? NullLogger.Instance, key, chunkIndex);
+                        continue;
+                    }
+
                     if (IsKeyAllowed(key))
                         ctx.Chunks[i].Metadata.TryAdd(key, value);
                 }
