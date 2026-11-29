@@ -1,29 +1,28 @@
 # Session State
 
-**Last updated:** 2026-11-29. **Next:** migrate GitVersion to v7 for #1066, on a new branch from main.
+**Last updated:** 2026-11-29. **Next:** none queued. Release PR #1116 (2.0.3) and #1090
+(Npgsql 11) wait for the operator.
 
-**Handoff, 2026-11-29, after #1110.**
-- **Merged today:** #1115 (closes #1110) as d93e7e3a, #1063 (Testcontainers 4.17.0) as 4f054460,
-  and #1109 (LLM-extracted metadata could set reserved keys) as 6e1a9910. Release PR **#1116**
-  (2.0.3) lists #1109 under Bug Fixes. Merging it is the operator's call.
+**Handoff, 2026-11-29, after #1118.**
+- **#1118 merged** as 318688fb and closed Renovate's #1066. GitVersion is now 7.0.1. `GitVersion.yml`
+  uses the v7 `calculation:` structure, migrated by hand with every comment kept, and the CLI syntax
+  is `--output json` / `--show-variable SemVer` everywhere. v6 and v7 derived the same SemVer on
+  main, on a branch, and on a detached `v2.0.2` checkout, which gave exactly `2.0.2`.
+  **Still unproven:** a real `publish-nuget` run under v7. Watch the first release after
+  #1116 merges: it must derive exactly X.Y.Z on the tag.
+- AGENTS.md's `pack-validate` block now has the API baseline lookup. Without it, a local run fails
+  `EveryProducedPackageWasValidatedOrIsUnpublished`. The lookup warns about the stale 1.x
+  `CompatibilitySuppressions` files; #1082 tracks that.
+- **Merged earlier today:** #1115 (closes #1110) as d93e7e3a, #1063 (Testcontainers 4.17.0) as
+  4f054460, and #1109 (LLM-extracted metadata could set reserved keys) as 6e1a9910. Release PR
+  **#1116** (2.0.3) lists #1109 under Bug Fixes. Merging it is the operator's call.
 - **#1110 as built:** test images are `ContainerImage` items in `Directory.Packages.props` with tag
   plus digest, read through `ContainerImages.For`. Renovate has a regex custom manager for them,
   plus a `timestamp-optional` rule for registries other than Docker Hub, which give no release
   timestamps. The Docker tier runs with `--hangdump --hangdump-timeout 10m`, its step has
   `timeout-minutes: 25`, and dumps upload as `hang-dumps`.
-- **release-please failed once** on 4f054460: GitHub returned an HTML page instead of an API
-  response. The next run on 6e1a9910 passed and opened #1116. Nothing is lost.
 - **#1090 (Npgsql 11):** green, but it raises the dependency floor of the shipped
   `Rag.NET.VectorStores.PgVector` across a major. This is the operator's call, not a merge on green.
-- **#1066 (GitVersion 7), next:** the diagnosis is a comment on the PR. v7 needs `--output json` in
-  place of `/output json`, and `--show-variable SemVer` in place of `/showvariable SemVer`.
-  `GitVersion.yml` needs a hand migration to the v7 `calculation:` structure, because
-  `config migrate` drops every comment. On 2026-11-29 the migrated config derived the same SemVer
-  on a branch. The migration also touches both derive steps in `ci.yml`, `WorkflowWiringTests.cs`
-  and `ProducedPackageTests.cs` in PackageValidation, AGENTS.md and `docs/reference/ci.md`.
-  Check that a detached checkout of a release tag still derives exactly X.Y.Z; that is the
-  `unknown` branch rule. Run PackageValidation after a pack with the derived version. Then either
-  push to Renovate's branch `renovate/gitversion.tool-7.x`, or open a fresh PR that closes #1066.
 - **Permission classifier:** in this session it denied `gh pr merge --admin` on a Renovate PR,
   even after the operator's go-ahead, and once denied `gh pr update-branch`. A plain merge of an
   approved PR went through.
