@@ -17,8 +17,14 @@ public sealed class BodyReadTimeoutTests
     private static readonly TimeSpan s_clientTimeout = TimeSpan.FromMilliseconds(300);
     private static readonly TimeSpan s_callerDeadline = TimeSpan.FromSeconds(20);
 
-    private static HttpClient ClientFor(HttpMessageHandler? handler = null) =>
-        new(handler ?? new SocketsHttpHandler()) { Timeout = s_clientTimeout };
+    // The crawl shares one client timeout between the stalled page and the healthy ones, so the
+    // healthy pages must also finish inside it. 300 ms did not hold on a cold net10.0 Windows
+    // runner: the root page itself timed out and was reported in place of the stalled one.
+    // Still four times shorter than the caller deadline, so a timeout cannot pass as the caller.
+    private static readonly TimeSpan s_crawlClientTimeout = TimeSpan.FromSeconds(5);
+
+    private static HttpClient ClientFor(HttpMessageHandler? handler = null, TimeSpan? timeout = null) =>
+        new(handler ?? new SocketsHttpHandler()) { Timeout = timeout ?? s_clientTimeout };
 
     [Fact]
     public async Task FullRead_OfAStalledBody_TimesOutAsATimeout()
@@ -97,7 +103,7 @@ public sealed class BodyReadTimeoutTests
         });
 
         var entries = await new WebCrawlerDataProvider(
-                "https://example.com/", ClientFor(handler), new WebCrawlerOptions { RespectRobotsTxt = false })
+                "https://example.com/", ClientFor(handler, s_crawlClientTimeout), new WebCrawlerOptions { RespectRobotsTxt = false })
             .GetFilesAsync(caller.Token)
             .ToListAsync(caller.Token);
 
