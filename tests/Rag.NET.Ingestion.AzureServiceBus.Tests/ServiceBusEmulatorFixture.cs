@@ -127,7 +127,7 @@ public sealed class ServiceBusEmulatorFixture : IAsyncLifetime
             .WithEnvironment("MSSQL_SA_PASSWORD", SaPassword)
             .WithResourceMapping(
                 Encoding.UTF8.GetBytes(ConfigJson),
-                "/ServiceBus_Emulator/ConfigFiles/Config.json")
+                FilePath.Of("/ServiceBus_Emulator/ConfigFiles/Config.json"))
             .WithWaitStrategy(Wait.ForUnixContainer()
                 .UntilMessageIsLogged("Emulator Service is Successfully Up"))
             .Build();
