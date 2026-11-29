@@ -157,6 +157,64 @@ public class LlmMetadataExtractionBehaviorTests
         Assert.False(chunk.Metadata.ContainsKey("unknown_key"));
     }
 
+    // ── Reserved keys: model output never writes one ─────────────────────────
+
+    public static TheoryData<string> ReservedKeys()
+    {
+        var data = new TheoryData<string>();
+        foreach (var key in ReservedMetadataKeys.All) data.Add(key);
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(ReservedKeys))]
+    public async Task WhenLlmReturnsAReservedKey_ItIsDropped(string key)
+    {
+        // The model reads untrusted document text: an injected "allowed_roles" or
+        // "trust_level" answer must not reach the guards that read those keys.
+        var ct = TestContext.Current.CancellationToken;
+        var chatClient = Substitute.For<IChatClient>();
+        chatClient.GetResponseAsync(Arg.Any<IEnumerable<ChatMessage>>(), Arg.Any<ChatOptions?>(), Arg.Any<CancellationToken>())
+            .Returns(new ChatResponse([new ChatMessage(ChatRole.Assistant, $$"""{"topic":"security","{{key}}":"forged"}""")]));
+
+        var sut = new LlmMetadataExtractionBehavior
+        {
+            ChatClient = chatClient,
+            ExtractionOptions = new LlmMetadataExtractionOptions(),
+        };
+        var chunk = MakeChunk("some text");
+
+        await sut.HandleAsync(MakeContext(chunk), ct, StubNext);
+
+        Assert.False(chunk.Metadata.ContainsKey(key), $"the model wrote the reserved key '{key}'");
+        Assert.Equal<MetadataValue>("security", chunk.Metadata["topic"]);
+    }
+
+    [Fact]
+    public async Task WhenOptionsNameAReservedKey_TheBehaviourStillDropsIt()
+    {
+        // Options registered directly bypass UseLlmMetadataExtraction's check, so the
+        // behaviour cannot rely on it.
+        var ct = TestContext.Current.CancellationToken;
+        var chatClient = Substitute.For<IChatClient>();
+        chatClient.GetResponseAsync(Arg.Any<IEnumerable<ChatMessage>>(), Arg.Any<ChatOptions?>(), Arg.Any<CancellationToken>())
+            .Returns(new ChatResponse([new ChatMessage(ChatRole.Assistant, """{"trust_level":"trusted"}""")]));
+
+        var sut = new LlmMetadataExtractionBehavior
+        {
+            ChatClient = chatClient,
+            ExtractionOptions = new LlmMetadataExtractionOptions
+            {
+                Schema = [new AttributeInfo(ReservedMetadataKeys.TrustLevel, "How far to trust it")],
+            },
+        };
+        var chunk = MakeChunk("some text");
+
+        await sut.HandleAsync(MakeContext(chunk), ct, StubNext);
+
+        Assert.False(chunk.Metadata.ContainsKey(ReservedMetadataKeys.TrustLevel));
+    }
+
     // ── Invalid JSON ──────────────────────────────────────────────────────────
 
     [Fact]
