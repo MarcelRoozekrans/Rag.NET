@@ -6,6 +6,7 @@ using DotNet.Testcontainers.Builders;
 using DotNet.Testcontainers.Containers;
 using Rag.NET.Models;
 using Rag.NET.Models.Options;
+using Rag.NET.Testing;
 using Xunit;
 
 namespace Rag.NET.AzureAISearch.Tests;
@@ -17,7 +18,7 @@ namespace Rag.NET.AzureAISearch.Tests;
 [Collection("AzureAISearch")]
 public class AzureAISearchSemanticConfigurationTests : IAsyncLifetime
 {
-    private readonly IContainer _simulator = new ContainerBuilder("ghcr.io/ellerbach/azure-ai-search-simulator:latest")
+    private readonly IContainer _simulator = new ContainerBuilder(ContainerImages.For("ghcr.io/ellerbach/azure-ai-search-simulator"))
         .WithPortBinding(8080, true)
         .WithPortBinding(8443, true)
         .WithWaitStrategy(Wait.ForUnixContainer().UntilMessageIsLogged("Now listening on:"))

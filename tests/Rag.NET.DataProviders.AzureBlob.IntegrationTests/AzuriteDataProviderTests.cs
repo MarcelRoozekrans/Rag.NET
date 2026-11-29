@@ -2,6 +2,7 @@ using Azure.Storage.Blobs;
 using DotNet.Testcontainers.Builders;
 using DotNet.Testcontainers.Containers;
 using Rag.NET.DataProviders.AzureBlob;
+using Rag.NET.Testing;
 using Xunit;
 
 namespace Rag.NET.DataProviders.AzureBlob.IntegrationTests;
@@ -43,7 +44,7 @@ public sealed class AzuriteDataProviderTests : IAsyncLifetime
     private const string AccountKey =
         "Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==";
 
-    private readonly IContainer _azurite = new ContainerBuilder("mcr.microsoft.com/azure-storage/azurite:latest")
+    private readonly IContainer _azurite = new ContainerBuilder(ContainerImages.For("mcr.microsoft.com/azure-storage/azurite"))
         .WithPortBinding(10000, true)
         .WithCommand("azurite-blob", "--blobHost", "0.0.0.0", "--skipApiVersionCheck")
         .WithWaitStrategy(Wait.ForUnixContainer().UntilMessageIsLogged("Blob service successfully listens"))

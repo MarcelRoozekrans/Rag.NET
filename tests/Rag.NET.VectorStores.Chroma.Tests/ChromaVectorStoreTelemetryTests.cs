@@ -3,6 +3,7 @@ using DotNet.Testcontainers.Builders;
 using DotNet.Testcontainers.Containers;
 using Rag.NET.Models;
 using Rag.NET.Models.Options;
+using Rag.NET.Testing;
 using Xunit;
 
 namespace Rag.NET.Chroma.Tests;
@@ -10,7 +11,7 @@ namespace Rag.NET.Chroma.Tests;
 [Collection("Telemetry")]
 public class ChromaVectorStoreTelemetryTests : IAsyncLifetime
 {
-    private readonly IContainer _chroma = new ContainerBuilder("chromadb/chroma:latest")
+    private readonly IContainer _chroma = new ContainerBuilder(ContainerImages.For("chromadb/chroma"))
         .WithPortBinding(8000, true)
         .WithWaitStrategy(Wait.ForUnixContainer()
             .UntilHttpRequestIsSucceeded(request => request.ForPort(8000).ForPath("/api/v2/heartbeat")))

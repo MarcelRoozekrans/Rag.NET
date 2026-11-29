@@ -30,4 +30,11 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Testing.Extensions.CodeCoverage" />
   </ItemGroup>
+
+  <!-- Hang dumps for the Microsoft.Testing.Platform runner. ci.yml passes the hang dump options to
+       the Docker tier, so a stalled suite fails with the tests still running named instead of
+       using up the job timeout (#1110). Every test project gets it, so any tier can opt in. -->
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Testing.Extensions.HangDump" />
+  </ItemGroup>
 </Project>

@@ -1,5 +1,6 @@
 using DotNet.Testcontainers.Builders;
 using DotNet.Testcontainers.Containers;
+using Rag.NET.Testing;
 using Xunit;
 
 namespace Rag.NET.Pinecone.Tests;
@@ -98,7 +99,7 @@ public sealed class PineconeContainerFixture : IAsyncLifetime
 
     private static IContainer BuildContainer()
     {
-        var builder = new ContainerBuilder("ghcr.io/pinecone-io/pinecone-local:latest")
+        var builder = new ContainerBuilder(ContainerImages.For("ghcr.io/pinecone-io/pinecone-local"))
             .WithEnvironment("PORT", ControlPlanePort.ToString(System.Globalization.CultureInfo.InvariantCulture))
             .WithEnvironment("PINECONE_HOST", "localhost")
             .WithWaitStrategy(Wait.ForUnixContainer()

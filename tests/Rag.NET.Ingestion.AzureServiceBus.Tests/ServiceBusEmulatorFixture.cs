@@ -2,6 +2,7 @@ using System.Text;
 using DotNet.Testcontainers.Builders;
 using DotNet.Testcontainers.Containers;
 using DotNet.Testcontainers.Networks;
+using Rag.NET.Testing;
 using Xunit;
 
 namespace Rag.NET.Ingestion.AzureServiceBus.Tests;
@@ -108,7 +109,7 @@ public sealed class ServiceBusEmulatorFixture : IAsyncLifetime
         var ct = TestContext.Current.CancellationToken;
         await _network.CreateAsync(ct);
 
-        _sql = new ContainerBuilder("mcr.microsoft.com/azure-sql-edge:latest")
+        _sql = new ContainerBuilder(ContainerImages.For("mcr.microsoft.com/azure-sql-edge"))
             .WithNetwork(_network)
             .WithNetworkAliases(SqlAlias)
             .WithEnvironment("ACCEPT_EULA", "Y")
@@ -118,7 +119,7 @@ public sealed class ServiceBusEmulatorFixture : IAsyncLifetime
             .Build();
         await _sql.StartAsync(ct);
 
-        _emulator = new ContainerBuilder("mcr.microsoft.com/azure-messaging/servicebus-emulator:latest")
+        _emulator = new ContainerBuilder(ContainerImages.For("mcr.microsoft.com/azure-messaging/servicebus-emulator"))
             .WithNetwork(_network)
             .WithPortBinding(AmqpPort, true)
             .WithEnvironment("ACCEPT_EULA", "Y")
