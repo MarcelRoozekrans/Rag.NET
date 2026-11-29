@@ -226,6 +226,10 @@ jobs:
       - name: Test (Docker tier)
         # Linux-only: Testcontainers uses Linux images. See the job-level comment.
         if: matrix.os == 'ubuntu-latest'
+        # Ends the step before the 45-minute job limit, so a hang that starts late, or several in a
+        # row, still leaves time for the hang dump upload below. A cancelled job runs no failure()
+        # step. The tier takes about 9 minutes on main.
+        timeout-minutes: 25
         # MSBuild reads the variable as the TestingPlatformCommandLineArguments property, which
         # dotnet test hands to every test app: one Cobertura file per project lands next to its
         # failure log under bin/Release, and Codecov merges them.

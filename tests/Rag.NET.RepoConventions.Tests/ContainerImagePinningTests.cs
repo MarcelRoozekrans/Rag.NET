@@ -172,6 +172,39 @@ public sealed partial class ContainerImagePinningTests
         }
     }
 
+    /// <summary>
+    /// Renovate reads release timestamps from Docker Hub only, and its default minimumReleaseAgeBehaviour
+    /// holds an update without one forever. A pin on any other registry must therefore be covered
+    /// by a rule that sets timestamp-optional, or it never moves.
+    /// </summary>
+    [Fact]
+    public void RenovateCanMoveEveryPinOffDockerHub()
+    {
+        using var renovate = JsonDocument.Parse(File.ReadAllText(Path.Combine(TestProject.FindRepositoryRoot(), "renovate.json")));
+        var optionalPrefixes = renovate.RootElement.GetProperty("packageRules").EnumerateArray()
+            .Where(static rule =>
+                rule.TryGetProperty("minimumReleaseAgeBehaviour", out var behaviour) &&
+                string.Equals(behaviour.GetString(), "timestamp-optional", StringComparison.Ordinal) &&
+                rule.TryGetProperty("matchDepNames", out _))
+            .SelectMany(static rule => rule.GetProperty("matchDepNames").EnumerateArray())
+            .Select(static name => name.GetString()!)
+            .Where(static name => name.EndsWith("/**", StringComparison.Ordinal))
+            .Select(static name => name[..^2])
+            .ToList();
+
+        var offenders = LoadPins()
+            .Select(static pin => pin.Repository)
+            .Where(static repository => repository.Split('/')[0].Contains('.', StringComparison.Ordinal))
+            .Where(repository => !optionalPrefixes.Any(prefix => repository.StartsWith(prefix, StringComparison.Ordinal)))
+            .ToList();
+
+        Assert.True(
+            offenders.Count == 0,
+            "These pins are on a registry Renovate gets no release timestamp from, and no packageRule " +
+            "sets minimumReleaseAgeBehaviour to timestamp-optional for them, so Renovate would never " +
+            "raise their updates:\n" + string.Join('\n', offenders));
+    }
+
     [Fact]
     public void TheDockerTierDumpsAndStopsAHungSuite()
     {
