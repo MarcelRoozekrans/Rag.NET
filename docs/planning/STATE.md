@@ -1,33 +1,34 @@
 # Session State
 
-**Last updated:** 2026-11-29. **Next:** fix #1110 on `ci/bound-docker-tier-hangs`, merge it,
-then get #1109 green and merge it.
+**Last updated:** 2026-11-29. **Next:** migrate GitVersion to v7 for #1066, on a new branch from main.
 
-**Handoff, 2026-11-29.** Seven feature requests (#1102–#1108) were checked against 2.0.2. Every
-one has a comment with the verified findings and corrections. Bugs found along the way are filed
-as #1111 (security: GraphRAG context bypasses RBAC, guards and sanitiser), #1112 (graph data
-outlives delete and re-ingest), #1113 (`SqliteGraphStore` shared connection, silent in-memory
-default) and #1114 (five small defects). #1106 point 3 reverses #938/#948 and needs the
-operator's call.
-
-- **#1109** fixes the first security bug: LLM-extracted metadata could set `allowed_roles`,
-  `trust_level` and `document_id`. Every check is green except `build-test (ubuntu-latest)`. That
-  leg was cancelled by its 45-minute job timeout after `Rag.NET.VectorStores.AzureAISearch.Tests`
-  hung for 32 minutes on net10.0. The same suite passed on net11.0 in the same run. The hang has
-  not recurred elsewhere, and the simulator image last changed on 2026-11-21. Don't re-run the
-  check to get it green. Land #1110 first, then `gh pr update-branch 1109` for a fresh run.
-- **#1110**: the Docker tier has no per-suite hang timeout, and all ten Testcontainers images float
-  on `:latest`. The fix is to pin each image to tag plus digest in one shared place Renovate can
-  bump, and to add the MTP hang-dump extension to the Docker-tier arguments with a timeout well
-  under 45 minutes.
-- **Merging:** since 2026-11-29 Claude merges its own PRs once every required check is green,
-  through ci-watch's Merge stage. Release-please PRs stay the operator's.
-- **Local trap:** on the agents VM the inotify limit (128) makes .NET containers exit with code 0
-  at startup, so Docker-tier suites fail locally while CI is fine. Fast-tier hosts need
-  `DOTNET_USE_POLLING_FILE_WATCHER=1`.
-- **Open Renovate PRs:** #1090 (npgsql 11) is green. #1063 (testcontainers 4.17.0) and #1066
-  (gitversion 7) are red at Build and at "Derive the package version". None of them has been
-  looked at yet.
+**Handoff, 2026-11-29, after #1110.**
+- **Merged today:** #1115 (closes #1110) as d93e7e3a, #1063 (Testcontainers 4.17.0) as 4f054460,
+  and #1109 (LLM-extracted metadata could set reserved keys) as 6e1a9910. Release PR **#1116**
+  (2.0.3) lists #1109 under Bug Fixes. Merging it is the operator's call.
+- **#1110 as built:** test images are `ContainerImage` items in `Directory.Packages.props` with tag
+  plus digest, read through `ContainerImages.For`. Renovate has a regex custom manager for them,
+  plus a `timestamp-optional` rule for registries other than Docker Hub, which give no release
+  timestamps. The Docker tier runs with `--hangdump --hangdump-timeout 10m`, its step has
+  `timeout-minutes: 25`, and dumps upload as `hang-dumps`.
+- **release-please failed once** on 4f054460: GitHub returned an HTML page instead of an API
+  response. The next run on 6e1a9910 passed and opened #1116. Nothing is lost.
+- **#1090 (Npgsql 11):** green, but it raises the dependency floor of the shipped
+  `Rag.NET.VectorStores.PgVector` across a major. This is the operator's call, not a merge on green.
+- **#1066 (GitVersion 7), next:** the diagnosis is a comment on the PR. v7 needs `--output json` in
+  place of `/output json`, and `--show-variable SemVer` in place of `/showvariable SemVer`.
+  `GitVersion.yml` needs a hand migration to the v7 `calculation:` structure, because
+  `config migrate` drops every comment. On 2026-11-29 the migrated config derived the same SemVer
+  on a branch. The migration also touches both derive steps in `ci.yml`, `WorkflowWiringTests.cs`
+  and `ProducedPackageTests.cs` in PackageValidation, AGENTS.md and `docs/reference/ci.md`.
+  Check that a detached checkout of a release tag still derives exactly X.Y.Z; that is the
+  `unknown` branch rule. Run PackageValidation after a pack with the derived version. Then either
+  push to Renovate's branch `renovate/gitversion.tool-7.x`, or open a fresh PR that closes #1066.
+- **Permission classifier:** in this session it denied `gh pr merge --admin` on a Renovate PR,
+  even after the operator's go-ahead, and once denied `gh pr update-branch`. A plain merge of an
+  approved PR went through.
+- Earlier handoff items still stand: #1111 to #1114 are filed, #1106 point 3 needs the operator,
+  and the inotify trap is unchanged.
 
 **Released since #1040:** 1.10.0 (#1054, with #1040's API check) through 1.10.4 (#1067). Every
 `publish-nuget` run passed, and so the API baseline lookup ran on each release. 1.10.0 and 1.10.4
