@@ -57,9 +57,15 @@ CI job `pack-validate` on ubuntu-latest, which also pushes the packages to a loc
 
 ```bash
 dotnet tool restore
-VERSION=$(dotnet dotnet-gitversion /output json | jq -r '.SemVer')
-rm -rf artifacts/packages
-dotnet pack Rag.NET.slnx -c Release -o artifacts/packages -p:Version="$VERSION"
+VERSION=$(dotnet dotnet-gitversion --output json | jq -r '.SemVer')
+rm -rf artifacts && mkdir -p artifacts
+# the API baselines from nuget.org; pack fails with MSB4019 without this file
+for project in src/*/*.csproj; do
+  dotnet msbuild "$project" -getProperty:IsPackable -getProperty:PackageId
+done | jq -r '.Properties | select((.IsPackable | ascii_downcase) == "true") | .PackageId' |
+  bash .github/scripts/package-baselines.sh "$VERSION" "$PWD/artifacts/package-baselines.props" src
+dotnet pack Rag.NET.slnx -c Release -o artifacts/packages -p:Version="$VERSION" \
+  -p:RagNetPackageBaselines="$PWD/artifacts/package-baselines.props"
 dotnet test tests/Rag.NET.PackageValidation.Tests -c Release --verbosity normal
 ```
 

@@ -143,7 +143,7 @@ public sealed class WorkflowWiringTests
         // .config/dotnet-tools.json), JSON output, jq — the house convention.
         Assert.Equal(
             2,
-            CountOf(commands, "version=$(dotnet dotnet-gitversion /output json | jq -r '.SemVer')"));
+            CountOf(commands, "version=$(dotnet dotnet-gitversion --output json | jq -r '.SemVer')"));
 
         // The guard that makes an empty derivation loud. `-p:Version=` with an empty value
         // packs 1.0.0 without a word, which is the exact silence the derive step exists to end.

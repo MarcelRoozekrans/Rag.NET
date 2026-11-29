@@ -1086,7 +1086,7 @@ Until Phase 4.1 every package packed as **1.0.0** — the SDK default, chosen by
 version is now **derived from git history by GitVersion**, the house convention
 (`MarcelRoozekrans/AdoNet.Async`): `GitVersion.yml` is the configuration, the tool is pinned in
 `.config/dotnet-tools.json`, and the output is parsed with `jq`. Both packing jobs consume it —
-a derive step runs `dotnet dotnet-gitversion /output json | jq -r '.SemVer'`, fails loudly when
+a derive step runs `dotnet dotnet-gitversion --output json | jq -r '.SemVer'`, fails loudly when
 the result is not a version (because `-p:Version=` with an empty value packs 1.0.0 again,
 silently), and hands it to the pack command.
 

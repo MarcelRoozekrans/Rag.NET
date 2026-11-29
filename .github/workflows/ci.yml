@@ -408,7 +408,7 @@ jobs:
         shell: bash
         run: |
           dotnet tool restore
-          version=$(dotnet dotnet-gitversion /output json | jq -r '.SemVer')
+          version=$(dotnet dotnet-gitversion --output json | jq -r '.SemVer')
           if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]]; then
             echo "::error::GitVersion produced '$version', which is not a version. Packing would fall back to the SDK default 1.0.0 without a word — failing here instead."
             exit 1
@@ -588,7 +588,7 @@ jobs:
         shell: bash
         run: |
           dotnet tool restore
-          version=$(dotnet dotnet-gitversion /output json | jq -r '.SemVer')
+          version=$(dotnet dotnet-gitversion --output json | jq -r '.SemVer')
           if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]]; then
             echo "::error::GitVersion produced '$version', which is not a version. Packing would fall back to the SDK default 1.0.0 without a word — failing here instead."
             exit 1
