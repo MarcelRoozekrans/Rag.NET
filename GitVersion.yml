@@ -10,30 +10,35 @@
 # stated as configuration — nothing publishes, but the pack step must produce a coherent version
 # or it is not rehearsing anything. The day release-please tags vX.Y.Z, GitVersion returns that
 # stable version on the tagged commit and this file needs no change.
+#
+# GitVersion 7 structure: workflow stays top-level, while next-version and branches sit under
+# calculation:. GitVersion 7 refuses the flat v6 layout. `config migrate` produces the same keys
+# but drops every comment, so this file was migrated by hand.
 workflow: GitHubFlow/v1
 
-# The fallback base while no tag exists. 0.x on purpose: a 1.0.0-anything version would claim a
-# decision that belongs to 6.3.
-next-version: 0.1.0
+calculation:
+  # The fallback base while no tag exists. 0.x on purpose: a 1.0.0-anything version would claim a
+  # decision that belongs to 6.3.
+  next-version: 0.1.0
 
-branches:
-  main:
-    # GitHubFlow's default for main is an empty label — stable versions. Milestones 4 and 5
-    # must produce prereleases, so main is labelled until 6.3 tags.
-    label: preview
-    # ContinuousDelivery gives one prerelease number per commit: 0.1.0-preview.N, N monotonic.
-    # NOT ContinuousDeployment, which in GitVersion 6 means "every commit deploys" and
-    # therefore STRIPS the label — measured on this repository: main derived a stable 0.1.0,
-    # exactly the shape Milestone 4 must not produce.
-    mode: ContinuousDelivery
+  branches:
+    main:
+      # GitHubFlow's default for main is an empty label — stable versions. Milestones 4 and 5
+      # must produce prereleases, so main is labelled until 6.3 tags.
+      label: preview
+      # ContinuousDelivery gives one prerelease number per commit: 0.1.0-preview.N, N monotonic.
+      # NOT ContinuousDeployment, which in GitVersion 6 means "every commit deploys" and
+      # therefore STRIPS the label — measured on this repository: main derived a stable 0.1.0,
+      # exactly the shape Milestone 4 must not produce.
+      mode: ContinuousDelivery
 
-  # The publish runs check out the release TAG, which leaves HEAD detached — GitVersion then
-  # matches no named branch and uses this config, whose GitHubFlow default is
-  # when-current-commit-tagged: false. That bumps the tagged commit to the NEXT patch with a
-  # "-no-branch-" (release event) or "-tags-vX-Y-Z" (dispatch on the tag) label, and
-  # publish-nuget refuses it as a prerelease: v1.0.13's release run derived
-  # 1.0.14--no-branch-.1 and published nothing. With the increment prevented on a tagged
-  # commit, a checkout of vX.Y.Z derives exactly X.Y.Z; untagged commits are unaffected.
-  unknown:
-    prevent-increment:
-      when-current-commit-tagged: true
+    # The publish runs check out the release TAG, which leaves HEAD detached — GitVersion then
+    # matches no named branch and uses this config, whose GitHubFlow default is
+    # when-current-commit-tagged: false. That bumps the tagged commit to the NEXT patch with a
+    # "-no-branch-" (release event) or "-tags-vX-Y-Z" (dispatch on the tag) label, and
+    # publish-nuget refuses it as a prerelease: v1.0.13's release run derived
+    # 1.0.14--no-branch-.1 and published nothing. With the increment prevented on a tagged
+    # commit, a checkout of vX.Y.Z derives exactly X.Y.Z; untagged commits are unaffected.
+    unknown:
+      prevent-increment:
+        when-current-commit-tagged: true

@@ -356,7 +356,7 @@ public sealed class ProducedPackageTests
             "label from the BRANCH NAME, so every branch switch invalidates the directory without " +
             "anything being wrong with it. Nothing was validated, because nothing current was " +
             "packed. Repack with: dotnet pack Rag.NET.slnx -c Release -o artifacts/packages " +
-            "-p:Version=\"$(dotnet dotnet-gitversion /output json /showvariable SemVer)\". CI " +
+            "-p:Version=\"$(dotnet dotnet-gitversion --output json --show-variable SemVer)\". CI " +
             "always packs on the commit it checks, so this skip cannot fire there. See #587.");
 
         foreach (var package in packages)
@@ -556,9 +556,9 @@ public sealed class ProducedPackageTests
             UseShellExecute = false,
         };
         startInfo.ArgumentList.Add("dotnet-gitversion");
-        startInfo.ArgumentList.Add("/output");
+        startInfo.ArgumentList.Add("--output");
         startInfo.ArgumentList.Add("json");
-        startInfo.ArgumentList.Add("/showvariable");
+        startInfo.ArgumentList.Add("--show-variable");
         startInfo.ArgumentList.Add("SemVer");
 
         using var process = Process.Start(startInfo)
