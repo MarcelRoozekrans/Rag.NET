@@ -36,6 +36,11 @@ rag.UsePgVector(
     vectorDimensions: 1536);
 ```
 
+On .NET 11 the package uses Npgsql 11, which no longer accepts the `Multiplexing` and
+`Write Coalescing Buffer Threshold Bytes` keys. Remove them from the connection string, even
+when they are set to `false`. Otherwise `UsePgVector` throws `ArgumentException` naming the key.
+On .NET 10 the package stays on Npgsql 10, and both keys still work.
+
 ## Example
 
 Create the table and indexes once at startup, then ingest as usual:

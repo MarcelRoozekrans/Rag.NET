@@ -27,10 +27,9 @@ namespace Rag.NET.RepoConventions.Tests;
 public sealed class RuntimePackageLineTests
 {
     /// <summary>
-    /// 75 <c>src/</c> projects restore today. Far fewer means the scan lost the tree, or restore
-    /// has not run, and the assertion would hold over nothing.
+    /// <c>src/</c> holds 75 projects today. Far fewer means the scan lost the tree.
     /// </summary>
-    private const int FewestPlausibleAssetsFiles = 60;
+    private const int FewestPlausibleProjects = 60;
 
     private static readonly string[] s_runtimePackagePrefixes =
     [
@@ -42,16 +41,26 @@ public sealed class RuntimePackageLineTests
     {
         var root = FindRepositoryRoot();
         var projects = Directory.GetFiles(Path.Combine(root, "src"), "*.csproj", SearchOption.AllDirectories);
+        Assert.True(
+            projects.Length >= FewestPlausibleProjects,
+            $"Found {projects.Length} projects under src/. The scan lost the tree, and the assertion " +
+            "below would hold over nothing.");
+
         var assetsFiles = projects
             .Select(p => Path.Combine(Path.GetDirectoryName(p)!, "obj", "project.assets.json"))
-            .Where(File.Exists)
             .ToList();
 
+        // Every project is read, not a count of whichever files exist: a project skipped here is
+        // the one whose graph went unchecked.
+        var unread = assetsFiles
+            .Where(file => !File.Exists(file) || !HasNet10Target(file))
+            .Select(file => Path.GetRelativePath(root, file))
+            .ToList();
         Assert.True(
-            assetsFiles.Count >= FewestPlausibleAssetsFiles,
-            $"Found {assetsFiles.Count} project.assets.json files under src/ for {projects.Length} " +
-            "projects. Run `dotnet restore Rag.NET.slnx` first: without the restore graphs this guard " +
-            "has nothing to read.");
+            unread.Count == 0,
+            "These src/ projects have no restored net10.0 graph, so this guard cannot read what they " +
+            "resolve. Run `dotnet restore Rag.NET.slnx` first. A project that drops net10.0 on purpose " +
+            "needs an explicit exclusion added to this guard:\n" + string.Join("\n", unread));
 
         var offenders = assetsFiles
             .SelectMany(file => ElevenLineRuntimePackagesOnNet10(file)
@@ -64,6 +73,20 @@ public sealed class RuntimePackageLineTests
             "onto the 11.0 line. Find the dependency that pulls them in and pin its net10.0 entry in " +
             "Directory.Packages.props to its last 10.x-compatible version, with the matching " +
             "renovate.json rule:\n" + string.Join("\n", offenders));
+    }
+
+    private static bool HasNet10Target(string assetsFile)
+    {
+        using var document = JsonDocument.Parse(File.ReadAllText(assetsFile));
+        foreach (var target in document.RootElement.GetProperty("targets").EnumerateObject())
+        {
+            if (target.Name.StartsWith("net10.0", StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static IEnumerable<string> ElevenLineRuntimePackagesOnNet10(string assetsFile)

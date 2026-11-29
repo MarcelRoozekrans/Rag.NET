@@ -226,6 +226,8 @@ services.AddRagNet(rag => rag
 
 The `vectorDimensions` must match the output dimension of your embedding model (`text-embedding-3-small` → 1536, `mxbai-embed-large` → 1024, etc.).
 
+On .NET 11 the package uses Npgsql 11, which no longer accepts the `Multiplexing` and `Write Coalescing Buffer Threshold Bytes` keys. Remove them from the connection string, even when they are set to `false`. Otherwise `UsePgVector` throws `ArgumentException` naming the key. On .NET 10 the package stays on Npgsql 10, and both keys still work.
+
 Add `enableSparseVectors: true` to register the sparse-capable subtype instead — see [Sparse vectors (SPLADE)](#sparse-vectors-splade) below.
 
 ### Schema
