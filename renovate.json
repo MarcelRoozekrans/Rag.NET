@@ -96,6 +96,12 @@
       "matchPackageNames": ["OpenTelemetry", "OpenTelemetry.Api", "OpenTelemetry.Exporter.InMemory", "OpenTelemetry.Exporter.OpenTelemetryProtocol", "OpenTelemetry.Extensions.Hosting"],
       "matchCurrentVersion": "(,1.21.0)",
       "allowedVersions": "(,1.21.0)"
+    },
+    {
+      "description": "Npgsql is pinned once per target framework in Directory.Packages.props, like OpenTelemetry above. 11.0.0's net10.0 assets depend on the 11.0 DependencyInjection and Logging abstractions, so net10.0 stays on 10.0.x and net11.0 takes the current line. This rule keeps the net10.0 entry, recognisable by a current version below 11.0.0, below 11.0.0. The net11.0 entry is unaffected. Lift it when net10.0 leaves TargetFrameworks.",
+      "matchPackageNames": ["Npgsql"],
+      "matchCurrentVersion": "(,11.0.0)",
+      "allowedVersions": "(,11.0.0)"
     }
   ]
 }
