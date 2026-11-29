@@ -3,6 +3,7 @@ using DotNet.Testcontainers.Builders;
 using DotNet.Testcontainers.Containers;
 using Rag.NET.Models;
 using Rag.NET.Models.Options;
+using Rag.NET.Testing;
 using Xunit;
 
 namespace Rag.NET.Weaviate.Tests;
@@ -10,7 +11,7 @@ namespace Rag.NET.Weaviate.Tests;
 [Collection("Telemetry")]
 public class WeaviateVectorStoreTelemetryTests : IAsyncLifetime
 {
-    private readonly IContainer _weaviate = new ContainerBuilder("cr.weaviate.io/semitechnologies/weaviate:latest")
+    private readonly IContainer _weaviate = new ContainerBuilder(ContainerImages.For("cr.weaviate.io/semitechnologies/weaviate"))
         .WithPortBinding(8080, true)
         .WithEnvironment("AUTHENTICATION_ANONYMOUS_ACCESS_ENABLED", "true")
         .WithEnvironment("PERSISTENCE_DATA_PATH", "/var/lib/weaviate")

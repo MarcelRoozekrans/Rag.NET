@@ -15,7 +15,9 @@ This repository is part of a .NET product line. Read the [product-line standards
 - Every packable project needs its own `README.md` beside its `.csproj`, a `<Description>` and a
   `<VerifiedBy>`. A missing README fails pack with NU5039 on purpose; the root README is not a
   fallback. Each package README opens with the shared badge header, which a test enforces.
-- Dependency versions live only in `Directory.Packages.props`, pinned, never floating.
+- Dependency versions live only in `Directory.Packages.props`, pinned, never floating. Container
+  images the tests start live there too, as `ContainerImage` items with a tag and a digest; tests
+  read them through `ContainerImages.For`.
 - `docs/reference/features.md` is the feature ledger. A section marked Done may name only packages
   that exist under `src/`. A new page under `docs/` must be listed in `sidebars.ts` and in the
   Pages table of `docs/index.md`.

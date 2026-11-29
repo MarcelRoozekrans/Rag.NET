@@ -100,4 +100,31 @@
 
   </Target>
 
+  <!--
+    Container images for the tests (#1110). Each image a test starts is pinned once, to a tag plus
+    digest, as a ContainerImage item in Directory.Packages.props, where Renovate bumps it through
+    the custom manager in renovate.json. A project that starts containers gets tests/Shared/ContainerImages.cs
+    linked in, and every pin written into its assembly as AssemblyMetadata keyed
+    ContainerImage:repository, which ContainerImages.For reads. RequiresDocker covers the Docker-tier
+    test projects; RagNetUsesContainerImages covers Rag.NET.Testing, whose fixtures start containers
+    for other projects, and Rag.NET.RepoConventions.Tests, which checks the pins resolve.
+
+    A target, not a static item group, because one metadata attribute per pin needs batching over
+    the ContainerImage items, and batching is only allowed inside a target.
+  -->
+  <ItemGroup Condition="'$(RequiresDocker)' == 'true' or '$(RagNetUsesContainerImages)' == 'true'">
+    <Compile Include="$(MSBuildThisFileDirectory)tests/Shared/ContainerImages.cs" Link="Shared/ContainerImages.cs" />
+  </ItemGroup>
+
+  <Target Name="RagNetWriteContainerImageMetadata"
+          BeforeTargets="GetAssemblyAttributes"
+          Condition="'$(RequiresDocker)' == 'true' or '$(RagNetUsesContainerImages)' == 'true'">
+    <ItemGroup>
+      <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+        <_Parameter1>ContainerImage:%(ContainerImage.Identity)</_Parameter1>
+        <_Parameter2>%(ContainerImage.Identity):%(ContainerImage.Version)@%(ContainerImage.Digest)</_Parameter2>
+      </AssemblyAttribute>
+    </ItemGroup>
+  </Target>
+
 </Project>

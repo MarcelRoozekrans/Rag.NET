@@ -816,6 +816,27 @@ fixture from `tests/Rag.NET.Testing` — it must declare:
 Forget it and `EveryProjectThatStartsAContainerDeclaresRequiresDocker` fails naming your project.
 Declare it without starting a container and the same test fails the other way.
 
+**Its image is pinned, not named inline.** Every image a test starts is a `ContainerImage` item in
+`Directory.Packages.props`, with a tag and a digest:
+
+```xml
+<ContainerImage Include="qdrant/qdrant" Version="v1.20.2" Digest="sha256:d2775927…" />
+```
+
+The test asks for it by repository, `new ContainerBuilder(ContainerImages.For("qdrant/qdrant"))`.
+`Directory.Build.targets` links `tests/Shared/ContainerImages.cs` into every project that declares
+`RequiresDocker`, and writes the pins into its assembly. Renovate bumps tag and digest together
+through the custom manager in `renovate.json`. `ContainerImagePinningTests` fails on an image string
+handed to a builder, a pin without a digest, a lookup with no pin, and a pin nothing looks up. A
+project that starts containers without declaring `RequiresDocker`, such as `tests/Rag.NET.Testing`,
+sets `<RagNetUsesContainerImages>true</RagNetUsesContainerImages>` to get the lookup.
+
+**A hung suite fails after 10 minutes.** The Docker tier runs with
+`--hangdump --hangdump-timeout 10m --hangdump-type Mini`. When a test app shows no activity for 10
+minutes, Microsoft.Testing.Platform prints the tests still running, writes a mini dump, kills the
+app and fails the step. The dumps are uploaded as the `hang-dumps` artifact. Before #1110 one stalled
+suite used up the job's 45 minutes and named no test.
+
 **If your new suite reads a `RAGNET_*` environment variable** it must declare:
 
 ```xml

@@ -2,6 +2,9 @@
 
   <PropertyGroup>
     <IsPackable>false</IsPackable>
+    <!-- Its fixtures start containers for the projects that consume them, so it gets the pinned
+         image lookup. See Directory.Build.targets. -->
+    <RagNetUsesContainerImages>true</RagNetUsesContainerImages>
   </PropertyGroup>
 
   <ItemGroup>

@@ -1,5 +1,6 @@
 using Rag.NET.Abstractions;
 using Rag.NET.Models;
+using Rag.NET.Testing;
 using Testcontainers.PostgreSql;
 using Xunit;
 
@@ -26,7 +27,7 @@ namespace Rag.NET.PgVector.Tests;
 /// </remarks>
 public class PgVectorChunkLookupTests : IAsyncLifetime
 {
-    private readonly PostgreSqlContainer _postgres = new PostgreSqlBuilder("pgvector/pgvector:pg17")
+    private readonly PostgreSqlContainer _postgres = new PostgreSqlBuilder(ContainerImages.For("pgvector/pgvector"))
         .Build();
 
     private PgVectorStore _sut = null!;
