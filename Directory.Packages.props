@@ -45,6 +45,7 @@
     <!-- 18.0.x is the last line on Microsoft.Testing.Platform v1, which xunit.v3 3.x runs on. 18.1 and
          later need platform v2, so this moves together with the xunit.v3 4.x bump. -->
     <PackageVersion Include="Microsoft.Testing.Extensions.CodeCoverage" Version="18.12.0" />
+    <PackageVersion Include="Microsoft.Testing.Extensions.HangDump" Version="2.5.2" />
     <PackageVersion Include="MimeKit" Version="5.0.0" />
     <PackageVersion Include="ModelContextProtocol" Version="2.4.0" />
     <PackageVersion Include="ModelContextProtocol.AspNetCore" Version="2.4.0" />
@@ -65,10 +66,10 @@
     <PackageVersion Include="Tesseract" Version="5.2.0" />
     <PackageVersion Include="NRedisStack" Version="1.8.0" />
     <PackageVersion Include="SSH.NET" Version="2026.0.1" />
-    <PackageVersion Include="Testcontainers" Version="4.16.0" />
-    <PackageVersion Include="Testcontainers.Ollama" Version="4.16.0" />
-    <PackageVersion Include="Testcontainers.PostgreSql" Version="4.16.0" />
-    <PackageVersion Include="Testcontainers.Redis" Version="4.16.0" />
+    <PackageVersion Include="Testcontainers" Version="4.17.0" />
+    <PackageVersion Include="Testcontainers.Ollama" Version="4.17.0" />
+    <PackageVersion Include="Testcontainers.PostgreSql" Version="4.17.0" />
+    <PackageVersion Include="Testcontainers.Redis" Version="4.17.0" />
     <PackageVersion Include="VersOne.Epub" Version="3.3.6" />
     <PackageVersion Include="Whisper.net" Version="1.9.1" />
     <PackageVersion Include="Whisper.net.Runtime" Version="1.9.1" />
@@ -154,5 +155,27 @@
     <PackageVersion Include="OpenTelemetry.Exporter.InMemory" Version="1.21.0" />
     <PackageVersion Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="1.21.0" />
     <PackageVersion Include="OpenTelemetry.Extensions.Hosting" Version="1.21.0" />
+  </ItemGroup>
+<!--
+    Container images the tests start, pinned to a tag plus digest (#1110). Tests read them through
+    ContainerImages.For in tests/Shared/ContainerImages.cs; Directory.Build.targets hands them over.
+    Renovate bumps tag and digest together through the docker custom manager in renovate.json.
+    The digest is the multi-platform index digest the tag pointed to when it was pinned.
+    Two notes, checked 2026-11-29:
+    - azure-ai-search-simulator publishes only the latest tag, so the digest is the whole pin.
+    - azure-sql-edge 2.0.0 has the same linux/amd64 image as latest, which CI ran until now.
+  -->
+  <ItemGroup>
+    <ContainerImage Include="chromadb/chroma" Version="1.5.9" Digest="sha256:1e0b73a187a28757c572acba508c46f48c9e8b0acaf5c20e6d95cdedce1acdf6" />
+    <ContainerImage Include="cr.weaviate.io/semitechnologies/weaviate" Version="1.41.0" Digest="sha256:5a9445b1ff5c9ad33866cab623cf5b3301b23db828864d3922048174a5a0521d" />
+    <ContainerImage Include="ghcr.io/ellerbach/azure-ai-search-simulator" Version="latest" Digest="sha256:90b8fa2537871fa5736d046a0acc0e9d6aec43c912ea873ec21a74bf8dedcda8" />
+    <ContainerImage Include="ghcr.io/pinecone-io/pinecone-local" Version="v1.0.0.rc0" Digest="sha256:0f944585830a30c37260ac6534c7c206280490947e1ddbb716474166b517b6c7" />
+    <ContainerImage Include="mcr.microsoft.com/azure-messaging/servicebus-emulator" Version="2.0.1" Digest="sha256:5a96d893b245031740f7d46e0fe5ff282d24b78c4b7d761dd57590f3f010a9b3" />
+    <ContainerImage Include="mcr.microsoft.com/azure-sql-edge" Version="2.0.0" Digest="sha256:52605ea3251cbc4a7e03eccd458e775ae8a626a3afb4019bec66520a81e78170" />
+    <ContainerImage Include="mcr.microsoft.com/azure-storage/azurite" Version="3.38.0" Digest="sha256:c26024d62bf4a5b88a40968afd217234c00e1fc9a4790dc6105d1ca7979f6eec" />
+    <ContainerImage Include="ollama/ollama" Version="0.40.19" Digest="sha256:7e8c7ba387b11b09dcce1eff1118b1ab433564ed263434a7730c209f2ee346f4" />
+    <ContainerImage Include="pgvector/pgvector" Version="0.8.7-pg17" Digest="sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd" />
+    <ContainerImage Include="qdrant/qdrant" Version="v1.20.2" Digest="sha256:d277592721d2e3b73f9b797b53cf05e6a5bb2134f6d13fdbda4ca51782afbcac" />
+    <ContainerImage Include="redis/redis-stack-server" Version="7.4.0-v8" Digest="sha256:798ab84d9f266936b034ab11c4d04a2b8e4b441884c5aa7d17ac951eefdf742a" />
   </ItemGroup>
 </Project>

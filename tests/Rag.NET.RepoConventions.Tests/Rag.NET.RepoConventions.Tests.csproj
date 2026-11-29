@@ -2,6 +2,9 @@
 
   <PropertyGroup>
     <IsPackable>false</IsPackable>
+    <!-- Links tests/Shared/ContainerImages.cs and the pins, so ContainerImagePinningTests can check
+         that every pin in Directory.Packages.props reaches the lookup. See Directory.Build.targets. -->
+    <RagNetUsesContainerImages>true</RagNetUsesContainerImages>
   </PropertyGroup>
 
   <!-- Most of these tests assert on the repository as it sits on disk — csproj files, source
