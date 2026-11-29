@@ -1,9 +1,21 @@
 # Session State
 
-**Last updated:** 2026-11-29. **Next:** none queued. Release PR #1116 (2.0.3) and #1090
-(Npgsql 11) wait for the operator.
+**Last updated:** 2026-11-29. **Next:** none queued. Release PR #1116 (2.0.3) waits for the
+operator.
 
-**Handoff, 2026-11-29, after #1118.**
+**Handoff, 2026-11-29, after #1121.**
+- **#1121 merged** as b6ee9759 and closed Renovate's #1090. Npgsql 11.0.0 is taken on net11.0 only;
+  net10.0 stays on 10.0.4, because Npgsql 11's net10.0 assets pull in 11.0 runtime packages. A
+  Renovate rule holds the net10.0 entry below 11. `RuntimePackageLineTests` in RepoConventions
+  fails when any src project's net10.0 restore graph holds an 11.x runtime package, so the next
+  library that does this is caught. On net11.0, a PgVector connection string with `Multiplexing`
+  or `Write Coalescing Buffer Threshold Bytes` now throws. This is the operator's decision: keep the
+  throw, document it, pin it with a test. #1116 lists #1121 under Bug Fixes.
+- **#1120 merged** as d2b91268: the stalled-body crawl test had a 300 ms client timeout that the
+  healthy root page missed on a slow Windows runner.
+- **CodeRabbit:** the free review limit ran out twice today. It reviews incrementally, so after a
+  fix push only `@coderabbitai full review` re-reviews. A change request it withdrew in a thread
+  stays until that thread is resolved.
 - **#1118 merged** as 318688fb and closed Renovate's #1066. GitVersion is now 7.0.1. `GitVersion.yml`
   uses the v7 `calculation:` structure, migrated by hand with every comment kept, and the CLI syntax
   is `--output json` / `--show-variable SemVer` everywhere. v6 and v7 derived the same SemVer on
@@ -21,8 +33,6 @@
   plus a `timestamp-optional` rule for registries other than Docker Hub, which give no release
   timestamps. The Docker tier runs with `--hangdump --hangdump-timeout 10m`, its step has
   `timeout-minutes: 25`, and dumps upload as `hang-dumps`.
-- **#1090 (Npgsql 11):** green, but it raises the dependency floor of the shipped
-  `Rag.NET.VectorStores.PgVector` across a major. This is the operator's call, not a merge on green.
 - **Permission classifier:** in this session it denied `gh pr merge --admin` on a Renovate PR,
   even after the operator's go-ahead, and once denied `gh pr update-branch`. A plain merge of an
   approved PR went through.
