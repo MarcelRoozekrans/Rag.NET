@@ -2,6 +2,7 @@ using Npgsql;
 using Pgvector.Npgsql;
 using Rag.NET.Models;
 using Rag.NET.Models.Options;
+using Rag.NET.Testing;
 using Testcontainers.PostgreSql;
 using Xunit;
 using PgSparseVector = Pgvector.SparseVector;
@@ -17,7 +18,7 @@ public class PgVectorSparseStoreTests : IAsyncLifetime
 {
     private const int VocabularySize = 100;
 
-    private readonly PostgreSqlContainer _postgres = new PostgreSqlBuilder("pgvector/pgvector:pg17")
+    private readonly PostgreSqlContainer _postgres = new PostgreSqlBuilder(ContainerImages.For("pgvector/pgvector"))
         .Build();
 
     private PgVectorSparseVectorStore _sut = null!;

@@ -1,6 +1,7 @@
 using NRedisStack.RedisStackCommands;
 using Rag.NET.Models;
 using Rag.NET.Models.Options;
+using Rag.NET.Testing;
 using StackExchange.Redis;
 using Testcontainers.Redis;
 using Xunit;
@@ -16,7 +17,7 @@ public sealed class RedisMetadataFilterTests : IAsyncLifetime
     private const int Dimensions = 4;
 
     private readonly RedisContainer _container =
-        new RedisBuilder("redis/redis-stack-server:latest").Build();
+        new RedisBuilder(ContainerImages.For("redis/redis-stack-server")).Build();
 
     private RedisVectorStore _store = null!;
     private IConnectionMultiplexer _connection = null!;

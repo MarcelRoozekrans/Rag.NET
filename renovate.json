@@ -30,6 +30,17 @@
     "yanked or patched within three days never generates a PR at all."
   ],
   "minimumReleaseAge": "3 days",
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Container images the tests start, pinned as ContainerImage items in Directory.Packages.props with a tag and a digest (#1110). The tests read them through tests/Shared/ContainerImages.cs. Tag and digest move together in one PR; an image with only a latest tag gets digest updates.",
+      "managerFilePatterns": ["Directory.Packages.props"],
+      "matchStrings": [
+        "<ContainerImage Include=\"(?<depName>[^\"]+)\" Version=\"(?<currentValue>[^\"]+)\" Digest=\"(?<currentDigest>sha256:[a-f0-9]{64})\" />"
+      ],
+      "datasourceTemplate": "docker"
+    }
+  ],
   "packageRules": [
     {
       "description": "Pinecone.Client is pinned below 4.x because v4 cannot be tested and will never be fixed. v4 retires CreateIndexRequestMetric for MetricType — a three-line rename that compiles — but its Index model marks vector_type as a required JSON property and no published ghcr.io/pinecone-io/pinecone-local image sends it; verified against :latest and the newest tag v1.0.0.rc0 (v0.6.0 and v0.7.0 are the only others, all 17 months old), where all 12 container-backed tests fail identically. This is upstream's own known bug, pinecone-io/pinecone-dotnet-client issue #54, and that repository was ARCHIVED by its owner on 2026-07-03 — read-only, issue still open, no fix coming and no migration guidance published. 3.1.0 works and is fully tested, so it stays. Do not lift this pin expecting a patch release; the wider question is what replaces an abandoned SDK, and that needs a decision rather than a version bump.",

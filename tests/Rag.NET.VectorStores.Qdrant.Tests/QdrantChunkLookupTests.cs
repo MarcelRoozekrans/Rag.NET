@@ -4,6 +4,7 @@ using Qdrant.Client;
 using Qdrant.Client.Grpc;
 using Rag.NET.Abstractions;
 using Rag.NET.Models;
+using Rag.NET.Testing;
 using Xunit;
 
 namespace Rag.NET.Qdrant.Tests;
@@ -28,7 +29,7 @@ namespace Rag.NET.Qdrant.Tests;
 /// </remarks>
 public class QdrantChunkLookupTests : IAsyncLifetime
 {
-    private readonly IContainer _qdrant = new ContainerBuilder("qdrant/qdrant:latest")
+    private readonly IContainer _qdrant = new ContainerBuilder(ContainerImages.For("qdrant/qdrant"))
         .WithPortBinding(6334, true)
         // Wait for the gRPC listener, not "Actix runtime found": that line is the REST server on 6333
         // and is logged 1-2 ms before gRPC on 6334 starts listening. A test that connected in the gap

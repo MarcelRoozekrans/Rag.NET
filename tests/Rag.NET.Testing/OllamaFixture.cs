@@ -9,7 +9,7 @@ public sealed class OllamaFixture : IAsyncLifetime
     private static readonly bool NeedsLocalGeneration =
         string.IsNullOrEmpty(Environment.GetEnvironmentVariable("OPENROUTER_API_KEY"));
 
-    private readonly OllamaContainer _container = new OllamaBuilder("ollama/ollama:latest").Build();
+    private readonly OllamaContainer _container = new OllamaBuilder(ContainerImages.For("ollama/ollama")).Build();
 
     public async ValueTask InitializeAsync()
     {

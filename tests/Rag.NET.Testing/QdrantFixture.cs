@@ -6,7 +6,7 @@ namespace Rag.NET.Testing;
 
 public sealed class QdrantFixture : IAsyncLifetime
 {
-    private readonly IContainer _container = new ContainerBuilder("qdrant/qdrant:latest")
+    private readonly IContainer _container = new ContainerBuilder(ContainerImages.For("qdrant/qdrant"))
         .WithPortBinding(6333, true)
         .WithPortBinding(6334, true)
         // /readyz answers on the REST port; GrpcPort is what callers use, and Qdrant starts that

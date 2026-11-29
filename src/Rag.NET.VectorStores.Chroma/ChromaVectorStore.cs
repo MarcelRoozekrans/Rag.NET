@@ -298,7 +298,7 @@ public sealed class ChromaVectorStore : IVectorStore, ICollectionManageable, ICh
         var space = collection.Configuration?.Hnsw?.Space;
         // A null space passes deliberately: lenient toward servers/versions that omit
         // configuration_json.hnsw.space. Trade-off: a future key rename would silently
-        // disable this guard — the :latest container suite's non-cosine fail-fast test is
+        // disable this guard — the container suite's non-cosine fail-fast test is
         // the drift alarm.
         if (space is null || string.Equals(space, "cosine", StringComparison.Ordinal))
             return;

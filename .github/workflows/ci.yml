@@ -229,8 +229,14 @@ jobs:
         # MSBuild reads the variable as the TestingPlatformCommandLineArguments property, which
         # dotnet test hands to every test app: one Cobertura file per project lands next to its
         # failure log under bin/Release, and Codecov merges them.
+        #
+        # The hang dump bounds each test app, #1110. A suite once printed nothing for 32 minutes
+        # until the 45-minute job timeout cancelled the leg, with no test named. After 10 minutes
+        # without activity the extension prints the tests still running, writes a mini dump,
+        # kills the app and fails the run. A whole suite takes about 1.5 minutes per target
+        # framework, so 10 minutes is no squeeze, and it leaves the job time to report the rest.
         env:
-          TestingPlatformCommandLineArguments: --coverage --coverage-output-format cobertura --coverage-settings ${{ github.workspace }}/coverage.config.xml
+          TestingPlatformCommandLineArguments: --coverage --coverage-output-format cobertura --coverage-settings ${{ github.workspace }}/coverage.config.xml --hangdump --hangdump-timeout 10m --hangdump-type Mini
         shell: bash
         run: |
           projects=$(grep -l '<RequiresDocker>true</RequiresDocker>' tests/*/*.csproj \
@@ -271,6 +277,16 @@ jobs:
             echo "::error::Failed test projects:$failed"
             exit 1
           fi
+
+      # The dumps the hang timeout above writes, for a debugger. A mini dump is about 20 MB.
+      - name: Upload hang dumps
+        if: failure() && matrix.os == 'ubuntu-latest'
+        uses: actions/upload-artifact@v7
+        with:
+          name: hang-dumps
+          path: tests/*/bin/Release/**/TestResults/*_hang.dmp
+          if-no-files-found: ignore
+          retention-days: 7
 
       # ci-baseline's gate: merges the Cobertura reports of both tiers and fails below the line
       # coverage floor, or when codecov.yml would let a drop in coverage pass quietly. Linux only,
