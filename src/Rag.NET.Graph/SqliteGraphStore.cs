@@ -390,20 +390,47 @@ public sealed class SqliteGraphStore : IGraphStore
     /// <returns>The ids.</returns>
     private static string[] ParseChunkIds(string stored)
     {
-        if (!stored.StartsWith('['))
-        {
-            return stored.Split(',', StringSplitOptions.RemoveEmptyEntries);
-        }
+        return stored.StartsWith('[') && TryParseJsonIds(stored) is { } ids
+            ? ids
+            : stored.Split(',', StringSplitOptions.RemoveEmptyEntries);
+    }
 
-        using var document = System.Text.Json.JsonDocument.Parse(stored);
-        var ids = new string[document.RootElement.GetArrayLength()];
-        var i = 0;
-        foreach (var element in document.RootElement.EnumerateArray())
+    /// <summary>Reads a JSON array of strings, or nothing when the value is not one.</summary>
+    /// <remarks>
+    /// An old comma-joined row can start with <c>[</c> too, when its first document id does, so a
+    /// value that is not a JSON array of strings falls back to the comma split rather than throwing.
+    /// Throwing here would stop the store opening, because the migration reads every row.
+    /// </remarks>
+    /// <param name="stored">The stored value.</param>
+    /// <returns>The ids, or <see langword="null"/> when the value is not a JSON array of strings.</returns>
+    private static string[]? TryParseJsonIds(string stored)
+    {
+        try
         {
-            ids[i++] = element.GetString() ?? string.Empty;
-        }
+            using var document = System.Text.Json.JsonDocument.Parse(stored);
+            if (document.RootElement.ValueKind != System.Text.Json.JsonValueKind.Array)
+            {
+                return null;
+            }
 
-        return ids;
+            var ids = new string[document.RootElement.GetArrayLength()];
+            var i = 0;
+            foreach (var element in document.RootElement.EnumerateArray())
+            {
+                if (element.ValueKind != System.Text.Json.JsonValueKind.String)
+                {
+                    return null;
+                }
+
+                ids[i++] = element.GetString()!;
+            }
+
+            return ids;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return null;
+        }
     }
 
     /// <summary>Unions stored and new source chunk ids, keeping first-seen order and dropping repeats.</summary>

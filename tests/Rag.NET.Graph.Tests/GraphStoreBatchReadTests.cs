@@ -162,9 +162,16 @@ public sealed class GraphStoreBatchReadTests
         Assert.Equal(["public_0,secret_0"], Assert.Single(await store.GetRelationshipsAsync(["Kelvin"], ct)).SourceChunkIds);
     }
 
-    /// <remarks>Rows written before #1111 hold a comma-joined list, and must still read.</remarks>
-    [Fact]
-    public async Task ARowWrittenInTheOldCommaJoinedFormStillReads()
+    /// <remarks>
+    /// Rows written before #1111 hold a comma-joined list, and must still read, including one whose
+    /// first document id starts with <c>[</c>: parsing that as JSON threw during the startup
+    /// migration and stopped the store from opening.
+    /// </remarks>
+    [Theory]
+    [InlineData("doc1_0,doc2_3", new[] { "doc1_0", "doc2_3" })]
+    [InlineData("[notes_0,doc2_3", new[] { "[notes_0", "doc2_3" })]
+    [InlineData("[notes]_0", new[] { "[notes]_0" })]
+    public async Task ARowWrittenInTheOldCommaJoinedFormStillReads(string stored, string[] expected)
     {
         var path = Path.Combine(Path.GetTempPath(), $"graph-{Guid.NewGuid():N}.db");
         var ct = TestContext.Current.CancellationToken;
@@ -179,13 +186,14 @@ public sealed class GraphStoreBatchReadTests
             {
                 connection.Open();
                 using var cmd = connection.CreateCommand();
-                cmd.CommandText = "UPDATE entities SET source_chunk_ids = 'doc1_0,doc2_3'";
+                cmd.CommandText = "UPDATE entities SET source_chunk_ids = $ids";
+                cmd.Parameters.AddWithValue("$ids", stored);
                 cmd.ExecuteNonQuery();
             }
 
             await using (var store = new SqliteGraphStore(path))
             {
-                Assert.Equal(["doc1_0", "doc2_3"], Assert.Single(await store.GetEntitiesAsync(["Kelvin"], ct)).SourceChunkIds);
+                Assert.Equal(expected, Assert.Single(await store.GetEntitiesAsync(["Kelvin"], ct)).SourceChunkIds);
             }
         }
         finally
