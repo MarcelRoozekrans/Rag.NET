@@ -22,6 +22,9 @@ namespace Rag.NET.GraphRag;
 /// </remarks>
 internal sealed class GraphProvenance
 {
+    /// <summary>The document a community report is presented under, since no one document wrote it.</summary>
+    private const string ReportDocumentId = "graphrag://community-report";
+
     private readonly Dictionary<string, GraphEntity> _entities;
     private readonly IReadOnlyList<GraphRelationship> _relationships;
     private readonly CheckedSources _sources;
@@ -135,7 +138,23 @@ internal sealed class GraphProvenance
             }
         }
 
-        return Combine(verdicts);
+        var (access, sources) = Combine(verdicts);
+        if (access != GraphItemAccess.Permitted)
+        {
+            return (access, sources);
+        }
+
+        // The report is also inspected as the report chunk it is stored as, ahead of its sources,
+        // so a guard keyed on the report's own metadata applies to it.
+        var report = new TextChunk
+        {
+            Text = community.ReportSummary ?? string.Empty,
+            DocumentId = new DocumentId(ReportDocumentId),
+            ChunkIndex = 0,
+            Metadata = CommunityDetectionBehavior.ReportMetadata(community),
+        };
+
+        return (access, [report, .. sources]);
     }
 
     /// <summary>Combines verdicts: denied beats uncheckable, and both beat permitted.</summary>

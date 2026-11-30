@@ -123,7 +123,10 @@ public interface IGraphStore : IAsyncDisposable
     {
         ArgumentNullException.ThrowIfNull(names);
 
-        var seen = new HashSet<(string, string, string)>();
+        // Provenance is part of the key: two rows with the same endpoints and description from
+        // different chunks are two relationships, and the access check in GraphRAG (#1111) has to
+        // see both sets of source chunks. Only the same row reached through both endpoints collapses.
+        var seen = new HashSet<(string, string, string, string?, string)>();
         var found = new List<GraphRelationship>();
 
         for (var i = 0; i < names.Count; i++)
@@ -132,7 +135,8 @@ public interface IGraphStore : IAsyncDisposable
             for (var j = 0; j < relationships.Count; j++)
             {
                 var rel = relationships[j];
-                if (seen.Add((rel.SourceEntity, rel.TargetEntity, rel.Description)))
+                if (seen.Add((rel.SourceEntity, rel.TargetEntity, rel.Description, rel.SourceDocumentId,
+                        string.Join(",", rel.SourceChunkIds))))
                 {
                     found.Add(rel);
                 }

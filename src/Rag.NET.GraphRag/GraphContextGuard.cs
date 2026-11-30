@@ -162,15 +162,18 @@ internal sealed partial class GraphContextGuard
     }
 
     /// <summary>Keeps one source per distinct metadata, in first-seen order.</summary>
+    /// <remarks>
+    /// Compared key by key with typed <see cref="MetadataValue"/> equality, so the number 3 and the
+    /// string "3" are different metadata, as they are to a guard.
+    /// </remarks>
     /// <param name="sources">Sources of one text.</param>
     /// <returns>The sources to present the text as.</returns>
     private static List<TextChunk> DistinctByMetadata(IReadOnlyList<TextChunk> sources)
     {
-        var seen = new HashSet<string>(StringComparer.Ordinal);
         var distinct = new List<TextChunk>();
         foreach (var source in sources)
         {
-            if (seen.Add(MetadataSignature(source)))
+            if (!distinct.Exists(kept => SameMetadata(kept.Metadata, source.Metadata)))
             {
                 distinct.Add(source);
             }
@@ -179,22 +182,26 @@ internal sealed partial class GraphContextGuard
         return distinct;
     }
 
-    /// <summary>A string equal for two chunks exactly when their metadata is equal.</summary>
-    /// <param name="chunk">A source chunk.</param>
-    /// <returns>Keys in ordinal order, each with its value, separated by control characters.</returns>
-    private static string MetadataSignature(TextChunk chunk)
+    /// <summary>Whether two metadata dictionaries hold the same keys with equal typed values.</summary>
+    /// <param name="left">One dictionary.</param>
+    /// <param name="right">The other.</param>
+    /// <returns><see langword="true"/> when they are equal.</returns>
+    private static bool SameMetadata(IDictionary<string, MetadataValue> left, IDictionary<string, MetadataValue> right)
     {
-        var keys = new string[chunk.Metadata.Count];
-        chunk.Metadata.Keys.CopyTo(keys, 0);
-        Array.Sort(keys, StringComparer.Ordinal);
-
-        var builder = new System.Text.StringBuilder();
-        foreach (var key in keys)
+        if (left.Count != right.Count)
         {
-            builder.Append(key).Append('\u001e').Append(chunk.Metadata[key].ToString()).Append('\u001f');
+            return false;
         }
 
-        return builder.ToString();
+        foreach (var (key, value) in left)
+        {
+            if (!right.TryGetValue(key, out var other) || !value.Equals(other))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /// <summary>Keeps the items whose sources the guards permit, with their text as the guards left it.</summary>

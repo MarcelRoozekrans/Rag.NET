@@ -245,6 +245,29 @@ public sealed class GraphStoreBatchReadTests
             (await viaDefaults.GetCommunitiesAsync(ids, ct)).Select(c => (c.Id, c.ReportSummary, c.MemberEntities.Count)).Order());
     }
 
+    /// <remarks>
+    /// #1111: two relationships with the same endpoints and description from different chunks are
+    /// two relationships. The default batch read collapsed them, so the access check saw only one
+    /// set of source chunks; it now agrees with the SQLite read, which returns every row.
+    /// </remarks>
+    [Fact]
+    public async Task TheDefaultBatchReadKeepsRelationshipsThatDifferOnlyInProvenance()
+    {
+        await using var store = await SeedAsync();
+        var ct = TestContext.Current.CancellationToken;
+        await store.AddRelationshipsAsync(
+            [new GraphRelationship("Ångström", "Kelvin", "corresponded with") { SourceChunkIds = ["doc9_0"] }], ct);
+
+        IGraphStore viaDefaults = new DefaultShim(store);
+        var found = await viaDefaults.GetRelationshipsAsync(["Ångström", "Kelvin"], ct);
+
+        var provenance = found
+            .Where(r => string.Equals(r.Description, "corresponded with", StringComparison.Ordinal))
+            .Select(r => string.Join(",", r.SourceChunkIds))
+            .Order(StringComparer.Ordinal);
+        Assert.Equal(["doc1_0", "doc9_0"], provenance, StringComparer.Ordinal);
+    }
+
     /// <summary>
     /// Forwards only the per-entity reads, so the interface's default batch implementations are the
     /// ones that run.

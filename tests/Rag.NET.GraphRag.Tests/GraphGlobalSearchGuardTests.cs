@@ -183,6 +183,45 @@ public sealed class GraphGlobalSearchGuardTests : IAsyncDisposable
         Assert.DoesNotContain(_model.Prompts, p => p.Contains("charlie", StringComparison.Ordinal));
     }
 
+    /// <remarks>
+    /// A guard keyed on the report's own metadata saw the report chunk before #1111. The report is
+    /// still presented as that chunk, so such a guard still applies.
+    /// </remarks>
+    [Fact]
+    public async Task AGuardKeyedOnTheReportsOwnMetadataStillApplies()
+    {
+        await SeedAsync();
+        var sut = Create([new MetadataRedactingGuard("graph_type", "community_report", "charlie")]);
+
+        await sut.HandleAsync(Context(), TestContext.Current.CancellationToken, NoResults);
+
+        Assert.Contains(_model.Prompts, p => p.Contains("Report two: [REDACTED]", StringComparison.Ordinal));
+        Assert.DoesNotContain(_model.Prompts, p => p.Contains("charlie", StringComparison.Ordinal));
+    }
+
+    /// <remarks>
+    /// Sources are told apart by typed metadata. The number 3 and the string "3" are different to
+    /// a guard, so a source carrying one must not be skipped as a repeat of a source carrying the other.
+    /// </remarks>
+    [Fact]
+    public async Task SourcesWhoseMetadataDiffersOnlyInTypeAreBothApplied()
+    {
+        await SeedAsync();
+        var ct = TestContext.Current.CancellationToken;
+        await _graph.AddEntitiesAsync(
+            [new GraphEntity("CHARLIE", "Thing", "charlie") { SourceChunkIds = ["number_0", "text_0"] }], ct);
+        await _documents.StoreAsync(
+        [
+            Tagged("number", "charlie as a number", 3),
+            Tagged("text", "charlie as text", "3"),
+        ], ct);
+        var sut = Create([new MetadataRedactingGuard("tier", "3", "charlie")]);
+
+        await sut.HandleAsync(Context(), ct, NoResults);
+
+        Assert.Contains(_model.Prompts, p => p.Contains("Report two: [REDACTED]", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task WithAGuardAndNoKeyedReadNoReportReachesTheModel()
     {
@@ -285,6 +324,18 @@ public sealed class GraphGlobalSearchGuardTests : IAsyncDisposable
             },
         },
         Score = 0.9,
+    };
+
+    private static EmbeddedChunk Tagged(string documentId, string text, MetadataValue tier) => new()
+    {
+        Chunk = new TextChunk
+        {
+            Text = text,
+            DocumentId = new DocumentId(documentId),
+            ChunkIndex = 0,
+            Metadata = new Dictionary<string, MetadataValue>(StringComparer.Ordinal) { ["tier"] = tier },
+        },
+        Embedding = FixedEmbedder.Vector,
     };
 
     private static EmbeddedChunk Article(string documentId, int index, string text) => new()

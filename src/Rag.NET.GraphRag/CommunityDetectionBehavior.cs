@@ -332,7 +332,11 @@ public sealed class CommunityDetectionBehavior(
     }
 
     /// <summary>The metadata a community-report chunk is stored with.</summary>
-    private static Dictionary<string, MetadataValue> ReportMetadata(Community community) =>
+    /// <remarks>
+    /// Also what the report is presented with to the retrieval guards at query time (#1111), so a
+    /// guard keyed on <c>graph_type</c> treats it as it treats the stored chunk.
+    /// </remarks>
+    internal static Dictionary<string, MetadataValue> ReportMetadata(Community community) =>
         new(StringComparer.Ordinal)
         {
             ["graph_type"] = "community_report",
