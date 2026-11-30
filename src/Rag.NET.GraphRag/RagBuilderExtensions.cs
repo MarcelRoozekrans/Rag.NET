@@ -281,6 +281,7 @@ public static class RagBuilderExtensions
                 options.ChatClient ?? sp.GetRequiredService<IChatClient>(),
                 sp.GetService<IGraphStore>(),
                 options,
+                sp.GetServices<IChunkSanitiser>(),
                 sp.GetService<ILogger<MindMapExtractor>>()));
 
         builder.Services.AddSingleton<MindMapExtractionBehavior>(sp =>

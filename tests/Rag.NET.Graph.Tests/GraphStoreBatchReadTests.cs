@@ -143,6 +143,58 @@ public sealed class GraphStoreBatchReadTests
         Assert.Empty(Assert.Single(await store.GetEntitiesAsync(["Kelvin"], ct)).SourceChunkIds);
     }
 
+    /// <remarks>
+    /// #1111: a document id may contain a comma. Stored comma-joined, <c>public_0,secret_0</c> read
+    /// back as two ids naming other documents, and the guard checked those instead.
+    /// </remarks>
+    [Fact]
+    public async Task ASourceChunkIdContainingACommaRoundTripsWhole()
+    {
+        await using var store = new SqliteGraphStore(":memory:");
+        var ct = TestContext.Current.CancellationToken;
+
+        await store.AddEntitiesAsync(
+            [new GraphEntity("Kelvin", "Person", "Text") { SourceChunkIds = ["public_0,secret_0"] }], ct);
+        await store.AddRelationshipsAsync(
+            [new GraphRelationship("Kelvin", "Ångström", "met") { SourceChunkIds = ["public_0,secret_0"] }], ct);
+
+        Assert.Equal(["public_0,secret_0"], Assert.Single(await store.GetEntitiesAsync(["Kelvin"], ct)).SourceChunkIds);
+        Assert.Equal(["public_0,secret_0"], Assert.Single(await store.GetRelationshipsAsync(["Kelvin"], ct)).SourceChunkIds);
+    }
+
+    /// <remarks>Rows written before #1111 hold a comma-joined list, and must still read.</remarks>
+    [Fact]
+    public async Task ARowWrittenInTheOldCommaJoinedFormStillReads()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"graph-{Guid.NewGuid():N}.db");
+        var ct = TestContext.Current.CancellationToken;
+        try
+        {
+            await using (var store = new SqliteGraphStore(path))
+            {
+                await store.AddEntitiesAsync([new GraphEntity("Kelvin", "Person", "Text") { SourceChunkIds = ["x_0"] }], ct);
+            }
+
+            using (var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={path};Pooling=False"))
+            {
+                connection.Open();
+                using var cmd = connection.CreateCommand();
+                cmd.CommandText = "UPDATE entities SET source_chunk_ids = 'doc1_0,doc2_3'";
+                cmd.ExecuteNonQuery();
+            }
+
+            await using (var store = new SqliteGraphStore(path))
+            {
+                Assert.Equal(["doc1_0", "doc2_3"], Assert.Single(await store.GetEntitiesAsync(["Kelvin"], ct)).SourceChunkIds);
+            }
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            File.Delete(path);
+        }
+    }
+
     [Fact]
     public async Task DegreeCountsBothEndpointsAndReportsZeroRatherThanNothing()
     {

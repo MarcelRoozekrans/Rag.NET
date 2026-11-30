@@ -486,7 +486,9 @@ part of its description cannot be checked.
 **Graphs built before this fix need rebuilding.** Until #1111 a merged entity kept only the source
 chunks of its latest extraction, while its description kept the text of every one. Such a row can
 be judged by a permitted chunk while holding text from a restricted one. Re-ingest the corpus into
-an empty graph store before relying on the check for an existing graph.
+an empty graph store before relying on the check for an existing graph. Those graphs also stored source
+chunk ids comma-joined, so a document id containing a comma cannot be recovered from them; rows
+written since are stored as a JSON array.
 
 **The most restrictive source wins.** A merged entity description and a community report hold text
 from every source, so one source the caller may not see hides the whole item. In a corpus that
@@ -514,6 +516,7 @@ is stored as, so a guard keyed on its `graph_type` still applies to it.
 **Sanitising at ingestion.** Entity and relationship descriptions are sanitised straight after
 extraction, with their source chunk's metadata. Community reports are sanitised straight after they
 are written, with the report chunk's metadata. Both happen before anything is stored or embedded.
+Mind-map node summaries are sanitised before they are written, with the document's id as context.
 Entity names are not sanitised, because they are the keys entities merge on.
 
 With no guard and no sanitiser registered, none of this runs and no extra reads happen. The

@@ -141,5 +141,9 @@ public class RagBuilderExtensionsTests
         Assert.Same(guard, Assert.Single(sp.GetRequiredService<GraphGlobalSearchBehavior>().Guards));
         Assert.Same(sanitiser, Assert.Single(sp.GetRequiredService<GraphEntityExtractionBehavior>().Sanitisers));
         Assert.Same(sanitiser, Assert.Single(sp.GetRequiredService<CommunityDetectionBehavior>().Sanitisers));
+
+        builder.UseMindMapExtraction();
+        await using var withMindMap = builder.Services.BuildServiceProvider();
+        Assert.Same(sanitiser, Assert.Single(withMindMap.GetRequiredService<MindMapExtractor>().Sanitisers));
     }
 }

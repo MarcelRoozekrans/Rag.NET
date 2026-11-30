@@ -3,6 +3,7 @@ using System.Text.Json;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Rag.NET.Abstractions;
 using Rag.NET.Graph;
 using Rag.NET.Models;
 
@@ -22,19 +23,58 @@ public sealed partial class MindMapExtractor
     private readonly IChatClient _chatClient;
     private readonly IGraphStore? _graphStore;
     private readonly MindMapOptions _options;
+    private readonly IChunkSanitiser[] _sanitisers;
     private readonly ILogger _logger;
 
+    /// <summary>Creates the extractor, sanitising no node summaries.</summary>
+    /// <remarks>
+    /// Kept for callers that construct the extractor by hand. <c>UseMindMapExtraction</c> uses the
+    /// overload that takes the registered sanitisers.
+    /// </remarks>
+    /// <param name="chatClient">Writes the mind map.</param>
+    /// <param name="graphStore">Where nodes and edges are written; <see langword="null"/> writes nothing.</param>
+    /// <param name="options">Mind-map settings.</param>
+    /// <param name="logger">Optional; absent means no diagnostics, not a failure.</param>
     public MindMapExtractor(
         IChatClient chatClient,
         IGraphStore? graphStore,
         MindMapOptions options,
         ILogger<MindMapExtractor>? logger = null)
+        : this(chatClient, graphStore, options, Array.Empty<IChunkSanitiser>(), logger)
     {
+    }
+
+    /// <summary>Creates the extractor, sanitising every node summary before it is written.</summary>
+    /// <remarks>
+    /// Summaries are model output written from document text, and written to the graph they reach
+    /// GraphRAG's answer prompts, so they go through the sanitisers first (#1111).
+    /// </remarks>
+    /// <param name="chatClient">Writes the mind map.</param>
+    /// <param name="graphStore">Where nodes and edges are written; <see langword="null"/> writes nothing.</param>
+    /// <param name="options">Mind-map settings.</param>
+    /// <param name="sanitisers">The chunk sanitisers, in the order they run.</param>
+    /// <param name="logger">
+    /// <see langword="null"/> means no diagnostics, not a failure. Required rather than defaulted, so
+    /// a positional <see langword="null"/> logger passed to the overload without sanitisers still binds to it.
+    /// </param>
+    public MindMapExtractor(
+        IChatClient chatClient,
+        IGraphStore? graphStore,
+        MindMapOptions options,
+        IEnumerable<IChunkSanitiser> sanitisers,
+        ILogger<MindMapExtractor>? logger)
+    {
+        ArgumentNullException.ThrowIfNull(sanitisers);
+
         _chatClient = chatClient;
         _graphStore = graphStore;
         _options = options;
+        _sanitisers = [.. sanitisers];
         _logger = (ILogger?)logger ?? NullLogger.Instance;
     }
+
+    /// <summary>The sanitisers node summaries go through; empty when none.</summary>
+    internal IReadOnlyList<IChunkSanitiser> Sanitisers => _sanitisers;
 
     /// <summary>
     /// Extract a mind-map tree from <paramref name="text"/>. If an IGraphStore was provided,
@@ -106,7 +146,7 @@ public sealed partial class MindMapExtractor
     private async Task PersistAsync(
         MindMapNode node, string? parentName, string documentId, IReadOnlyList<string> sourceChunkIds, CancellationToken ct)
     {
-        var entity = new GraphEntity(node.Title, "mind_map_node", node.Summary)
+        var entity = new GraphEntity(node.Title, "mind_map_node", SanitiseSummary(node.Summary, documentId))
         {
             SourceDocumentId = documentId,
             SourceChunkIds = sourceChunkIds,
@@ -125,6 +165,31 @@ public sealed partial class MindMapExtractor
 
         foreach (var child in node.Children)
             await PersistAsync(child, node.Title, documentId, sourceChunkIds, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Runs one node summary through every sanitiser, in order.</summary>
+    /// <param name="summary">The model-written summary.</param>
+    /// <param name="documentId">The document the map was written from.</param>
+    /// <returns>The summary as the sanitisers left it.</returns>
+    private string SanitiseSummary(string summary, string documentId)
+    {
+        if (_sanitisers.Length == 0)
+        {
+            return summary;
+        }
+
+        var metadata = new Dictionary<string, MetadataValue>(StringComparer.Ordinal)
+        {
+            [ReservedMetadataKeys.DocumentId] = documentId,
+            ["graph_type"] = "mind_map_node",
+        };
+
+        foreach (var sanitiser in _sanitisers)
+        {
+            summary = sanitiser.Sanitise(summary, metadata);
+        }
+
+        return summary;
     }
 
     private MindMapNode? TryParse(string? response)
