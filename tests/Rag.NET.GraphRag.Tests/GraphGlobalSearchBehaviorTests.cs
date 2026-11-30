@@ -459,10 +459,12 @@ public class GraphGlobalSearchBehaviorTests : IAsyncLifetime
         var sut = new GraphGlobalSearchBehavior(
             _chatClient, new GraphRagGlobalSearchOptions(), _chunkStore, _embedder, _graph);
 
-        var actual = await sut.HandleAsync(CreateContext(), CancellationToken.None,
-            (c, _) => ValueTask.FromResult(PlainResults()));
+        var articles = PlainResults();
 
-        Assert.Equal(PlainResults().Count, actual.Count);
+        var actual = await sut.HandleAsync(CreateContext(), CancellationToken.None,
+            (c, _) => ValueTask.FromResult(articles));
+
+        Assert.Equal(articles, actual);
         await _chatClient.DidNotReceiveWithAnyArgs().GetResponseAsync(
             Arg.Any<IEnumerable<ChatMessage>>(), Arg.Any<ChatOptions?>(), Arg.Any<CancellationToken>());
     }

@@ -14,8 +14,10 @@ namespace Rag.NET.GraphRag;
 /// <b>Additions pass, removals fail.</b> Ingests running alongside only append: an entity's
 /// description grows at its end and relationships are added. A removal derives a description again
 /// from what is left, and deletes the document's relationships. So the snapshot is current when every
-/// member entity still exists, has the type the run saw and starts with the description it saw, and
-/// every relationship between two members is still there.
+/// member entity still exists, has the type the run saw and holds the description it saw, either
+/// unchanged or followed by whole entries after the store's newline separator, and every
+/// relationship between two members is still there. A longer description that merely starts with
+/// the old one is a replacement, not an addition.
 /// </para>
 /// <para>
 /// <b>A changed type fails, addition or not.</b> The report prompt names each member's type, and
@@ -57,7 +59,7 @@ internal static class GraphSnapshotCheck
             if (members.Contains(entity.Name)
                 && (!current.TryGetValue(entity.Name, out var now)
                     || !string.Equals(now.Type, entity.Type, StringComparison.Ordinal)
-                    || !now.Description.StartsWith(entity.Description, StringComparison.Ordinal)))
+                    || !IsSameOrAppended(now.Description, entity.Description)))
             {
                 return false;
             }
@@ -65,6 +67,16 @@ internal static class GraphSnapshotCheck
 
         return RelationshipsRemain(snapshot, members, await graphStore.GetRelationshipsAsync(names, ct).ConfigureAwait(false));
     }
+
+    /// <summary>Reports whether a description is the one seen, or that one with entries appended.</summary>
+    /// <param name="now">The description in the store.</param>
+    /// <param name="seen">The description in the snapshot.</param>
+    /// <returns><see langword="true"/> when nothing the run read has changed.</returns>
+    private static bool IsSameOrAppended(string now, string seen) =>
+        string.Equals(now, seen, StringComparison.Ordinal)
+        || (now.Length > seen.Length
+            && now[seen.Length] == '\n'
+            && now.StartsWith(seen, StringComparison.Ordinal));
 
     /// <summary>Reports whether every relationship between two members is still in the store.</summary>
     /// <param name="snapshot">What the run read.</param>

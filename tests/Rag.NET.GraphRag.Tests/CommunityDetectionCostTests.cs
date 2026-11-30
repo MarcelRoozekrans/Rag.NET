@@ -236,7 +236,9 @@ public sealed class CommunityDetectionCostTests : IAsyncDisposable
         await RunOnceAsync(sut, "doc-2");
 
         Assert.Equal(2, counting.PageRankWriteBacks);
-        Assert.All((await _inner.GetFullGraphAsync(ct)).Communities, c => Assert.NotNull(c.ReportSummary));
+        var restored = (await _inner.GetFullGraphAsync(ct)).Communities;
+        Assert.NotEmpty(restored);
+        Assert.All(restored, c => Assert.NotNull(c.ReportSummary));
     }
 
     /// <remarks>
@@ -533,6 +535,61 @@ public sealed class CommunityDetectionCostTests : IAsyncDisposable
 
         Assert.False(await GraphSnapshotCheck.IsCurrentAsync(
             _inner, snapshot, [new Community(0, 0, ["A1", "A2"], null)], ct));
+    }
+
+    /// <remarks>
+    /// A re-ingest can replace a description with a longer one that merely starts with it. That is
+    /// not an addition: an addition appends a whole entry after the store's newline separator.
+    /// </remarks>
+    [Fact]
+    public async Task ADescriptionReplacedByALongerOneMakesTheSnapshotStale()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await _inner.AddEntitiesAsync([new GraphEntity("Acme", "Org", "Acme has 1 employee") { SourceDocumentId = "doc-a" }], ct);
+        var snapshot = await _inner.GetFullGraphAsync(ct);
+        IReadOnlyList<Community> members = [new Community(0, 0, ["Acme"], null)];
+
+        await _inner.AddEntitiesAsync([new GraphEntity("Acme", "Org", "Acme opened an office") { SourceDocumentId = "doc-b" }], ct);
+        Assert.True(await GraphSnapshotCheck.IsCurrentAsync(_inner, snapshot, members, ct));
+
+        _ = await _inner.RemoveDocumentAsync("doc-b", ct);
+        _ = await _inner.RemoveDocumentAsync("doc-a", ct);
+        await _inner.AddEntitiesAsync(
+            [new GraphEntity("Acme", "Org", "Acme has 1 employee-owned subsidiary") { SourceDocumentId = "doc-a" }], ct);
+
+        Assert.False(await GraphSnapshotCheck.IsCurrentAsync(_inner, snapshot, members, ct));
+    }
+
+    /// <remarks>
+    /// The legacy cleanup deletes reports from the document store. When that is also the chunk
+    /// store, it must leave the live set to the gated replacement, so a rebuild that fails while
+    /// embedding keeps the reports global search has.
+    /// </remarks>
+    [Fact]
+    public async Task ARebuildThatFailsKeepsTheReportsOfAChunkStoreSharedWithTheDocumentStore()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        SetupModels();
+        await SeedTwoCliquesAsync();
+        using var shared = new InMemoryVectorStore();
+        var chunks = new GraphChunkStore(shared);
+        var first = new CommunityDetectionBehavior(
+            _chatClient, _embedder, _inner, new GraphRagOptions { Enabled = true }, [], chunks);
+        Assert.True(await first.DetectNowAsync(CreateContext("doc-0"), chunks, ct) > 0);
+        Assert.NotEmpty(await PublishedReportsAsync(shared));
+
+        var failing = Substitute.For<IEmbeddingGenerator<string, Embedding<float>>>();
+        _ = failing.GenerateAsync(
+                Arg.Any<IEnumerable<string>>(), Arg.Any<EmbeddingGenerationOptions?>(), Arg.Any<CancellationToken>())
+            .Returns<Task<GeneratedEmbeddings<Embedding<float>>>>(_ => throw new InvalidOperationException("embedding failed"));
+        var behaviour = new CommunityDetectionBehavior(
+            _chatClient, failing, _inner, new GraphRagOptions { Enabled = true }, [], chunks);
+        using var bm25 = new InMemoryBm25Index();
+        var rebuilder = new GraphProjectionRebuilder(behaviour, chunks, shared, bm25);
+
+        _ = await Assert.ThrowsAsync<ModelCallException>(() => rebuilder.RebuildAsync(ct));
+
+        Assert.NotEmpty(await PublishedReportsAsync(shared));
     }
 
     /// <summary>A vector store whose first store fails.</summary>

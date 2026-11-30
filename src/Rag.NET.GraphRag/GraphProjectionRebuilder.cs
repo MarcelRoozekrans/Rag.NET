@@ -100,10 +100,16 @@ public sealed class GraphProjectionRebuilder(
 
         // Rebuilds before #1112 wrote the reports to the document stores, vector and BM25 (#487),
         // where they mixed with the articles. Those copies go; nothing writes there any more.
-        // First, so a chunk store configured on the document store keeps the set published below.
-        await vectorStore
-            .DeleteByDocumentIdAsync(ReportDocumentId, cancellationToken)
-            .ConfigureAwait(false);
+        // When the chunk store is the document store, those copies are the live set: the gated
+        // replacement below deletes them, and only once a new set is ready, so a rebuild that
+        // fails keeps the reports global search has.
+        if (!ReferenceEquals(vectorStore, chunkStore.Store))
+        {
+            await vectorStore
+                .DeleteByDocumentIdAsync(ReportDocumentId, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
         bm25Index.Remove(ReportDocumentId);
 
         // Detection replaces the report set in the chunk store itself, under the same gate and

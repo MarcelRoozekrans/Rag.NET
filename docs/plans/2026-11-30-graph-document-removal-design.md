@@ -109,3 +109,11 @@ Where the build placed what the design describes:
   - Global search fetches from the chunk store when no handed-down report survives the check. The
     guarded path reads the communities again after loading provenance, and maps a report only if
     it is unchanged.
+- Review after the third round, settled by the operator on 2026-11-30: five small findings fixed
+  in #1127, two concurrency designs filed as #1129.
+  - The snapshot check accepts a description only unchanged or with whole entries appended after
+    the newline separator.
+  - A rebuild whose chunk store is the document store leaves the live report set to the gated
+    replacement.
+  - Deleting a document while its own ingest is extracting, and a report removed and republished
+    with identical text between global search's reads, are tracked in #1129.

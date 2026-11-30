@@ -247,7 +247,8 @@ id removes exactly the reports and nothing else. Detection during ingestion uses
 replaces the set the same way.
 
 The id is reserved. With `UseGraphRag` or `UseMindMapExtraction`, ingesting a document under
-`graphrag://communities` throws an `ArgumentException` before anything is written or deleted, and
+`graphrag://communities` is refused before anything is written or deleted: `IIngestor.IngestAsync`
+returns a failed result whose `RagError.StorageFailed` carries the `ArgumentException`.
 `IIngestor.DeleteAsync` with that id leaves the report set in place.
 
 Before 3.0 the rebuilder wrote reports to the document vector store and BM25 index, where global
