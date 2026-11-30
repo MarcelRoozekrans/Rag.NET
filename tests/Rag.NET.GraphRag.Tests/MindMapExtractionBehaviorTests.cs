@@ -1,6 +1,10 @@
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
+using Rag.NET.Abstractions;
+using Rag.NET.DependencyInjection;
 using Rag.NET.Graph;
+using Rag.NET.Storage;
 using Rag.NET.Ingestion;
 using Rag.NET.Models;
 using Xunit;
@@ -35,6 +39,76 @@ public class MindMapExtractionBehaviorTests
         _chatClient.GetResponseAsync(
                 Arg.Any<IEnumerable<ChatMessage>>(), Arg.Any<ChatOptions?>(), Arg.Any<CancellationToken>())
             .Returns(new ChatResponse([new ChatMessage(ChatRole.Assistant, response)]));
+
+    private static ValueTask<IngestionResult> Next(IngestionContext c, CancellationToken ct) =>
+        ValueTask.FromResult(new IngestionResult { DocumentId = c.Metadata.DocumentId, ChunksStored = 0 });
+
+    /// <remarks>
+    /// A re-ingest replaces the document's mind map (#1112). It used to append: the root's summary
+    /// doubled with each ingest.
+    /// </remarks>
+    [Fact]
+    public async Task ReIngestingADocumentReplacesItsMindMap()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var graph = new SqliteGraphStore(":memory:");
+        SetupChatClient(ValidJson);
+        var options = new MindMapOptions { ExtractAtIngestion = true };
+        var sut = new MindMapExtractionBehavior(new MindMapExtractor(_chatClient, graph, options), options);
+
+        await sut.HandleAsync(CreateContext(), ct, Next);
+        await sut.HandleAsync(CreateContext(), ct, Next);
+
+        Assert.Equal("Root summary.", Assert.Single((await graph.GetFullGraphAsync(ct)).Entities).Description);
+    }
+
+    /// <remarks>
+    /// The mind map is written before GraphRAG extraction in the same ingest. Each removes the
+    /// document's earlier graph, but only the first one to run may do so, or GraphRAG extraction
+    /// deletes the mind map the same ingest just wrote.
+    /// </remarks>
+    [Fact]
+    public async Task GraphExtractionInTheSameIngestKeepsTheMindMap()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var graph = new SqliteGraphStore(":memory:");
+        SetupChatClient(ValidJson);
+        var options = new MindMapOptions { ExtractAtIngestion = true };
+        var mindMap = new MindMapExtractionBehavior(new MindMapExtractor(_chatClient, graph, options), options);
+        var extraction = new GraphEntityExtractionBehavior(
+            Substitute.For<IChatClient>(),
+            Substitute.For<IEmbeddingGenerator<string, Embedding<float>>>(),
+            graph,
+            new GraphRagOptions { Enabled = false });
+        var ctx = CreateContext();
+
+        await mindMap.HandleAsync(ctx, ct, (c, t) => extraction.HandleAsync(c, t, Next));
+
+        Assert.Equal("Root", Assert.Single((await graph.GetFullGraphAsync(ct)).Entities).Name);
+    }
+
+    /// <remarks>
+    /// Without <c>UseGraphRag</c> the mind map is still graph data a delete must reach.
+    /// </remarks>
+    [Fact]
+    public async Task DeletingADocumentRemovesItsMindMapWithoutGraphRag()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var graph = new SqliteGraphStore(":memory:");
+        var services = new ServiceCollection();
+        services.AddSingleton<IGraphStore>(graph);
+        services.AddSingleton(_chatClient);
+        services.AddSingleton(Substitute.For<IEmbeddingGenerator<string, Embedding<float>>>());
+        services.AddSingleton<IVectorStore>(new InMemoryVectorStore());
+        services.AddRagNet(rag => rag.UseMindMapExtraction());
+        await using var provider = services.BuildServiceProvider();
+        await graph.AddEntitiesAsync(
+            [new GraphEntity("Root", "MindMapNode", "Root summary.") { SourceDocumentId = "doc-1", SourceChunkIds = ["doc-1_0"] }], ct);
+
+        await provider.GetRequiredService<IIngestor>().DeleteAsync("doc-1", ct);
+
+        Assert.Empty((await graph.GetFullGraphAsync(ct)).Entities);
+    }
 
     [Fact]
     public async Task HandleAsync_WhenExtractAtIngestionFalse_DoesNotCallLlm()

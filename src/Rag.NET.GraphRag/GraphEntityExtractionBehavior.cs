@@ -104,7 +104,8 @@ public sealed partial class GraphEntityExtractionBehavior : IIngestionBehavior
     /// <remarks>
     /// <para>
     /// <b>First removes what an earlier ingest of the document wrote to the graph (#1112)</b>, with
-    /// or without <c>Overwrite</c>, and also when extraction is disabled. A re-ingest used to append:
+    /// or without <c>Overwrite</c>, and also when extraction is disabled, unless
+    /// <see cref="MindMapExtractionBehavior"/> already did in this ingest. A re-ingest used to append:
     /// descriptions grew by a copy per ingest, every edge was stored again, and text from an old
     /// version stayed under a chunk key the new version reuses, where the retrieval guards judge it
     /// by the new chunk's metadata. Other documents' parts of a shared entity stay.
@@ -123,7 +124,7 @@ public sealed partial class GraphEntityExtractionBehavior : IIngestionBehavior
         ArgumentNullException.ThrowIfNull(ctx);
         ArgumentNullException.ThrowIfNull(next);
 
-        _ = await _graphStore.RemoveDocumentAsync(ctx.Metadata.DocumentId.Value, ct).ConfigureAwait(false);
+        await GraphDocumentRemoval.RemoveOnceAsync(ctx, _graphStore, ct).ConfigureAwait(false);
 
         if (!_options.Enabled)
         {

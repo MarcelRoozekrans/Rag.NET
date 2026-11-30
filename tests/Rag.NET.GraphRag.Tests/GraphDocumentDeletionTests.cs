@@ -70,6 +70,15 @@ public sealed class GraphDocumentDeletionTests
         Assert.DoesNotContain(services, d => d.ServiceType == typeof(IDocumentScopedStore));
     }
 
+    [Fact]
+    public void GraphRagAndMindMapsRegisterOneDeletionHookBetweenThem()
+    {
+        var services = new ServiceCollection();
+        services.AddRagNet(rag => rag.UseGraphRag().UseMindMapExtraction());
+
+        Assert.Single(services, d => d.ServiceType == typeof(IDocumentDeletionHook));
+    }
+
     /// <remarks>
     /// The whole pipeline, twice over one document: extraction removes the old graph first,
     /// detection writes the dropped reports again, and the router replaces the graph chunks. Before

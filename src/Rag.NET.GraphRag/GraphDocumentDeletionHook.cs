@@ -6,7 +6,8 @@ namespace Rag.NET.GraphRag;
 /// <summary>Removes a deleted document from the graph and from <see cref="GraphChunkStore"/>.</summary>
 /// <remarks>
 /// <para>
-/// Registered by <c>UseGraphRag</c> and called by <c>IIngestor.DeleteAsync</c> (#1112). Before,
+/// Registered once by <c>UseGraphRag</c> and <c>UseMindMapExtraction</c>, and called by
+/// <c>IIngestor.DeleteAsync</c> (#1112). Before,
 /// a delete never reached the graph: the document's entities, edges and graph chunks stayed
 /// searchable, and community reports kept quoting them.
 /// </para>
@@ -17,9 +18,9 @@ namespace Rag.NET.GraphRag;
 /// document's graph and <see cref="GraphChunkRoutingBehavior"/> replaces its graph chunks.
 /// </para>
 /// </remarks>
-/// <param name="graphStore">The graph.</param>
-/// <param name="chunkStore">Where the graph's chunks are stored.</param>
-internal sealed class GraphDocumentDeletionHook(IGraphStore graphStore, GraphChunkStore chunkStore)
+/// <param name="graphStore">The graph; absent when only a mind map without a store is registered.</param>
+/// <param name="chunkStore">Where the graph's chunks are stored; absent without <c>UseGraphRag</c>.</param>
+internal sealed class GraphDocumentDeletionHook(IGraphStore? graphStore = null, GraphChunkStore? chunkStore = null)
     : IDocumentDeletionHook
 {
     /// <inheritdoc/>
@@ -29,7 +30,14 @@ internal sealed class GraphDocumentDeletionHook(IGraphStore graphStore, GraphChu
     /// </remarks>
     public async Task OnDocumentDeletedAsync(string documentId, CancellationToken cancellationToken = default)
     {
-        _ = await graphStore.RemoveDocumentAsync(documentId, cancellationToken).ConfigureAwait(false);
-        await chunkStore.Store.DeleteByDocumentIdAsync(documentId, cancellationToken).ConfigureAwait(false);
+        if (graphStore is not null)
+        {
+            _ = await graphStore.RemoveDocumentAsync(documentId, cancellationToken).ConfigureAwait(false);
+        }
+
+        if (chunkStore is not null)
+        {
+            await chunkStore.Store.DeleteByDocumentIdAsync(documentId, cancellationToken).ConfigureAwait(false);
+        }
     }
 }

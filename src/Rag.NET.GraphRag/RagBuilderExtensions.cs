@@ -1,5 +1,6 @@
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Rag.NET.Abstractions;
 using Rag.NET.DependencyInjection;
@@ -102,10 +103,7 @@ public static class RagBuilderExtensions
         // A delete has to reach the graph and its chunks (#1112). A deletion hook, not a
         // document-scoped store: StorageBehavior purges those on every ingest, after extraction
         // has written the graph.
-        builder.Services.AddSingleton<IDocumentDeletionHook>(sp =>
-            new GraphDocumentDeletionHook(
-                sp.GetRequiredService<IGraphStore>(),
-                sp.GetRequiredService<GraphChunkStore>()));
+        AddDeletionHook(builder.Services);
 
         // The on-demand counterpart to the ingest-time growth threshold (#300). Registered rather
         // than left for callers to construct, because it must share the ONE CommunityDetectionBehavior
@@ -301,6 +299,9 @@ public static class RagBuilderExtensions
         builder.Services.RagIngestionPipeline(nameof(UseMindMapExtraction))
             .Add<MindMapExtractionBehavior>(after: typeof(ChunkSanitiserBehavior));
 
+        // The map is graph data too, so a delete has to reach it without UseGraphRag (#1112).
+        AddDeletionHook(builder.Services);
+
         return builder;
     }
 
@@ -314,6 +315,16 @@ public static class RagBuilderExtensions
     /// <param name="paramName">The caller's configuring delegate, for <see cref="ArgumentException.ParamName"/>.</param>
     /// <param name="description">What was being configured, for the failure message.</param>
     /// <exception cref="ArgumentException">The options violate a declared constraint.</exception>
+    /// <summary>Registers the graph's deletion hook, once whichever Use method calls it.</summary>
+    /// <remarks>
+    /// By type, so <c>TryAddEnumerable</c> can tell a second call from a different hook. The
+    /// container passes whichever of the graph store and <see cref="GraphChunkStore"/> is
+    /// registered: a mind map can run with neither.
+    /// </remarks>
+    /// <param name="services">The container.</param>
+    private static void AddDeletionHook(IServiceCollection services) =>
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IDocumentDeletionHook, GraphDocumentDeletionHook>());
+
     private static void ThrowIfInvalid(
         ZeroAlloc.Validation.ValidationResult result, string paramName, string description)
     {

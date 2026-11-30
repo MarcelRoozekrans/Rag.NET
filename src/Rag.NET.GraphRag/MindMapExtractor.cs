@@ -76,6 +76,9 @@ public sealed partial class MindMapExtractor
     /// <summary>The sanitisers node summaries go through; empty when none.</summary>
     internal IReadOnlyList<IChunkSanitiser> Sanitisers => _sanitisers;
 
+    /// <summary>The store the map is written to; <see langword="null"/> when it is not stored.</summary>
+    internal IGraphStore? GraphStore => _graphStore;
+
     /// <summary>
     /// Extract a mind-map tree from <paramref name="text"/>. If an IGraphStore was provided,
     /// nodes are written as GraphEntity (Type = "mind_map_node") and edges as GraphRelationship
