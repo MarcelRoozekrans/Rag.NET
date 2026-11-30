@@ -864,7 +864,7 @@ public sealed class SqliteGraphStore : IGraphStore
     /// </remarks>
     public Task<IReadOnlyList<int>> RemoveDocumentAsync(string documentId, CancellationToken ct = default)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(documentId);
+        ArgumentException.ThrowIfNullOrEmpty(documentId);
 
         using var transaction = _connection.BeginTransaction();
 

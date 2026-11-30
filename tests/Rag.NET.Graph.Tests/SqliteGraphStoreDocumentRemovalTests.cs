@@ -203,16 +203,29 @@ public sealed class SqliteGraphStoreDocumentRemovalTests : IAsyncDisposable
         Assert.Null(reports[1]);
         Assert.Null(reports[2]);
         Assert.Equal("report three", reports[3]);
-        await Assert.ThrowsAsync<ArgumentException>(() => store.RemoveDocumentAsync(" ", ct));
+        await Assert.ThrowsAsync<ArgumentException>(() => store.RemoveDocumentAsync("", ct));
     }
 
-    [Theory]
-    [InlineData("")]
-    [InlineData(" ")]
-    public async Task ABlankDocumentIdIsRejected(string documentId)
+    [Fact]
+    public async Task AnEmptyDocumentIdIsRejected()
     {
         await Assert.ThrowsAsync<ArgumentException>(
-            () => _store.RemoveDocumentAsync(documentId, TestContext.Current.CancellationToken));
+            () => _store.RemoveDocumentAsync("", TestContext.Current.CancellationToken));
+    }
+
+    /// <remarks>
+    /// <c>DocumentId</c> accepts any non-empty string, so a whitespace id is a real document. Only
+    /// the empty string is reserved, for text written with no source document.
+    /// </remarks>
+    [Fact]
+    public async Task AWhitespaceDocumentIdIsADocumentLikeAnyOther()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await _store.AddEntitiesAsync([Entity("Acme", "from blank", " ")], ct);
+
+        await _store.RemoveDocumentAsync(" ", ct);
+
+        Assert.Empty(await _store.GetEntitiesAsync(["Acme"], ct));
     }
 
     /// <remarks>

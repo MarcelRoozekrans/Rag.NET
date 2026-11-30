@@ -244,7 +244,7 @@ public interface IGraphStore : IAsyncDisposable
     /// <returns>The ids of the communities whose report was dropped.</returns>
     async Task<IReadOnlyList<int>> RemoveDocumentAsync(string documentId, CancellationToken ct = default)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(documentId);
+        ArgumentException.ThrowIfNullOrEmpty(documentId);
 
         var graph = await GetFullGraphAsync(ct).ConfigureAwait(false);
         var touched = new HashSet<string>(GraphNames.Comparer);

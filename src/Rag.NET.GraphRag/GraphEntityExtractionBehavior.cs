@@ -100,11 +100,31 @@ public sealed partial class GraphEntityExtractionBehavior : IIngestionBehavior
     /// <summary>The sanitisers extracted descriptions go through; empty when none.</summary>
     internal IReadOnlyList<IChunkSanitiser> Sanitisers => _sanitisers;
 
+    /// <inheritdoc/>
+    /// <remarks>
+    /// <para>
+    /// <b>First removes what an earlier ingest of the document wrote to the graph (#1112)</b>, with
+    /// or without <c>Overwrite</c>, and also when extraction is disabled. A re-ingest used to append:
+    /// descriptions grew by a copy per ingest, every edge was stored again, and text from an old
+    /// version stayed under a chunk key the new version reuses, where the retrieval guards judge it
+    /// by the new chunk's metadata. Other documents' parts of a shared entity stay.
+    /// </para>
+    /// <para>
+    /// Removal drops the report of every community the document touched; community detection,
+    /// later in the same pipeline, sees the missing reports and writes them again.
+    /// <c>GraphChunkRoutingBehavior</c> replaces the document's graph chunks.
+    /// </para>
+    /// </remarks>
     public async ValueTask<IngestionResult> HandleAsync(
         IngestionContext ctx,
         CancellationToken ct,
         Func<IngestionContext, CancellationToken, ValueTask<IngestionResult>> next)
     {
+        ArgumentNullException.ThrowIfNull(ctx);
+        ArgumentNullException.ThrowIfNull(next);
+
+        _ = await _graphStore.RemoveDocumentAsync(ctx.Metadata.DocumentId.Value, ct).ConfigureAwait(false);
+
         if (!_options.Enabled)
         {
             return await next(ctx, ct).ConfigureAwait(false);
