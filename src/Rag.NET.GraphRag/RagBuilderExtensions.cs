@@ -99,6 +99,14 @@ public static class RagBuilderExtensions
 
         RegisterIngestionBehaviors(builder.Services, options);
 
+        // A delete has to reach the graph and its chunks (#1112). A deletion hook, not a
+        // document-scoped store: StorageBehavior purges those on every ingest, after extraction
+        // has written the graph.
+        builder.Services.AddSingleton<IDocumentDeletionHook>(sp =>
+            new GraphDocumentDeletionHook(
+                sp.GetRequiredService<IGraphStore>(),
+                sp.GetRequiredService<GraphChunkStore>()));
+
         // The on-demand counterpart to the ingest-time growth threshold (#300). Registered rather
         // than left for callers to construct, because it must share the ONE CommunityDetectionBehavior
         // singleton: that instance holds the debounce baseline, and a rebuild resets it so ingestion

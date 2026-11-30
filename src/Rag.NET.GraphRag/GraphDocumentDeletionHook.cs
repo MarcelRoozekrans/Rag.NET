@@ -1,0 +1,35 @@
+using Rag.NET.Abstractions;
+using Rag.NET.Graph;
+
+namespace Rag.NET.GraphRag;
+
+/// <summary>Removes a deleted document from the graph and from <see cref="GraphChunkStore"/>.</summary>
+/// <remarks>
+/// <para>
+/// Registered by <c>UseGraphRag</c> and called by <c>IIngestor.DeleteAsync</c> (#1112). Before,
+/// a delete never reached the graph: the document's entities, edges and graph chunks stayed
+/// searchable, and community reports kept quoting them.
+/// </para>
+/// <para>
+/// A deletion hook rather than an <see cref="IDocumentScopedStore"/>, because
+/// <c>StorageBehavior</c> purges scoped stores on every ingest after graph extraction has written.
+/// Re-ingest is handled in the pipeline: <see cref="GraphEntityExtractionBehavior"/> removes the
+/// document's graph and <see cref="GraphChunkRoutingBehavior"/> replaces its graph chunks.
+/// </para>
+/// </remarks>
+/// <param name="graphStore">The graph.</param>
+/// <param name="chunkStore">Where the graph's chunks are stored.</param>
+internal sealed class GraphDocumentDeletionHook(IGraphStore graphStore, GraphChunkStore chunkStore)
+    : IDocumentDeletionHook
+{
+    /// <inheritdoc/>
+    /// <remarks>
+    /// The communities the document touched lose their report until the next ingest runs
+    /// community detection again, or <see cref="GraphProjectionRebuilder"/> runs.
+    /// </remarks>
+    public async Task OnDocumentDeletedAsync(string documentId, CancellationToken cancellationToken = default)
+    {
+        _ = await graphStore.RemoveDocumentAsync(documentId, cancellationToken).ConfigureAwait(false);
+        await chunkStore.Store.DeleteByDocumentIdAsync(documentId, cancellationToken).ConfigureAwait(false);
+    }
+}
