@@ -1,6 +1,10 @@
 # Session State
 
-**Last updated:** 2026-11-29. **Next:** none queued. Release PR #1116 (2.0.3) waits for the
+**Last updated:** 2026-11-30. **Next:** #1111, on branch `fix/graphrag-context-guards`: GraphRAG
+graph context reaches the prompt without RBAC, retrieval guards or sanitising. The operator chose it
+on 2026-11-30. Start with a design pass: where graph context joins the prompt, and which guards the
+vector path runs that the graph path skips. Show the design to the operator before building. #1112,
+graph data left behind on delete or re-ingest, follows. Release PR #1116 (2.0.3) waits for the
 operator.
 
 **Handoff, 2026-11-29, after #1121.**
