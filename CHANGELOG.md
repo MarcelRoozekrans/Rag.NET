@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.0.4](https://github.com/MarcelRoozekrans/Rag.NET/compare/v2.0.3...v2.0.4) (2026-11-30)
+
+
+### Bug Fixes
+
+* **graphrag:** check graph context against the retrieval guards and sanitise graph text ([ae01997](https://github.com/MarcelRoozekrans/Rag.NET/commit/ae01997ef18282ed207cd1b68abdc9b51ea1aba7)), closes [#1111](https://github.com/MarcelRoozekrans/Rag.NET/issues/1111)
+
 ## [2.0.3](https://github.com/MarcelRoozekrans/Rag.NET/compare/v2.0.2...v2.0.3) (2026-11-29)
 
 
