@@ -371,7 +371,7 @@ public sealed class GraphStoreBatchReadTests
     /// type that does not override them. This is that type and nothing more.
     /// </remarks>
     /// <param name="inner">The real store.</param>
-    private sealed class DefaultShim(SqliteGraphStore inner) : IGraphStore
+    internal sealed class DefaultShim(SqliteGraphStore inner) : IGraphStore
     {
         public Task AddEntitiesAsync(IReadOnlyList<GraphEntity> entities, CancellationToken ct = default) =>
             inner.AddEntitiesAsync(entities, ct);
