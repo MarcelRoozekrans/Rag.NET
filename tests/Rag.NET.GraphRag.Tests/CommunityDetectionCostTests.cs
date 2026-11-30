@@ -139,7 +139,9 @@ public sealed class CommunityDetectionCostTests : IAsyncDisposable
         Assert.Equal(1, counting.PageRankWriteBacks);
 
         using var vectorStore = new InMemoryVectorStore();
-        var sut = new GraphProjectionRebuilder(behaviour, vectorStore, new InMemoryBm25Index());
+        using var chunkStore = new InMemoryVectorStore();
+        var sut = new GraphProjectionRebuilder(
+            behaviour, new GraphChunkStore(chunkStore), vectorStore, new InMemoryBm25Index());
 
         var communities = await sut.RebuildAsync(TestContext.Current.CancellationToken);
 
@@ -149,10 +151,12 @@ public sealed class CommunityDetectionCostTests : IAsyncDisposable
 
     /// <remarks>
     /// Reports are addressable: they go under a synthetic document id rather than whichever article
-    /// happened to trigger detection, so deleting that id removes exactly the reports.
+    /// happened to trigger detection, so deleting that id removes exactly the reports. They go to
+    /// <see cref="GraphChunkStore"/>, where global search reads them; the rebuilder wrote them to
+    /// the document store until #1112.
     /// </remarks>
     [Fact]
-    public async Task RebuildStoresReportsUnderTheSyntheticDocumentId()
+    public async Task RebuildStoresReportsInTheGraphChunkStoreUnderTheSyntheticDocumentId()
     {
         SetupModels();
         await SeedTwoCliquesAsync();
@@ -160,15 +164,22 @@ public sealed class CommunityDetectionCostTests : IAsyncDisposable
             _chatClient, _embedder, _inner, new GraphRagOptions { Enabled = true });
 
         using var vectorStore = new InMemoryVectorStore();
-        var sut = new GraphProjectionRebuilder(behaviour, vectorStore, new InMemoryBm25Index());
+        using var chunkStore = new InMemoryVectorStore();
+        var sut = new GraphProjectionRebuilder(
+            behaviour, new GraphChunkStore(chunkStore), vectorStore, new InMemoryBm25Index());
 
         _ = await sut.RebuildAsync(TestContext.Current.CancellationToken);
 
-        var stored = await vectorStore.SearchAsync(
+        var stored = await chunkStore.SearchAsync(
+            new float[] { 0.1f, 0.2f, 0.3f },
+            new SearchOptions { TopK = 100 },
+            TestContext.Current.CancellationToken);
+        var inDocumentStore = await vectorStore.SearchAsync(
             new float[] { 0.1f, 0.2f, 0.3f },
             new SearchOptions { TopK = 100 },
             TestContext.Current.CancellationToken);
 
+        Assert.Empty(inDocumentStore);
         Assert.NotEmpty(stored);
         Assert.All(stored, r => Assert.Equal(
             GraphProjectionRebuilder.ReportDocumentId, r.Chunk.DocumentId.Value));
@@ -251,6 +262,45 @@ public sealed class CommunityDetectionCostTests : IAsyncDisposable
         Assert.NotEmpty(reports);
         Assert.All(reports, r => Assert.Equal(GraphProjectionRebuilder.ReportDocumentId, r.DocumentId.Value));
         Assert.Equal(reports.Count, reports.Select(r => r.ChunkIndex).Distinct().Count());
+    }
+
+    /// <remarks>
+    /// Rebuilds before #1112 wrote reports to the document store. A rebuild clears those, and
+    /// replaces the set in the chunk store, so neither store keeps a report the graph no longer has.
+    /// </remarks>
+    [Fact]
+    public async Task RebuildClearsLegacyReportsAndReplacesTheCurrentSet()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        SetupModels();
+        await SeedTwoCliquesAsync();
+        var behaviour = new CommunityDetectionBehavior(
+            _chatClient, _embedder, _inner, new GraphRagOptions { Enabled = true });
+        using var vectorStore = new InMemoryVectorStore();
+        using var chunkStore = new InMemoryVectorStore();
+        var stale = new EmbeddedChunk
+        {
+            Chunk = new TextChunk
+            {
+                Text = "stale report",
+                DocumentId = new DocumentId(GraphProjectionRebuilder.ReportDocumentId),
+                ChunkIndex = -99,
+                Metadata = new Dictionary<string, MetadataValue>(StringComparer.Ordinal) { ["graph_type"] = "community_report" },
+            },
+            Embedding = new float[] { 0.1f, 0.2f, 0.3f },
+        };
+        await vectorStore.StoreAsync([stale], ct);
+        await chunkStore.StoreAsync([stale], ct);
+
+        var rebuilder = new GraphProjectionRebuilder(
+            behaviour, new GraphChunkStore(chunkStore), vectorStore, new InMemoryBm25Index());
+        _ = await rebuilder.RebuildAsync(ct);
+
+        var all = new SearchOptions { TopK = 100 };
+        Assert.Empty(await vectorStore.SearchAsync(new float[] { 0.1f, 0.2f, 0.3f }, all, ct));
+        var reports = await chunkStore.SearchAsync(new float[] { 0.1f, 0.2f, 0.3f }, all, ct);
+        Assert.NotEmpty(reports);
+        Assert.DoesNotContain(reports, r => string.Equals(r.Chunk.Text, "stale report", StringComparison.Ordinal));
     }
 
     private async Task RunOnceAsync(CommunityDetectionBehavior sut, string documentId) =>
@@ -359,18 +409,15 @@ public sealed class CommunityDetectionCostTests : IAsyncDisposable
     }
 
     /// <summary>
-    /// A projection rebuild replaces the report chunks' BM25 postings as well as their vectors.
+    /// A projection rebuild removes the report postings earlier rebuilds left in the BM25 index.
     /// </summary>
     /// <remarks>
-    /// <b>The same defect #487 recorded for <c>RaptorTreeRebuilder</c>, in the sibling nobody had
-    /// looked at.</b> <c>RebuildAsync</c> wrote through <c>IVectorStore</c> and never touched
-    /// <c>IBm25Index</c>, so after a rebuild the vector store held the new community reports while
-    /// BM25 held the previous run's: the rebuilt reports were invisible to keyword and hybrid
-    /// search and the stale ones were still returned. It could not be fixed before #490 moved id
-    /// allocation into the index — there was no allocator a caller outside an ingest could use.
+    /// #487 made the rebuilder replace the reports' BM25 postings alongside their vectors in the
+    /// document stores. Since #1112 reports live in <see cref="GraphChunkStore"/> only, where
+    /// global search reads them, so the postings an earlier rebuild wrote are stale and must go.
     /// </remarks>
     [Fact]
-    public async Task RebuildAsync_ReplacesTheReportsBm25Postings()
+    public async Task RebuildAsync_RemovesReportPostingsEarlierRebuildsLeftInBm25()
     {
         var ct = TestContext.Current.CancellationToken;
         using var bm25 = new InMemoryBm25Index();
@@ -389,7 +436,8 @@ public sealed class CommunityDetectionCostTests : IAsyncDisposable
             _chatClient, _embedder, _inner, new GraphRagOptions { Enabled = true });
 
         using var vectorStore = new InMemoryVectorStore();
-        var rebuilder = new GraphProjectionRebuilder(behaviour, vectorStore, bm25);
+        using var chunkStore = new InMemoryVectorStore();
+        var rebuilder = new GraphProjectionRebuilder(behaviour, new GraphChunkStore(chunkStore), vectorStore, bm25);
 
         var communities = await rebuilder.RebuildAsync(ct);
         Assert.True(communities > 0, "the fixture must produce at least one community for this to mean anything");

@@ -114,6 +114,7 @@ public static class RagBuilderExtensions
         builder.Services.AddSingleton<GraphProjectionRebuilder>(sp =>
             new GraphProjectionRebuilder(
                 sp.GetRequiredService<CommunityDetectionBehavior>(),
+                sp.GetRequiredService<GraphChunkStore>(),
                 sp.GetRequiredService<IVectorStore>(),
                 sp.GetRequiredService<IBm25Index>()));
 

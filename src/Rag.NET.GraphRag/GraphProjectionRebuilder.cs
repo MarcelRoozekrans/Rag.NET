@@ -34,13 +34,23 @@ namespace Rag.NET.GraphRag;
 /// <see cref="DocumentId"/>, and during ingestion they took whichever document happened to trigger
 /// detection — a corpus-level summary filed under one arbitrary article. Here they are filed under
 /// <see cref="ReportDocumentId"/>, which makes them addressable: deleting that id removes exactly
-/// the reports and nothing else.
+/// the reports and nothing else. Ingestion uses the same id since #1112.
+/// </para>
+/// <para>
+/// <b>Reports go to <see cref="GraphChunkStore"/>, where global search reads them.</b> Until #1112
+/// this wrote them to the document vector store and BM25 index, where global search never looked
+/// and where they mixed with the articles. A rebuild now removes those copies.
 /// </para>
 /// </remarks>
 /// <param name="behavior">The detection implementation, shared with the ingestion path.</param>
-/// <param name="vectorStore">Where the report chunks are written.</param>
+/// <param name="chunkStore">Where the report chunks are written.</param>
+/// <param name="vectorStore">
+/// The document vector store, read only to delete report chunks earlier versions wrote there.
+/// </param>
+/// <param name="bm25Index">The document BM25 index, for the same clean-up.</param>
 public sealed class GraphProjectionRebuilder(
     CommunityDetectionBehavior behavior,
+    GraphChunkStore chunkStore,
     IVectorStore vectorStore,
     IBm25Index bm25Index)
 {
@@ -89,31 +99,27 @@ public sealed class GraphProjectionRebuilder(
         };
 
         var communities = await behavior.DetectNowAsync(ctx, cancellationToken).ConfigureAwait(false);
-        if (communities == 0)
-        {
-            return 0;
-        }
 
-        await vectorStore
+        // Removed before the new set is stored, and also when there is no new set: Leiden is not
+        // stable across runs, so a smaller projection must not leave the surplus behind, and an
+        // empty graph has no reports at all.
+        await chunkStore.Store
             .DeleteByDocumentIdAsync(ReportDocumentId, cancellationToken)
             .ConfigureAwait(false);
 
-        await vectorStore
-            .StoreAsync(ctx.EmbeddedChunks, cancellationToken)
-            .ConfigureAwait(false);
-
-        // BM25 too, which this used to skip entirely -- the same defect #487 recorded for
-        // RaptorTreeRebuilder, in the sibling nobody had looked at. Without it a rebuild left the
-        // vector store holding the new community reports while BM25 held the previous run's, so
-        // the rebuilt reports were invisible to keyword and hybrid search and the stale ones were
-        // still returned. Remove-then-add for the reason the vector store is deleted first:
-        // community detection is not stable across runs, so a smaller projection must not leave
-        // the surplus behind.
-        bm25Index.Remove(ReportDocumentId);
-        foreach (ref readonly var embedded in System.Runtime.InteropServices.CollectionsMarshal.AsSpan(ctx.EmbeddedChunks))
+        if (ctx.EmbeddedChunks.Count > 0)
         {
-            bm25Index.Add(embedded.Chunk);
+            await chunkStore.Store
+                .StoreAsync(ctx.EmbeddedChunks, cancellationToken)
+                .ConfigureAwait(false);
         }
+
+        // Rebuilds before #1112 wrote the reports to the document stores, vector and BM25 (#487),
+        // where they mixed with the articles. Those copies go; nothing writes there any more.
+        await vectorStore
+            .DeleteByDocumentIdAsync(ReportDocumentId, cancellationToken)
+            .ConfigureAwait(false);
+        bm25Index.Remove(ReportDocumentId);
 
         return communities;
     }
