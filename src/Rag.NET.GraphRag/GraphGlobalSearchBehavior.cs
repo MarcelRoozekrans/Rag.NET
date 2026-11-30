@@ -19,29 +19,35 @@ public sealed class GraphGlobalSearchBehavior : IRetrievalBehavior
     private readonly GraphRagGlobalSearchOptions options;
     private readonly GraphChunkStore chunkStore;
     private readonly IEmbeddingGenerator<string, Embedding<float>> embedder;
-    private readonly IGraphStore? graphStore;
+    private readonly IGraphStore graphStore;
     private readonly GraphContextGuard guard;
 
     /// <summary>Creates the behaviour, running no retrieval guards over community reports.</summary>
     /// <remarks>
-    /// Kept for callers that construct the behaviour by hand. <c>UseGraphRag</c> registers it
-    /// through the overload that takes the registered guards; an instance built with this one sends
-    /// every report to the model, whatever guards the container holds.
+    /// For callers that construct the behaviour by hand. <c>UseGraphRag</c> registers it through
+    /// the overload that takes the registered guards; an instance built with this one sends every
+    /// current report to the model, whatever guards the container holds. It still reads the graph
+    /// store, to send each community's current report and leave out a community with none (#1112).
     /// </remarks>
     /// <param name="chatClient">Writes the map and reduce answers.</param>
     /// <param name="options">Batch size, candidate count and the optional chat client override.</param>
     /// <param name="chunkStore">The graph's own vector store, holding community reports (#247).</param>
     /// <param name="embedder">Embeds the query for the report fetch.</param>
+    /// <param name="graphStore">Where communities and their current reports live.</param>
     public GraphGlobalSearchBehavior(
         IChatClient chatClient,
         GraphRagGlobalSearchOptions options,
         GraphChunkStore chunkStore,
-        IEmbeddingGenerator<string, Embedding<float>> embedder)
+        IEmbeddingGenerator<string, Embedding<float>> embedder,
+        IGraphStore graphStore)
     {
+        ArgumentNullException.ThrowIfNull(graphStore);
+
         this.chatClient = chatClient;
         this.options = options;
         this.chunkStore = chunkStore;
         this.embedder = embedder;
+        this.graphStore = graphStore;
         guard = new GraphContextGuard([], null, NullLogger.Instance);
     }
 
@@ -111,12 +117,11 @@ public sealed class GraphGlobalSearchBehavior : IRetrievalBehavior
         if (communityReports.Count == 0)
             return results;
 
-        if (guard.IsActive)
-        {
-            communityReports = await GuardReportsAsync(communityReports, ct).ConfigureAwait(false);
-            if (communityReports.Count == 0)
-                return otherResults.AsReadOnly();
-        }
+        communityReports = guard.IsActive
+            ? await GuardReportsAsync(communityReports, ct).ConfigureAwait(false)
+            : await CurrentReportsAsync(communityReports, ct).ConfigureAwait(false);
+        if (communityReports.Count == 0)
+            return otherResults.AsReadOnly();
 
         using var activity = RagTelemetrySource.ActivitySource.StartActivity("ragnet.graphrag.search");
         activity?.SetTag("graphrag.search.mode", "global");
@@ -198,25 +203,8 @@ public sealed class GraphGlobalSearchBehavior : IRetrievalBehavior
     /// <returns>The permitted reports, with their text as the guards left it.</returns>
     private async Task<List<SearchResult>> GuardReportsAsync(List<SearchResult> reports, CancellationToken ct)
     {
-        var ids = new HashSet<int>();
-        foreach (var report in reports)
-        {
-            if (CommunityIdOf(report) is { } id)
-            {
-                _ = ids.Add(id);
-            }
-        }
-
-        var communities = new Dictionary<int, Community>();
-        if (ids.Count > 0 && graphStore is not null)
-        {
-            foreach (var community in await graphStore.GetCommunitiesAsync(ids, ct).ConfigureAwait(false))
-            {
-                communities[community.Id] = community;
-            }
-        }
-
-        if (communities.Count == 0 || graphStore is null)
+        var communities = await LoadCommunitiesAsync(reports, ct).ConfigureAwait(false);
+        if (communities.Count == 0)
         {
             guard.ReportUncheckable("global", reports.Count);
             return [];
@@ -235,6 +223,60 @@ public sealed class GraphGlobalSearchBehavior : IRetrievalBehavior
 
         guard.ReportUncheckable("global", uncheckable + unknown);
         return kept.ConvertAll(k => k.Report);
+    }
+
+    /// <summary>Replaces each report chunk's text with its community's current report.</summary>
+    /// <remarks>
+    /// <para>
+    /// The unguarded counterpart of <see cref="GuardReportsAsync"/>, and the reason this behaviour
+    /// reads the graph store with no guard registered (#1112). Removing a document drops the
+    /// reports of the communities it touched, but their chunks stay in the chunk store until the
+    /// next detection run replaces the set: the store deletes by document id only, and the set
+    /// shares one. Without this check global search would keep quoting a report about a deleted
+    /// document.
+    /// </para>
+    /// <para>
+    /// A chunk whose community holds no report, or no longer exists, is left out. Chunks written
+    /// before #1112 under other document ids are handled the same way.
+    /// </para>
+    /// </remarks>
+    /// <param name="reports">Candidate report chunks.</param>
+    /// <param name="ct">Cancels the read.</param>
+    /// <returns>One chunk per community that holds a report, carrying that report.</returns>
+    private async Task<List<SearchResult>> CurrentReportsAsync(List<SearchResult> reports, CancellationToken ct)
+    {
+        var communities = await LoadCommunitiesAsync(reports, ct).ConfigureAwait(false);
+        var candidates = SelectCurrentReports(reports, communities, out _);
+        return candidates.ConvertAll(
+            c => c.Report with { Chunk = c.Report.Chunk with { Text = c.Community.ReportSummary! } });
+    }
+
+    /// <summary>Reads the communities the report chunks name, in one store call.</summary>
+    /// <param name="reports">Candidate report chunks.</param>
+    /// <param name="ct">Cancels the read.</param>
+    /// <returns>The communities the store holds, by id.</returns>
+    private async Task<Dictionary<int, Community>> LoadCommunitiesAsync(
+        List<SearchResult> reports, CancellationToken ct)
+    {
+        var ids = new HashSet<int>();
+        foreach (var report in reports)
+        {
+            if (CommunityIdOf(report) is { } id)
+            {
+                _ = ids.Add(id);
+            }
+        }
+
+        var communities = new Dictionary<int, Community>();
+        if (ids.Count > 0)
+        {
+            foreach (var community in await graphStore.GetCommunitiesAsync(ids, ct).ConfigureAwait(false))
+            {
+                communities[community.Id] = community;
+            }
+        }
+
+        return communities;
     }
 
     /// <summary>Pairs each report chunk with the community it names, once per community.</summary>

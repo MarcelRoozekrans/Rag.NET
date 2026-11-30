@@ -487,7 +487,8 @@ internal sealed class GraphRagRun : IAsyncDisposable
     public async Task<IReadOnlyList<SearchResult>> GlobalSearchAsync(
         string query, IChatClient chatClient, CancellationToken cancellationToken)
     {
-        var behavior = new GraphGlobalSearchBehavior(chatClient, _globalRetrievalOptions, ChunkStore, _embedder);
+        var behavior = new GraphGlobalSearchBehavior(
+            chatClient, _globalRetrievalOptions, ChunkStore, _embedder, _graphStore);
 
         return await behavior.HandleAsync(CreateContext(query), cancellationToken, RetrieveAsync);
     }
