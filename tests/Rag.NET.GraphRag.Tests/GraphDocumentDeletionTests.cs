@@ -70,6 +70,68 @@ public sealed class GraphDocumentDeletionTests
         Assert.DoesNotContain(services, d => d.ServiceType == typeof(IDocumentScopedStore));
     }
 
+    /// <remarks>
+    /// The whole pipeline, twice over one document: extraction removes the old graph first,
+    /// detection writes the dropped reports again, and the router replaces the graph chunks. Before
+    /// #1112 the second ingest doubled the description and the edge, and stored a second report set.
+    /// </remarks>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task IngestingADocumentTwiceLeavesOneIngestsGraph(bool overwrite)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var chunks = new InMemoryVectorStore();
+        var chat = Substitute.For<IChatClient>();
+        chat.GetResponseAsync(Arg.Any<IEnumerable<ChatMessage>>(), Arg.Any<ChatOptions?>(), Arg.Any<CancellationToken>())
+            .Returns(new ChatResponse([new ChatMessage(ChatRole.Assistant, """
+                {"entities":[{"name":"Acme","type":"Organization","description":"Makes anvils"},
+                {"name":"Beta","type":"Organization","description":"Buys anvils"}],
+                "relationships":[{"source":"Acme","target":"Beta","description":"supplies","weight":1.0}]}
+                """)]));
+        var embedder = Substitute.For<IEmbeddingGenerator<string, Embedding<float>>>();
+        embedder.GenerateAsync(Arg.Any<IEnumerable<string>>(), Arg.Any<EmbeddingGenerationOptions?>(), Arg.Any<CancellationToken>())
+            .Returns(call => Task.FromResult(new GeneratedEmbeddings<Embedding<float>>(
+                call.Arg<IEnumerable<string>>().Select(_ => new Embedding<float>(new float[] { 0.1f, 0.2f, 0.3f })))));
+        var services = new ServiceCollection();
+        services.AddSingleton(chat);
+        services.AddSingleton(embedder);
+        services.AddSingleton<IVectorStore>(new InMemoryVectorStore());
+        // No gleaning: the stub answers every prompt alike, so a gleaning pass would add the same
+        // entities again within one ingest, which is not what this test is about.
+        services.AddRagNet(rag => rag.UseGraphRag(o => o.GleaningPasses = 0, chunks: c => c.Use(chunks)));
+        await using var provider = services.BuildServiceProvider();
+        var ingestor = provider.GetRequiredService<IIngestor>();
+
+        await IngestOnceAsync(ingestor, overwrite, ct);
+        await IngestOnceAsync(ingestor, overwrite, ct);
+
+        var graph = await provider.GetRequiredService<IGraphStore>().GetFullGraphAsync(ct);
+        Assert.Equal(
+            "Makes anvils",
+            Assert.Single(graph.Entities, e => string.Equals(e.Name, "Acme", StringComparison.Ordinal)).Description);
+        Assert.Single(graph.Relationships);
+        Assert.All(graph.Communities, c => Assert.NotNull(c.ReportSummary));
+
+        var stored = await chunks.SearchAsync(new float[] { 0.1f, 0.2f, 0.3f }, new SearchOptions { TopK = 100 }, ct);
+        var reports = stored.Count(r => string.Equals(
+            r.Chunk.Metadata["graph_type"].ToString(), "community_report", StringComparison.Ordinal));
+        Assert.Equal(graph.Communities.Count, reports);
+        Assert.Equal(3, stored.Count(r => string.Equals(r.Chunk.DocumentId.Value, "doc-1", StringComparison.Ordinal)));
+    }
+
+    private static async Task IngestOnceAsync(IIngestor ingestor, bool overwrite, CancellationToken ct)
+    {
+        using var stream = new MemoryStream("Acme supplies anvils to Beta."u8.ToArray());
+        var result = await ingestor.IngestAsync(
+            stream,
+            new DocumentMetadata { DocumentId = new DocumentId("doc-1"), FileName = "doc-1.txt", ContentType = "text/plain" },
+            new IngestionOptions { Overwrite = overwrite },
+            progress: null,
+            cancellationToken: ct);
+        Assert.True(result.IsSuccess);
+    }
+
     private static EmbeddedChunk GraphChunk(string document, string text) => new()
     {
         Chunk = new TextChunk
