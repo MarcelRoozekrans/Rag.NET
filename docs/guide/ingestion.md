@@ -130,6 +130,7 @@ So the old advice — *"without `Overwrite`, re-ingesting the same `DocumentId` 
 | `IRagDataManager` | Clean replace | Clean replace (purged earlier, before parsing) |
 | Vector store | **Partial** — upserted on `(documentId, chunkIndex)`, so a *shorter* replacement strands the tail | Clean replace |
 | Parent chunk store | **Partial** — upserted on `(documentId, parentChunkIndex)` | **Partial** — `Overwrite` does not purge parent chunks either; only `IIngestor.DeleteAsync` does |
+| GraphRAG graph and graph chunks | Clean replace | Clean replace |
 
 A 9-chunk document re-ingested as 5 chunks therefore leaves chunks 5–8 in the vector store and retrievable unless `Overwrite` is set. **Set `Overwrite` on refresh operations where the document may have shrunk.** You no longer need it to avoid duplicate BM25 postings.
 

@@ -62,3 +62,27 @@ Checked against main at ae01997e.
 - Delete removes the document's graph chunks and drops affected community reports.
 - Report chunks do not accumulate across detection runs; the Rebuilder writes to `GraphChunkStore`.
 - Migration: a legacy row reads back as one contribution under its `source_document_id`.
+
+## Decided during the build
+
+Put to the operator on 2026-11-30, with labelled options.
+
+8. **Global search always checks the current report.** `IVectorStore` deletes by document id only,
+   and Decision 5 keeps every report chunk under one id, so a dropped report's chunk stays in
+   `GraphChunkStore` until the next detection run. Global search now reads the communities its
+   report chunks name and sends each one's current report, with or without a guard, and leaves out
+   a chunk whose community holds none. That costs one graph-store read per global query. The
+   constructor without guards gains an `IGraphStore` parameter for it.
+9. **Breaking constructors, released as 3.0.0.** `GraphProjectionRebuilder` takes the
+   `GraphChunkStore`, and the old three-argument constructor goes rather than staying with its
+   known-wrong behaviour. The same release takes Decision 8's constructor change.
+
+Where the build placed what the design describes:
+
+- `GraphEntityExtractionBehavior` removes the document's graph data from the store before it
+  extracts, also when extraction is disabled. `GraphChunkRoutingBehavior` replaces the document's
+  graph chunks and, when the batch holds reports, the report set. The router is the only writer to
+  `GraphChunkStore` during ingestion, so the extraction constructors did not change.
+- Detection is due when a community has no report. That is read from the graph on each ingest, so
+  no flag is shared between behaviours and a delete in another process is picked up as well.
+- An entity whose last contribution goes is removed with its community memberships.

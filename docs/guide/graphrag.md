@@ -240,10 +240,46 @@ var rebuilder = serviceProvider.GetRequiredService<GraphProjectionRebuilder>();
 var communities = await rebuilder.RebuildAsync(cancellationToken);
 ```
 
-`RebuildAsync` ignores the threshold, resets its baseline, and replaces the stored report chunks.
-Reports are written under the synthetic document id `graphrag://communities` rather than whichever
-article happened to trigger detection, so they are addressable: deleting that id removes exactly the
-reports and nothing else.
+`RebuildAsync` ignores the threshold, resets its baseline, and replaces the stored report chunks in
+the graph chunk store. Reports are written under the synthetic document id `graphrag://communities`
+rather than whichever article happened to trigger detection, so they are addressable: deleting that
+id removes exactly the reports and nothing else. Detection during ingestion uses the same id and
+replaces the set the same way.
+
+Before 3.0 the rebuilder wrote reports to the document vector store and BM25 index, where global
+search never looked. A rebuild removes those copies.
+
+### Deleting and re-ingesting documents
+
+What a document contributed to the graph leaves with it (#1112):
+
+- **Re-ingest replaces.** Graph extraction first removes what an earlier ingest of the document
+  wrote, with or without `IngestionOptions.Overwrite`, and the document's graph chunks are replaced.
+  A re-ingest used to append: each one added another copy of the description and stored every edge
+  again.
+- **`IIngestor.DeleteAsync` reaches the graph.** It removes the document's graph data and its chunks
+  in the graph chunk store. `UseGraphRag` registers an `IDocumentDeletionHook` for this.
+- **Shared entities keep the other documents' parts.** `SqliteGraphStore` records each document's
+  contribution to an entity, its text and source chunks, so removing one document keeps what the
+  others wrote. An entity no other document mentions is removed, and the document's relationships
+  go.
+- **Touched communities lose their report until detection runs again.** A report was written from
+  its members' descriptions, so removing a document drops the report of every community holding one
+  of its entities or relationships, without a model call. The next ingest runs detection whatever
+  the growth threshold says and writes them again; `GraphProjectionRebuilder.RebuildAsync` does it
+  at once. Until then global search leaves those communities out.
+
+**Graphs written before 3.0** have no per-document record. On first open, each entity becomes one
+contribution under the document that wrote it last, so removing that document removes the row's
+old text. Re-ingest into an empty graph store for exact per-document removal.
+
+**Other `IGraphStore` implementations** get a default `RemoveDocumentAsync` that calls
+`DeleteByDocumentIdAsync` and drops the touched communities' reports. Override it to keep other
+documents' parts of a merged entity.
+
+**Upgrading code to 3.0:** two constructors changed. `GraphProjectionRebuilder` takes the
+`GraphChunkStore` as its second argument, and the `GraphGlobalSearchBehavior` constructor without
+guards takes the `IGraphStore` as its fifth. Instances resolved through `UseGraphRag` need no change.
 
 ### Graph Store
 
@@ -474,8 +510,8 @@ from, and local and global search read those chunks by key and run the guard cha
 So the RBAC, trust-level and custom guards that filter retrieved chunks also filter graph context.
 Roles are stamped on a document's chunks when it is ingested, so changing them means re-ingesting
 the document with `IngestionOptions.Overwrite = true`. The graph items derived from it then follow
-the new roles at the next query, without rebuilding communities. A graph item that still names a chunk the
-re-ingest removed can no longer be checked, so it is left out; #1112 covers that leftover graph data.
+the new roles at the next query, without rebuilding communities. The re-ingest also replaces the
+document's graph data, so no graph text from the old version is judged by the new chunks.
 
 **Unsourced text hides an entity.** Mind-map nodes written during ingestion record the document's
 chunks. A node written by calling `MindMapExtractor.ExtractAsync` without source chunks has none, and
@@ -500,10 +536,11 @@ a warning is logged: the document store has no `IChunkLookup`, an item recorded 
 community no longer exists.
 
 **Global search maps the community's current report.** Detection renumbers communities on every
-run and old report chunks stay in the chunk store (#1112), and a guard further down the pipeline may
-already have redacted a report. So the text global search maps is the report the graph store holds
-for the community a chunk names, once per community, and that is the text the community is judged
-for.
+run, a removed document drops reports whose chunks stay in the chunk store until the next detection,
+and a guard further down the pipeline may already have redacted a report. So the text global search
+maps is the report the graph store holds for the community a chunk names, once per community, and
+that is the text the community is judged for. A chunk whose community holds no report is left out.
+This holds with no guard registered too.
 
 **Redaction reaches graph text.** A guard that redacts rather than drops, such as the regex guard,
 runs over entity and relationship descriptions, community reports and source chunks, and the
@@ -519,8 +556,9 @@ are written, with the report chunk's metadata. Both happen before anything is st
 Mind-map node summaries are sanitised before they are written, with the document's id as context.
 Entity names are not sanitised, because they are the keys entities merge on.
 
-With no guard and no sanitiser registered, none of this runs and no extra reads happen. The
-constructors that take no guards or sanitisers remain for hand-built instances, and run none.
+With no guard and no sanitiser registered, none of this runs, and the only extra read is global
+search reading the communities its report chunks name. The constructors that take no guards or
+sanitisers remain for hand-built instances, and run none.
 `UseGraphRag` always passes the registered ones.
 
 ## Cost and Performance
@@ -641,7 +679,11 @@ Retrieval:  VectorStore → Ensemble → Filter → [GraphRAG Local/Global] → 
 
 **Global search returns empty**
 - Ensure CommunityDetectionBehavior runs during ingestion
-- Verify community reports were embedded (check for `graph_type=community_report` in vector store)
+- Verify community reports were embedded (check for `graph_type=community_report` in the graph
+  chunk store)
+- **Or a removal dropped them.** Deleting or re-ingesting a document drops the reports of the
+  communities it touched until detection runs again. Ingest again or call
+  `GraphProjectionRebuilder.RebuildAsync`
 - **Or the reports are simply stale.** Detection is debounced on graph growth, so the last documents
   of an ingest may not have triggered one. Call `GraphProjectionRebuilder.RebuildAsync` and try
   again — that is what it is for, and it is the expected step after a bulk load
