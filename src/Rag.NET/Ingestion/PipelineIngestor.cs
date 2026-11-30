@@ -41,6 +41,9 @@ public sealed class PipelineIngestor : IIngestor
     [Inject] public IEnumerable<IDocumentDeletionHook> DeletionHooks { get; set; } = [];
     [Inject(Required = false)] public ILogger<PipelineIngestor>? Logger { get; set; }
 
+    /// <summary>Orders an ingest and a delete of one document, and two ingests of it (#1129).</summary>
+    private readonly DocumentLocks _documents = new();
+
 
     public async Task<Result<IngestionResult, RagError>> IngestAsync(
         Stream document,
@@ -53,6 +56,20 @@ public sealed class PipelineIngestor : IIngestor
         if (invalid is not null)
             return invalid.Value;
 
+        // Held for the whole run, so a delete of this document waits for it and then removes
+        // everything it wrote, and a second ingest of it does not interleave with this one.
+        using var held = await _documents.AcquireAsync(metadata.DocumentId.Value, cancellationToken).ConfigureAwait(false);
+        return await RunAsync(document, metadata, options, progress, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Runs the pipeline for a validated request whose document is held.</summary>
+    private async Task<Result<IngestionResult, RagError>> RunAsync(
+        Stream document,
+        DocumentMetadata metadata,
+        IngestionOptions? options,
+        IProgress<IngestionProgress>? progress,
+        CancellationToken cancellationToken)
+    {
         var ctx = new IngestionContext
         {
             Stream = document,
@@ -110,8 +127,15 @@ public sealed class PipelineIngestor : IIngestor
         }
     }
 
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Waits for an ingest of the same document that is still running, then removes what it wrote
+    /// too (#1129). Within one process only; see <c>docs/guide/ingestion.md</c>.
+    /// </remarks>
     public async Task DeleteAsync(string documentId, CancellationToken cancellationToken = default)
     {
+        using var held = await _documents.AcquireAsync(documentId, cancellationToken).ConfigureAwait(false);
+
         await VectorStore.DeleteByDocumentIdAsync(documentId, cancellationToken).ConfigureAwait(false);
         Bm25Index.Remove(documentId);
         ParentStore?.Remove(documentId);

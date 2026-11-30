@@ -989,7 +989,7 @@ Both registrations above are live simultaneously. Each call registers **its own*
 |---|---|---|
 | `SubscriptionName` | `null` | `null` means the entity is a queue. Set it and the entity name is read as a **topic**, consumed through this subscription. |
 | `SessionsEnabled` | `false` | Opt-in per-document FIFO. Must match the entity: a session processor against a non-session queue fails at start, and vice versa. |
-| `MaxConcurrentCalls` | `1` | Messages in flight on a non-session entity. Raising it above `1` re-opens the [single-writer caveat](#sessions-ordering-and-the-single-writer-caveat) **inside one host** — sessions are the fix. |
+| `MaxConcurrentCalls` | `1` | Messages in flight on a non-session entity. Above `1`, two messages for one document no longer interleave inside one host, but either may run last: see the [single-writer caveat](#sessions-ordering-and-the-single-writer-caveat). Sessions give per-document FIFO. |
 | `MaxConcurrentSessions` | `8` | Distinct documents in flight on a session-enabled entity. Ordering *within* each session is preserved regardless. |
 | `PrefetchCount` | `0` | No prefetch by default: a prefetched message holds its lock while it waits, and ingestion is slow enough that a large prefetch mostly buys lock expiries. |
 | `MaxAutoLockRenewalDuration` | `5 min` | How long the SDK keeps renewing the message (and session) lock while ingestion runs. |
@@ -1038,9 +1038,9 @@ Sessions are **opt-in** (`SessionsEnabled = true`, on a session-enabled entity).
 
 `SessionId` **must equal** the body's `documentId`, or the message is dead-lettered as `SessionDocumentMismatch`. This is not pedantry: a session that names something other than the document it orders still gets a FIFO guarantee from the broker — just a guarantee about the wrong thing. Silently accepting it would leave an operator believing their documents are ordered when they are not, so it is a producer bug the trigger refuses to guess its way through.
 
-> **Why this matters, and where it stops.** The replace described below is a **single-writer guarantee**. There is no per-`DocumentId` lock anywhere in the ingestion pipeline: the remove-then-re-add sequence takes the index's write lock once per call, but nothing holds a lock across the pair. Two concurrent ingests of the same document can therefore interleave as `A.Remove → B.Remove → A.Add → B.Add` and reproduce exactly the doubled postings the replace exists to prevent. Competing consumers on a **non-session** queue are the realistic trigger for this, and enabling sessions closes it — but sessions are opt-in, so a non-session queue re-manifests it.
+> **Why this matters, and where it stops.** The replace described below holds per process. `IIngestor` holds a lock per `DocumentId` across each ingest and delete, so inside one host two ingests of the same document run one after the other. Across hosts nothing holds that lock: two hosts ingesting the same document can interleave as `A.Remove → B.Remove → A.Add → B.Add` and reproduce exactly the doubled postings the replace exists to prevent. Competing consumers on a **non-session** queue are the realistic trigger for this, and enabling sessions closes it — but sessions are opt-in, so a non-session queue re-manifests it.
 >
-> **"Competing consumers" understates it.** You do not need a second host. `MaxConcurrentCalls = 5` on a non-session entity is one process processing five messages at once, and if two of them carry the same `documentId` they interleave exactly as above. That option is the single knob this trigger ships that turns the hazard on, which is why it defaults to `1`. Either leave it there or enable sessions. The same warning is carried in source on `StorageBehavior.RemovePreviousAppendOnlyEntries` and on `ServiceBusIngestionOptions.MaxConcurrentCalls`.
+> **Inside one host the lock prevents interleaving, not reordering.** `MaxConcurrentCalls = 5` on a non-session entity is one process processing five messages at once. If two of them carry the same `documentId`, they no longer interleave, but either may run last, so an older version can replace a newer one. Sessions give the FIFO order; leaving `MaxConcurrentCalls` at its default of `1` keeps the receive order within one host. The same note is carried in source on `StorageBehavior.RemovePreviousAppendOnlyEntries` and on `ServiceBusIngestionOptions.MaxConcurrentCalls`.
 
 #### Topics
 
@@ -1063,7 +1063,7 @@ The vector store upserts per chunk index rather than deleting the document first
 
 **This changed BM25 scores.** Any corpus that had ever been re-ingested carried inflated term statistics from the duplicate postings; those are gone, so keyword and hybrid scores move. It is a correction, but it is not score-neutral — re-baseline any score thresholds tuned against the old behaviour.
 
-The guarantee is **single-writer only** — see [the caveat above](#sessions-ordering-and-the-single-writer-caveat).
+The guarantee holds per process — see [the caveat above](#sessions-ordering-and-the-single-writer-caveat).
 
 One on-disk change came with the fix: `SqliteBm25Index` now creates `ix_bm25_docs_document_id` on `bm25_docs(document_id)`, because removal runs on every ingest rather than only under `Overwrite` and would otherwise full-table-scan each time. It is additive and idempotent, and applies on the next open of an existing database — no migration step.
 

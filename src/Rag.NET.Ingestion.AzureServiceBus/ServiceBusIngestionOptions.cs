@@ -27,9 +27,9 @@ public sealed class ServiceBusIngestionOptions
     /// <remarks>
     /// With sessions on, the producer sets <c>SessionId</c> to the document id and the broker
     /// serialises that document's messages through one consumer — per-document FIFO. That is
-    /// the one guarantee no other ingestion path in this library offers: nothing else holds a
-    /// per-<c>DocumentId</c> lock, so two hosts ingesting the same document otherwise
-    /// interleave with no coordination.
+    /// the one guarantee no other ingestion path in this library offers. <c>IIngestor</c> holds a
+    /// per-<c>DocumentId</c> lock inside one process only, so two hosts ingesting the same
+    /// document otherwise interleave with no coordination.
     /// </remarks>
     public bool SessionsEnabled { get; set; }
 
@@ -39,13 +39,11 @@ public sealed class ServiceBusIngestionOptions
     /// is usually further down the pipeline.
     /// </summary>
     /// <remarks>
-    /// Raising this above <c>1</c> on a non-session entity is enough, on its own and inside a
-    /// single host, to let two ingests of the same document interleave: nothing in the pipeline
-    /// holds a per-<c>DocumentId</c> lock, so a <c>Remove</c>/<c>Add</c> pair from one message
-    /// can be split by another's and leave duplicate BM25 postings behind. The hazard usually
-    /// gets described as "competing consumers", which understates it — this knob turns it on
-    /// without a second host being involved. Enable <see cref="SessionsEnabled"/> to serialise
-    /// per document, or leave this at <c>1</c>.
+    /// Raising this above <c>1</c> on a non-session entity lets two messages for the same
+    /// document run at once inside a single host. <c>IIngestor</c>'s per-<c>DocumentId</c> lock
+    /// keeps their <c>Remove</c>/<c>Add</c> pairs from interleaving, but either message may run
+    /// last, so an older version of the document can replace a newer one. Enable
+    /// <see cref="SessionsEnabled"/> for per-document FIFO, or leave this at <c>1</c>.
     /// </remarks>
     public int MaxConcurrentCalls { get; set; } = 1;
 
