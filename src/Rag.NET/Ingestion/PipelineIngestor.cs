@@ -130,7 +130,7 @@ public sealed class PipelineIngestor : IIngestor
     /// <inheritdoc/>
     /// <remarks>
     /// Waits for an ingest of the same document that is still running, then removes what it wrote
-    /// too (#1129). Within one process only; see <c>docs/guide/ingestion.md</c>.
+    /// too (#1129). Per instance of this class only; see <c>docs/guide/ingestion.md</c>.
     /// </remarks>
     public async Task DeleteAsync(string documentId, CancellationToken cancellationToken = default)
     {

@@ -93,10 +93,10 @@ public sealed class StorageBehavior : IIngestionBehavior
     /// <para>
     /// The remove/re-add sequence is not atomic by itself. Each
     /// <see cref="IBm25Index.Remove"/> and <see cref="IBm25Index.Add"/> takes the index's write
-    /// lock individually, and nothing here holds a lock across the pair. Within one process
-    /// <see cref="PipelineIngestor"/> holds a lock per document across the whole ingest (#1129),
-    /// so two ingests of one document cannot interleave as
-    /// <c>A.Remove → B.Remove → A.Add(…) → B.Add(…)</c>. Across processes nothing does: competing
+    /// lock individually, and nothing here holds a lock across the pair. Each
+    /// <see cref="PipelineIngestor"/> instance holds a lock per document across the whole ingest
+    /// (#1129), so two ingests of one document through it cannot interleave as
+    /// <c>A.Remove → B.Remove → A.Add(…) → B.Add(…)</c>. Across instances and processes nothing does: competing
     /// consumers on several hosts can still reproduce the duplication this method exists to
     /// prevent, and per-document FIFO, through Service Bus sessions, avoids it. See
     /// <c>docs/plans/2026-07-27-service-bus-ingestion-design.md</c> §1 and §2.

@@ -28,7 +28,7 @@ public sealed class ServiceBusIngestionOptions
     /// With sessions on, the producer sets <c>SessionId</c> to the document id and the broker
     /// serialises that document's messages through one consumer — per-document FIFO. That is
     /// the one guarantee no other ingestion path in this library offers. <c>IIngestor</c> holds a
-    /// per-<c>DocumentId</c> lock inside one process only, so two hosts ingesting the same
+    /// per-<c>DocumentId</c> lock inside its own instance only, so two hosts ingesting the same
     /// document otherwise interleave with no coordination.
     /// </remarks>
     public bool SessionsEnabled { get; set; }
@@ -43,7 +43,9 @@ public sealed class ServiceBusIngestionOptions
     /// document run at once inside a single host. <c>IIngestor</c>'s per-<c>DocumentId</c> lock
     /// keeps their <c>Remove</c>/<c>Add</c> pairs from interleaving, but either message may run
     /// last, so an older version of the document can replace a newer one. Enable
-    /// <see cref="SessionsEnabled"/> for per-document FIFO, or leave this at <c>1</c>.
+    /// <see cref="SessionsEnabled"/> for per-document FIFO, or leave this at <c>1</c>. At <c>1</c>
+    /// the receive order holds only while one processor consumes the entity: a second
+    /// registration for the same entity runs its own processor and reopens the reordering.
     /// </remarks>
     public int MaxConcurrentCalls { get; set; } = 1;
 

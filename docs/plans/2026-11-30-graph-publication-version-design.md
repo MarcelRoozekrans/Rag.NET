@@ -29,23 +29,33 @@ Checked against main at 0b2ef0fd.
 1. **Per-document ordering in `PipelineIngestor`.** The ingestor keeps an async lock per
    `DocumentId`. `IngestAsync` holds it for the whole pipeline run, and `DeleteAsync` takes it, so a
    delete waits for the document's in-flight ingest and then removes everything that ingest wrote.
-   Two ingests of one document run one after the other. The lock is in-process: separate processes
-   writing one document still need ordering outside the library, such as Service Bus sessions. A
-   delete can wait as long as one ingest of the document runs. The ingestion guide drops "not
-   supported" for one process and keeps it for several.
+   Two ingests of one document run one after the other. The lock belongs to the ingestor instance,
+   a singleton by default: other instances and separate processes writing one document still need
+   ordering outside the library, such as Service Bus sessions. A delete can wait as long as one
+   ingest of the document runs. The ingestion guide drops "not supported" for one ingestor and
+   keeps it for several.
 2. **A store-held graph version.** `SqliteGraphStore` keeps a persisted version and bumps it on
    every write to entities, relationships or contributions. `GraphSnapshot` carries the version it
-   was read at. `Community` gets a `Generation`: the snapshot version the run built it from. Both are
-   new init properties, and `IGraphStore` gets default members, so the change is additive.
-3. **Commits are ordered by snapshot version.** A run is refused at commit when the published
-   communities' generation is newer than its snapshot. This replaces start tickets and closes items
-   3 and 6.
+   was read at. Each publication also gets its own id from a second persisted counter, bumped on
+   every commit, so two runs built from one snapshot still publish under different ids.
+   `Community` gets a `Generation`: that publication id. The store records the snapshot version
+   each publication was built from. The new members are init properties, and `IGraphStore` gets
+   default members, so the change is additive.
+3. **Commits are ordered by snapshot version.** A run is refused at commit when the published set
+   was built from a newer snapshot than its own. This replaces start tickets and closes items 3
+   and 6. The content check from #1127 stays beside it: a removal since the snapshot changes text
+   the run read, so the run is refused, and additions pass. A strict "store version unchanged"
+   rule would refuse every run that overlaps any ingest, so under steady ingestion no report set
+   would ever publish.
 4. **Reports carry their generation.** Each report chunk stores the generation in its metadata.
    Global search maps a chunk only when its generation equals the community's, and the guarded
    path also requires the same generation on both community reads. This closes items 2 and 5.
 5. **Due is read from the store.** The store records the generation whose report set was
    published. Detection is due when that differs from the communities' generation, which replaces
-   the in-memory flag.
+   the in-memory flag. "Due" means only that a publication is incomplete. What makes graph changes
+   start detection is unchanged: the growth threshold, and a community without a report, which
+   every removal leaves behind. A graph write that neither grows the graph past the threshold nor
+   removes anything does not start a run, as today.
 6. **Two PRs.** The first adds Decision 1, in core Rag.NET and the docs. The second adds Decisions
    2 to 5, in Rag.NET.Graph and Rag.NET.GraphRag, and closes #1129. Both are additive fixes, so
    release PR #1130 does not wait for them.
@@ -56,8 +66,10 @@ Checked against main at 0b2ef0fd.
   vectors, postings, graph rows or graph chunks of that document.
 - Two concurrent ingests of one document leave one copy of its postings.
 - Ingests of different documents still run in parallel.
-- A run whose snapshot is older than the published generation is refused, also when its ticket is
-  newer.
+- A run whose snapshot is older than the published set's snapshot is refused, also when its
+  ticket is newer.
+- A delete that completes between a run's snapshot read and its commit makes that commit fail.
+- Two runs from one snapshot publish under different generations.
 - A smaller older run cannot clear a newer run's due publication.
 - A report chunk from an earlier generation is not mapped, even with the same community id.
 - A report republished with identical text between the two guarded reads is not mapped.

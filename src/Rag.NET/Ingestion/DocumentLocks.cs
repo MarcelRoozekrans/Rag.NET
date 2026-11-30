@@ -11,8 +11,8 @@ namespace Rag.NET.Ingestion;
 /// </para>
 /// <para>
 /// An entry lives only while someone holds or waits for it, so the table does not grow with the
-/// corpus. In-process only: separate processes writing one document still need ordering outside
-/// the library.
+/// corpus. Per <see cref="PipelineIngestor"/> instance only: other instances, and separate
+/// processes, writing one document still need ordering outside the library.
 /// </para>
 /// </remarks>
 internal sealed class DocumentLocks
