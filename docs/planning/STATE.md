@@ -1,10 +1,13 @@
 # Session State
 
-**Last updated:** 2026-11-30. **Next:** #1112, graph data left behind after delete or re-ingest.
-Start with a design pass and put it to the operator before building. #1112 carries two comments
-from the #1123 review: a community report outlives a deleted relationship and still holds its text,
-and graph text from an old version survives an Overwrite re-ingest that reuses a chunk key, so the
-guards judge it by the new chunk's metadata.
+**Last updated:** 2026-11-30. **Next:** build #1112 on branch `fix/graph-document-removal`, test-first,
+from the design the operator approved on 2026-11-30: `docs/plans/2026-11-30-graph-document-removal-design.md`.
+Its decisions are per-document entity contributions, graph removal on every ingest and through a new
+delete-only hook, stale community reports dropped and re-detected, and report chunks under one
+fixed id. One PR closes #1112; merge through coderabbit-merge and ci-watch once green and approved.
+#1112's two comments from the #1123 review are covered by the design: a community report that
+outlives a deleted relationship, and graph text that survives an Overwrite re-ingest that reuses a
+chunk key.
 
 **#1111 merged** on 2026-11-30 as ae01997e (#1123), after CodeRabbit approved and CI went green.
 The design below is what was built, plus the review rounds:
