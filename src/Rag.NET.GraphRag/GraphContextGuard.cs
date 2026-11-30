@@ -95,72 +95,134 @@ internal sealed partial class GraphContextGuard
         return new CheckedSources(read, permitted);
     }
 
-    /// <summary>Runs every guard over graph-written text, so a redacting guard reaches it too.</summary>
+    /// <summary>Runs every guard over graph-written text, under each of its sources' metadata.</summary>
     /// <remarks>
-    /// Each text is presented as a chunk carrying its first source chunk's metadata and document, so
-    /// a guard keyed on metadata judges it as it judged that source. Access was already decided by
-    /// <see cref="CheckSourcesAsync"/>; a guard that drops the text anyway hides the item.
+    /// <para>
+    /// A text written from several sources is inspected once per distinct metadata among them, as
+    /// a chunk carrying that source's metadata and document, so a guard keyed on metadata applies
+    /// each source's policy. The inspections chain: each one sees the text the previous one left,
+    /// so every redaction any source requires is kept, and a drop under any source hides the item.
+    /// Sources sharing metadata are inspected once, which keeps a document's many chunks to one pass.
+    /// </para>
+    /// <para>
+    /// Access was already decided by <see cref="CheckSourcesAsync"/>; this decides what of the text
+    /// survives. Each pass is one guard run over every text that still has a source left to apply.
+    /// </para>
     /// </remarks>
-    /// <param name="texts">Each text with the source chunk it is presented as.</param>
+    /// <param name="texts">Each text with the sources it was written from; every list is non-empty.</param>
     /// <returns>Per input, the text as the guards left it, or <see langword="null"/> when dropped.</returns>
-    private string?[] InspectTexts(IReadOnlyList<(string Text, TextChunk Source)> texts)
+    private string?[] InspectTexts(IReadOnlyList<(string Text, IReadOnlyList<TextChunk> Sources)> texts)
     {
-        var inspected = new string?[texts.Count];
-        if (texts.Count == 0)
-        {
-            return inspected;
-        }
-
-        var results = new List<SearchResult>(texts.Count);
+        var current = new string?[texts.Count];
+        var presentations = new List<TextChunk>[texts.Count];
+        var passes = 0;
         for (var i = 0; i < texts.Count; i++)
         {
-            // The index is the identity: guards return copies, so position or reference cannot be used.
-            results.Add(new SearchResult
-            {
-                Chunk = texts[i].Source with { Text = texts[i].Text, ChunkIndex = i },
-                Score = 1.0,
-            });
+            current[i] = texts[i].Text;
+            presentations[i] = DistinctByMetadata(texts[i].Sources);
+            passes = Math.Max(passes, presentations[i].Count);
         }
 
-        var survivors = Run(results);
-        for (var i = 0; i < survivors.Count; i++)
+        for (var pass = 0; pass < passes; pass++)
         {
-            var index = survivors[i].Chunk.ChunkIndex;
-            if (index >= 0 && index < inspected.Length)
+            var results = new List<SearchResult>();
+            var inPass = new List<int>();
+            for (var i = 0; i < texts.Count; i++)
             {
-                inspected[index] = survivors[i].Chunk.Text;
+                if (current[i] is { } text && pass < presentations[i].Count)
+                {
+                    // The position in this pass is the identity: guards return copies, so a
+                    // reference cannot be used, and a dropped text shifts every later position.
+                    results.Add(new SearchResult
+                    {
+                        Chunk = presentations[i][pass] with { Text = text, ChunkIndex = inPass.Count },
+                        Score = 1.0,
+                    });
+                    inPass.Add(i);
+                }
+            }
+
+            var survived = new string?[inPass.Count];
+            foreach (var survivor in Run(results))
+            {
+                var position = survivor.Chunk.ChunkIndex;
+                if (position >= 0 && position < survived.Length)
+                {
+                    survived[position] = survivor.Chunk.Text;
+                }
+            }
+
+            for (var k = 0; k < inPass.Count; k++)
+            {
+                current[inPass[k]] = survived[k];
             }
         }
 
-        return inspected;
+        return current;
+    }
+
+    /// <summary>Keeps one source per distinct metadata, in first-seen order.</summary>
+    /// <param name="sources">Sources of one text.</param>
+    /// <returns>The sources to present the text as.</returns>
+    private static List<TextChunk> DistinctByMetadata(IReadOnlyList<TextChunk> sources)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var distinct = new List<TextChunk>();
+        foreach (var source in sources)
+        {
+            if (seen.Add(MetadataSignature(source)))
+            {
+                distinct.Add(source);
+            }
+        }
+
+        return distinct;
+    }
+
+    /// <summary>A string equal for two chunks exactly when their metadata is equal.</summary>
+    /// <param name="chunk">A source chunk.</param>
+    /// <returns>Keys in ordinal order, each with its value, separated by control characters.</returns>
+    private static string MetadataSignature(TextChunk chunk)
+    {
+        var keys = new string[chunk.Metadata.Count];
+        chunk.Metadata.Keys.CopyTo(keys, 0);
+        Array.Sort(keys, StringComparer.Ordinal);
+
+        var builder = new System.Text.StringBuilder();
+        foreach (var key in keys)
+        {
+            builder.Append(key).Append('\u001e').Append(chunk.Metadata[key].ToString()).Append('\u001f');
+        }
+
+        return builder.ToString();
     }
 
     /// <summary>Keeps the items whose sources the guards permit, with their text as the guards left it.</summary>
     /// <typeparam name="T">The kind of graph item.</typeparam>
     /// <param name="items">Candidate items, in the order they should stay in.</param>
-    /// <param name="judge">Decides an item's access from its sources, with the source to present its text as.</param>
+    /// <param name="judge">Decides an item's access, with every source its text was written from.</param>
     /// <param name="text">Reads an item's text.</param>
     /// <param name="withText">Copies an item with its text replaced.</param>
     /// <param name="uncheckable">How many items were left out because nothing could be decided.</param>
     /// <returns>The permitted items whose text the guards also kept.</returns>
     public List<T> Admit<T>(
         IEnumerable<T> items,
-        Func<T, (GraphItemAccess Access, TextChunk? Source)> judge,
+        Func<T, (GraphItemAccess Access, IReadOnlyList<TextChunk> Sources)> judge,
         Func<T, string> text,
         Func<T, string, T> withText,
         out int uncheckable)
     {
         uncheckable = 0;
         var candidates = new List<T>();
-        var texts = new List<(string Text, TextChunk Source)>();
+        var texts = new List<(string Text, IReadOnlyList<TextChunk> Sources)>();
         foreach (var item in items)
         {
-            var (access, source) = judge(item);
+            var (access, sources) = judge(item);
             uncheckable += access == GraphItemAccess.Uncheckable ? 1 : 0;
-            if (access == GraphItemAccess.Permitted && source is not null)
+            if (access == GraphItemAccess.Permitted && sources.Count > 0)
             {
                 candidates.Add(item);
-                texts.Add((text(item), source));
+                texts.Add((text(item), sources));
             }
         }
 

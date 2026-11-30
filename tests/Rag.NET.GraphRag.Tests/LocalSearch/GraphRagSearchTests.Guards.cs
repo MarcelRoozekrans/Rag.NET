@@ -165,4 +165,23 @@ public sealed partial class GraphRagSearchTests
             !denyKelvin,
             context.Text.Contains("visited the laboratory of", StringComparison.Ordinal));
     }
+
+    /// <remarks>
+    /// A community report is written from the relationships between members too, so a relationship
+    /// between two members whose own source cannot be checked hides the report.
+    /// </remarks>
+    [Fact]
+    public async Task ACommunityWithAnUncheckableInternalRelationshipIsHidden()
+    {
+        await using var fixture = await Fixture.CreateAsync(
+            guards: [new DroppingGuard(_ => false)],
+            seedExtra: (graph, ct) => graph.AddRelationshipsAsync(
+                [new GraphRelationship("KELVIN", "ÅNGSTRÖM", "rivalled") { SourceChunkIds = ["missing_0"] }], ct));
+
+        var context = await fixture.Search.BuildLocalContextAsync(
+            "spectroscopy", TestContext.Current.CancellationToken);
+
+        Assert.Equal(0, context.Reports.Rendered);
+        Assert.True(context.Entities.Rendered > 0, "The checkable entities should still be assembled.");
+    }
 }

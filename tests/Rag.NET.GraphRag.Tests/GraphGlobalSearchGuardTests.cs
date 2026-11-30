@@ -89,11 +89,12 @@ public sealed class GraphGlobalSearchGuardTests : IAsyncDisposable
 
     /// <remarks>
     /// Detection renumbers communities on every run, and report chunks from earlier runs stay in
-    /// the chunk store (#1112). A chunk whose text is not its community's current report describes
-    /// members nobody can check any more, so it is dropped.
+    /// the chunk store (#1112). The text mapped is the community's current report, once per
+    /// community, so a stale chunk's text never reaches the model and is never judged by members
+    /// it was not written from.
     /// </remarks>
     [Fact]
-    public async Task AReportThatNoLongerMatchesItsCommunityIsDropped()
+    public async Task AStaleReportChunkMapsItsCommunitysCurrentReportOnce()
     {
         await SeedAsync();
         await StoreReportChunkAsync(2, "An old report about bravo", -3);
@@ -102,7 +103,84 @@ public sealed class GraphGlobalSearchGuardTests : IAsyncDisposable
         await sut.HandleAsync(Context(), TestContext.Current.CancellationToken, NoResults);
 
         Assert.DoesNotContain(_model.Prompts, p => p.Contains("An old report", StringComparison.Ordinal));
-        Assert.Contains(_model.Prompts, p => p.Contains(ReportTwo, StringComparison.Ordinal));
+        var mapPrompt = Assert.Single(_model.Prompts, p => p.Contains(ReportTwo, StringComparison.Ordinal));
+        Assert.Equal(1, CountOf(mapPrompt, ReportTwo));
+    }
+
+    /// <remarks>
+    /// A guard further down the pipeline may already have redacted a report in the candidate set.
+    /// It is still its community's report, so it is still mapped, with the text the guards here
+    /// leave of the current report.
+    /// </remarks>
+    [Fact]
+    public async Task AReportAlreadyRedactedDownstreamIsStillMapped()
+    {
+        await SeedAsync();
+        var sut = Create([new RedactingGuard("charlie")]);
+        var candidates = new List<SearchResult> { Report(2, "Report two: [REDACTED]") };
+
+        await sut.HandleAsync(
+            Context(), TestContext.Current.CancellationToken, (_, _) => ValueTask.FromResult<IReadOnlyList<SearchResult>>(candidates));
+
+        Assert.Contains(_model.Prompts, p => p.Contains("Report two: [REDACTED]", StringComparison.Ordinal));
+    }
+
+    /// <remarks>
+    /// A report is written from the relationships between its members as well as from the members,
+    /// so a relationship whose own source is denied hides the report even when every member passes.
+    /// </remarks>
+    [Fact]
+    public async Task AReportWithADeniedInternalRelationshipNeverReachesTheMapPrompt()
+    {
+        await SeedAsync();
+        var ct = TestContext.Current.CancellationToken;
+        await _graph.AddEntitiesAsync([new GraphEntity("DELTA", "Thing", "delta") { SourceChunkIds = ["public_2"] }], ct);
+        await _graph.AddRelationshipsAsync(
+            [new GraphRelationship("CHARLIE", "DELTA", "shares a secret with") { SourceChunkIds = ["restricted_0"] }], ct);
+        await _graph.SetCommunitiesAsync(
+        [
+            new Community(1, 0, ["ALPHA", "BRAVO"], ReportOne),
+            new Community(2, 0, ["CHARLIE", "DELTA"], ReportTwo),
+        ], ct);
+        await _documents.StoreAsync([Article("public", 2, "delta is public")], ct);
+        var sut = Create([new DroppingGuard(IsSecret)]);
+
+        await sut.HandleAsync(Context(), ct, NoResults);
+
+        Assert.Empty(_model.Prompts);
+    }
+
+    /// <remarks>
+    /// Text written from several sources is inspected under each source's metadata, so a guard that
+    /// redacts by metadata applies the policy of every source, not only of the first.
+    /// </remarks>
+    [Fact]
+    public async Task ARedactionRequiredByAnySourceReachesTheMapPrompt()
+    {
+        await SeedAsync();
+        var ct = TestContext.Current.CancellationToken;
+        await _graph.AddEntitiesAsync(
+            [new GraphEntity("CHARLIE", "Thing", "charlie") { SourceChunkIds = ["pii_0"] }], ct);
+        await _documents.StoreAsync(
+        [
+            new EmbeddedChunk
+            {
+                Chunk = new TextChunk
+                {
+                    Text = "charlie again",
+                    DocumentId = new DocumentId("pii"),
+                    ChunkIndex = 0,
+                    Metadata = new Dictionary<string, MetadataValue>(StringComparer.Ordinal) { ["tier"] = "pii" },
+                },
+                Embedding = FixedEmbedder.Vector,
+            },
+        ], ct);
+        var sut = Create([new MetadataRedactingGuard("tier", "pii", "charlie")]);
+
+        await sut.HandleAsync(Context(), ct, NoResults);
+
+        Assert.Contains(_model.Prompts, p => p.Contains("Report two: [REDACTED]", StringComparison.Ordinal));
+        Assert.DoesNotContain(_model.Prompts, p => p.Contains("charlie", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -135,6 +213,17 @@ public sealed class GraphGlobalSearchGuardTests : IAsyncDisposable
         await _graph.DisposeAsync();
         _documents.Dispose();
         _chunkVectors.Dispose();
+    }
+
+    private static int CountOf(string text, string value)
+    {
+        var count = 0;
+        for (var at = text.IndexOf(value, StringComparison.Ordinal); at >= 0; at = text.IndexOf(value, at + value.Length, StringComparison.Ordinal))
+        {
+            count++;
+        }
+
+        return count;
     }
 
     private static ValueTask<IReadOnlyList<SearchResult>> NoResults(RetrievalContext ctx, CancellationToken ct) =>

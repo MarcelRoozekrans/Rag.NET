@@ -17,21 +17,21 @@ internal sealed class CheckedSources(IReadOnlySet<string> read, IReadOnlyDiction
 
     /// <summary>Judges an item by its sources: at least one, every one read, every one permitted.</summary>
     /// <param name="ids">The item's source chunk ids.</param>
-    /// <param name="first">
-    /// The first permitted source when the item is permitted, for presenting the item's own text to
-    /// the guards; otherwise <see langword="null"/>.
+    /// <param name="sources">
+    /// Every source chunk, as the guards left it, when the item is permitted; otherwise empty. The
+    /// item's own text is inspected under each of them.
     /// </param>
     /// <returns>The verdict. Anything but <see cref="GraphItemAccess.Permitted"/> hides the item.</returns>
-    public GraphItemAccess Judge(IReadOnlyList<string> ids, out TextChunk? first)
+    public GraphItemAccess Judge(IReadOnlyList<string> ids, out IReadOnlyList<TextChunk> sources)
     {
-        first = null;
+        sources = [];
         if (ids.Count == 0)
         {
             return GraphItemAccess.Uncheckable;
         }
 
         var denied = false;
-        TextChunk? candidate = null;
+        var kept = new List<TextChunk>(ids.Count);
         for (var i = 0; i < ids.Count; i++)
         {
             if (!read.Contains(ids[i]))
@@ -41,7 +41,7 @@ internal sealed class CheckedSources(IReadOnlySet<string> read, IReadOnlyDiction
 
             if (Permitted.TryGetValue(ids[i], out var chunk))
             {
-                candidate ??= chunk;
+                kept.Add(chunk);
             }
             else
             {
@@ -54,7 +54,7 @@ internal sealed class CheckedSources(IReadOnlySet<string> read, IReadOnlyDiction
             return GraphItemAccess.Denied;
         }
 
-        first = candidate;
+        sources = kept;
         return GraphItemAccess.Permitted;
     }
 }

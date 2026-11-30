@@ -8,124 +8,155 @@ namespace Rag.NET.GraphRag;
 /// by what the retrieval guards decided about those chunks (#1111).
 /// </summary>
 /// <remarks>
+/// <para>
 /// An entity is judged by its own source chunks. A relationship is judged by its own source chunks
-/// or, when it recorded none, by both endpoints: the chunk it came from mentions both, so it is among
-/// each endpoint's sources. A community is judged by every member. In each case one denied source
+/// or, when it recorded none, by both endpoints: the chunk it came from mentions both, so it is
+/// among each endpoint's sources. A community is judged by every member and by every relationship
+/// between two members, because its report was written from both. In each case one denied source
 /// denies the item, because a merged description or a report holds text from all of them.
+/// </para>
+/// <para>
+/// A permitted item carries every source it was judged by, so its own text can be inspected under
+/// each source's metadata rather than under one representative's.
+/// </para>
 /// </remarks>
 internal sealed class GraphProvenance
 {
     private readonly Dictionary<string, GraphEntity> _entities;
+    private readonly IReadOnlyList<GraphRelationship> _relationships;
     private readonly CheckedSources _sources;
 
-    private GraphProvenance(Dictionary<string, GraphEntity> entities, CheckedSources sources)
+    private GraphProvenance(
+        Dictionary<string, GraphEntity> entities, IReadOnlyList<GraphRelationship> relationships, CheckedSources sources)
     {
         _entities = entities;
+        _relationships = relationships;
         _sources = sources;
     }
 
     /// <summary>The source chunks the caller may see.</summary>
     public CheckedSources Sources => _sources;
 
-    /// <summary>Reads the entities and source chunks needed to judge a set of graph items.</summary>
+    /// <summary>Reads the entities, relationships and source chunks needed to judge a set of graph items.</summary>
     /// <param name="guard">Runs the retrieval guards over the source chunks.</param>
-    /// <param name="graphStore">Where entities not already in hand are read from.</param>
-    /// <param name="known">Entities already read.</param>
-    /// <param name="names">Further entities to read: endpoints and community members.</param>
-    /// <param name="chunkIds">Further source chunks to check: those relationships recorded.</param>
+    /// <param name="graphStore">Where entities and relationships not already in hand are read from.</param>
+    /// <param name="entities">Entities already read.</param>
+    /// <param name="relationships">Relationships to be judged.</param>
+    /// <param name="communities">Communities to be judged.</param>
     /// <param name="ct">Cancels the reads.</param>
     /// <returns>The provenance, ready to judge items.</returns>
     public static async Task<GraphProvenance> LoadAsync(
         GraphContextGuard guard,
         IGraphStore graphStore,
-        IEnumerable<GraphEntity> known,
-        IEnumerable<string> names,
-        IEnumerable<string> chunkIds,
+        IReadOnlyList<GraphEntity> entities,
+        IReadOnlyList<GraphRelationship> relationships,
+        IReadOnlyList<Community> communities,
         CancellationToken ct)
     {
-        var entities = new Dictionary<string, GraphEntity>(GraphNames.Comparer);
-        foreach (var entity in known)
+        var members = communities.SelectMany(c => c.MemberEntities).Distinct(GraphNames.Comparer).ToList();
+
+        // A report is written from the relationships between its members as well as from the
+        // members, so those relationships are judged with the community.
+        IReadOnlyList<GraphRelationship> internalRelationships = members.Count > 0
+            ? await graphStore.GetRelationshipsAsync(members, ct).ConfigureAwait(false)
+            : [];
+
+        var allRelationships = relationships.Concat(internalRelationships).ToList();
+
+        var known = new Dictionary<string, GraphEntity>(GraphNames.Comparer);
+        foreach (var entity in entities)
         {
-            entities[entity.Name] = entity;
+            known[entity.Name] = entity;
         }
 
-        var missing = new HashSet<string>(GraphNames.Comparer);
-        foreach (var name in names)
-        {
-            if (!entities.ContainsKey(name))
-            {
-                _ = missing.Add(name);
-            }
-        }
+        var missing = allRelationships
+            .Where(r => r.SourceChunkIds.Count == 0)
+            .SelectMany(r => new[] { r.SourceEntity, r.TargetEntity })
+            .Concat(members)
+            .Where(name => !known.ContainsKey(name))
+            .Distinct(GraphNames.Comparer)
+            .ToList();
 
         if (missing.Count > 0)
         {
-            foreach (var entity in await graphStore.GetEntitiesAsync([.. missing], ct).ConfigureAwait(false))
+            foreach (var entity in await graphStore.GetEntitiesAsync(missing, ct).ConfigureAwait(false))
             {
-                entities[entity.Name] = entity;
+                known[entity.Name] = entity;
             }
         }
 
         var sources = await guard.CheckSourcesAsync(
-            entities.Values.SelectMany(e => e.SourceChunkIds).Concat(chunkIds), ct).ConfigureAwait(false);
+            known.Values.SelectMany(e => e.SourceChunkIds).Concat(allRelationships.SelectMany(r => r.SourceChunkIds)),
+            ct).ConfigureAwait(false);
 
-        return new GraphProvenance(entities, sources);
+        return new GraphProvenance(known, internalRelationships, sources);
     }
 
     /// <summary>Judges an entity by its own source chunks.</summary>
     /// <param name="entity">The entity.</param>
-    /// <returns>The verdict, and the first permitted source when permitted.</returns>
-    public (GraphItemAccess Access, TextChunk? Source) JudgeEntity(GraphEntity entity)
+    /// <returns>The verdict, and every source when permitted.</returns>
+    public (GraphItemAccess Access, IReadOnlyList<TextChunk> Sources) JudgeEntity(GraphEntity entity)
     {
-        var access = _sources.Judge(entity.SourceChunkIds, out var first);
-        return (access, first);
+        var access = _sources.Judge(entity.SourceChunkIds, out var sources);
+        return (access, sources);
     }
 
     /// <summary>Judges a relationship by its own source chunks, or by both endpoints when it has none.</summary>
     /// <param name="relationship">The relationship.</param>
-    /// <returns>The verdict, and the first permitted source when permitted.</returns>
-    public (GraphItemAccess Access, TextChunk? Source) JudgeRelationship(GraphRelationship relationship)
+    /// <returns>The verdict, and every source when permitted.</returns>
+    public (GraphItemAccess Access, IReadOnlyList<TextChunk> Sources) JudgeRelationship(GraphRelationship relationship)
     {
         if (relationship.SourceChunkIds.Count > 0)
         {
-            var access = _sources.Judge(relationship.SourceChunkIds, out var first);
-            return (access, first);
+            var access = _sources.Judge(relationship.SourceChunkIds, out var sources);
+            return (access, sources);
         }
 
-        var source = JudgeName(relationship.SourceEntity);
-        var target = JudgeName(relationship.TargetEntity);
-        var both = Combine(source.Access, target.Access);
-        return (both, both == GraphItemAccess.Permitted ? source.Source : null);
+        return Combine([JudgeName(relationship.SourceEntity), JudgeName(relationship.TargetEntity)]);
     }
 
-    /// <summary>Judges a community by every member.</summary>
+    /// <summary>Judges a community by every member and every relationship between two members.</summary>
     /// <param name="community">The community.</param>
-    /// <returns>The verdict, and the first permitted source when permitted.</returns>
-    public (GraphItemAccess Access, TextChunk? Source) JudgeCommunity(Community community)
+    /// <returns>The verdict, and every source when permitted.</returns>
+    public (GraphItemAccess Access, IReadOnlyList<TextChunk> Sources) JudgeCommunity(Community community)
     {
         if (community.MemberEntities.Count == 0)
         {
-            return (GraphItemAccess.Uncheckable, null);
+            return (GraphItemAccess.Uncheckable, []);
         }
 
-        var access = GraphItemAccess.Permitted;
-        TextChunk? first = null;
-        foreach (var member in community.MemberEntities)
+        var memberSet = new HashSet<string>(community.MemberEntities, GraphNames.Comparer);
+        var verdicts = community.MemberEntities.Select(JudgeName).ToList();
+        foreach (var rel in _relationships)
         {
-            var verdict = JudgeName(member);
-            access = Combine(access, verdict.Access);
-            first ??= verdict.Source;
+            if (memberSet.Contains(rel.SourceEntity) && memberSet.Contains(rel.TargetEntity))
+            {
+                verdicts.Add(JudgeRelationship(rel));
+            }
         }
 
-        return (access, access == GraphItemAccess.Permitted ? first : null);
+        return Combine(verdicts);
     }
 
-    /// <summary>Combines two verdicts: denied beats uncheckable, and both beat permitted.</summary>
-    private static GraphItemAccess Combine(GraphItemAccess left, GraphItemAccess right) =>
-        left == GraphItemAccess.Denied || right == GraphItemAccess.Denied ? GraphItemAccess.Denied
-        : left == GraphItemAccess.Uncheckable || right == GraphItemAccess.Uncheckable ? GraphItemAccess.Uncheckable
-        : GraphItemAccess.Permitted;
+    /// <summary>Combines verdicts: denied beats uncheckable, and both beat permitted.</summary>
+    /// <param name="verdicts">The verdicts of everything an item was written from.</param>
+    /// <returns>The most restrictive verdict, with every source when it is permitted.</returns>
+    private static (GraphItemAccess Access, IReadOnlyList<TextChunk> Sources) Combine(
+        List<(GraphItemAccess Access, IReadOnlyList<TextChunk> Sources)> verdicts)
+    {
+        if (verdicts.Exists(v => v.Access == GraphItemAccess.Denied))
+        {
+            return (GraphItemAccess.Denied, []);
+        }
 
-    private (GraphItemAccess Access, TextChunk? Source) JudgeName(string name) =>
-        _entities.TryGetValue(name, out var entity) ? JudgeEntity(entity) : (GraphItemAccess.Uncheckable, null);
+        if (verdicts.Exists(v => v.Access == GraphItemAccess.Uncheckable))
+        {
+            return (GraphItemAccess.Uncheckable, []);
+        }
+
+        return (GraphItemAccess.Permitted, [.. verdicts.SelectMany(v => v.Sources)]);
+    }
+
+    private (GraphItemAccess Access, IReadOnlyList<TextChunk> Sources) JudgeName(string name) =>
+        _entities.TryGetValue(name, out var entity) ? JudgeEntity(entity) : (GraphItemAccess.Uncheckable, []);
 }

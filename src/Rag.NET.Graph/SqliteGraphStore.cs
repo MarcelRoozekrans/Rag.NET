@@ -297,7 +297,7 @@ public sealed class SqliteGraphStore : IGraphStore
                 description = entities.description || char(10) || $description,
                 page_rank = $pageRank,
                 source_document_id = COALESCE($sourceDocumentId, entities.source_document_id),
-                source_chunk_ids = COALESCE($sourceChunkIds, entities.source_chunk_ids)
+                source_chunk_ids = $mergedChunkIds
             """;
 
         // The key is folded; the caller's spelling is kept for display. First spelling wins on merge
@@ -312,7 +312,48 @@ public sealed class SqliteGraphStore : IGraphStore
         cmd.Parameters.Add(new SqliteParameter("$sourceChunkIds", entity.SourceChunkIds.Count > 0
             ? string.Join(",", entity.SourceChunkIds)
             : (object)DBNull.Value));
+
+        var merged = MergeChunkIds(ReadChunkIds(Fold(entity.Name)), entity.SourceChunkIds);
+        cmd.Parameters.Add(new SqliteParameter("$mergedChunkIds", merged.Count > 0
+            ? string.Join(",", merged)
+            : (object)DBNull.Value));
         cmd.ExecuteNonQuery();
+    }
+
+    /// <summary>Reads the source chunk ids an entity row already holds.</summary>
+    /// <param name="foldedName">The entity's key.</param>
+    /// <returns>The stored ids, or none when there is no row or no ids.</returns>
+    private List<string> ReadChunkIds(string foldedName)
+    {
+        using var cmd = _connection.CreateCommand();
+        cmd.CommandText = "SELECT source_chunk_ids FROM entities WHERE name = $name";
+        cmd.Parameters.Add(new SqliteParameter("$name", foldedName));
+        return cmd.ExecuteScalar() is string stored
+            ? [.. stored.Split(',', StringSplitOptions.RemoveEmptyEntries)]
+            : [];
+    }
+
+    /// <summary>Unions stored and new source chunk ids, keeping first-seen order and dropping repeats.</summary>
+    /// <remarks>
+    /// A merge appends the new description to the stored one, so the row's provenance has to cover
+    /// every chunk whose text it now holds. It replaced the stored ids until #1111, which let a
+    /// description written partly from a restricted chunk be judged by a permitted chunk alone.
+    /// </remarks>
+    /// <param name="stored">Ids already on the row.</param>
+    /// <param name="added">Ids from the extraction being merged in.</param>
+    /// <returns>The union.</returns>
+    private static List<string> MergeChunkIds(List<string> stored, IReadOnlyList<string> added)
+    {
+        var seen = new HashSet<string>(stored, StringComparer.Ordinal);
+        foreach (var id in added)
+        {
+            if (seen.Add(id))
+            {
+                stored.Add(id);
+            }
+        }
+
+        return stored;
     }
 
     /// <inheritdoc/>

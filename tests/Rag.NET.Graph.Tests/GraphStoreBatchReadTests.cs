@@ -90,6 +90,25 @@ public sealed class GraphStoreBatchReadTests
     /// Degree counts relationships at <i>either</i> endpoint. Ångström has two, Kelvin two (one of
     /// them shared with Ångström), and an entity with none reports 0 rather than being omitted.
     /// </remarks>
+    /// <remarks>
+    /// #1111: a merge appends the new description, so the row must keep every chunk whose text it
+    /// holds. Replacing the ids let a description written partly from a restricted chunk be judged
+    /// by the later, permitted chunk alone.
+    /// </remarks>
+    [Fact]
+    public async Task AMergedEntityKeepsTheSourceChunksOfEveryExtraction()
+    {
+        await using var store = await SeedAsync();
+        var ct = TestContext.Current.CancellationToken;
+
+        await store.AddEntitiesAsync(
+            [new GraphEntity("KELVIN", "Person", "Defined absolute zero") { SourceChunkIds = ["doc2_4", "doc1_1"] }], ct);
+        await store.AddEntitiesAsync([new GraphEntity("Kelvin", "Person", "No provenance")], ct);
+
+        var kelvin = Assert.Single(await store.GetEntitiesAsync(["Kelvin"], ct));
+        Assert.Equal(["doc1_1", "doc2_4"], kelvin.SourceChunkIds);
+    }
+
     [Fact]
     public async Task DegreeCountsBothEndpointsAndReportsZeroRatherThanNothing()
     {

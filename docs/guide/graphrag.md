@@ -468,10 +468,19 @@ from, and local and global search read those chunks by key and run the guard cha
 
 - an entity is shown only if every one of its source chunks survives the guards;
 - a relationship is judged by its own source chunks, or by both endpoints when it recorded none;
-- a community report is shown only if every member entity is.
+- a community report is shown only if every member entity is, and every relationship between two
+  members, because the report was written from both.
 
-So the RBAC, trust-level and custom guards that filter retrieved chunks also filter graph context,
-and a change to a document's roles applies at the next query without rebuilding the graph.
+So the RBAC, trust-level and custom guards that filter retrieved chunks also filter graph context.
+Roles are stamped on a document's chunks when it is ingested, so changing them means re-ingesting
+the document with `IngestionOptions.Overwrite = true`. The graph items derived from it then follow
+the new roles at the next query, without rebuilding communities. A graph item that still names a chunk the
+re-ingest removed can no longer be checked, so it is left out; #1112 covers that leftover graph data.
+
+**Graphs built before this fix need rebuilding.** Until #1111 a merged entity kept only the source
+chunks of its latest extraction, while its description kept the text of every one. Such a row can
+be judged by a permitted chunk while holding text from a restricted one. Re-ingest the corpus into
+an empty graph store before relying on the check for an existing graph.
 
 **The most restrictive source wins.** A merged entity description and a community report hold text
 from every source, so one source the caller may not see hides the whole item. In a corpus that
@@ -480,12 +489,18 @@ Splitting graph data per source is #1108.
 
 **It fails closed.** With a guard registered, an item whose access cannot be checked is left out and
 a warning is logged: the document store has no `IChunkLookup`, an item recorded no sources, or a
-community no longer exists. Global search also drops a report chunk whose text no longer matches its
-community's current report, because detection renumbers communities on every run.
+community no longer exists.
+
+**Global search maps the community's current report.** Detection renumbers communities on every
+run and old report chunks stay in the chunk store (#1112), and a guard further down the pipeline may
+already have redacted a report. So the text global search maps is the report the graph store holds
+for the community a chunk names, once per community, and that is the text the community is judged
+for.
 
 **Redaction reaches graph text.** A guard that redacts rather than drops, such as the regex guard,
 runs over entity and relationship descriptions, community reports and source chunks, and the
-redacted copy is what the prompt holds.
+redacted copy is what the prompt holds. Text written from several sources is inspected under each
+distinct source metadata in turn, so a guard that redacts by metadata applies every source's policy.
 
 **Sanitising at ingestion.** Entity and relationship descriptions are sanitised straight after
 extraction, with their source chunk's metadata. Community reports are sanitised straight after they

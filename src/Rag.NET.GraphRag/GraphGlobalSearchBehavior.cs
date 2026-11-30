@@ -182,15 +182,15 @@ public sealed class GraphGlobalSearchBehavior : IRetrievalBehavior
     /// <summary>Keeps only the reports the caller's retrieval guards permit (#1111).</summary>
     /// <remarks>
     /// <para>
-    /// A report chunk names its community by id. The community's members lead back to the document
-    /// chunks the report was written from, and the report is kept only if every one of them
-    /// survives the guards: one denied member hides the whole report.
+    /// A report chunk names its community by id. The community's members and the relationships
+    /// between them lead back to the document chunks the report was written from, and the report
+    /// is kept only if every one of them survives the guards: one denied source hides the whole
+    /// report.
     /// </para>
     /// <para>
-    /// <b>A chunk whose text is not its community's current report is dropped.</b> Detection
-    /// renumbers communities on every run, and report chunks from earlier runs stay in the chunk
-    /// store (#1112). Such a chunk describes members that can no longer be named, so it cannot be
-    /// checked.
+    /// <b>The text mapped is the community's current report</b>, taken once per community, not the
+    /// chunk's text; see the comment in the body. A chunk naming no community the store holds is
+    /// left out, because nothing can be checked for it.
     /// </para>
     /// </remarks>
     /// <param name="reports">Candidate report chunks.</param>
@@ -222,22 +222,56 @@ public sealed class GraphGlobalSearchBehavior : IRetrievalBehavior
             return [];
         }
 
-        var provenance = await GraphProvenance.LoadAsync(
-            guard, graphStore, [], communities.Values.SelectMany(c => c.MemberEntities), [], ct).ConfigureAwait(false);
+        var candidates = SelectCurrentReports(reports, communities, out var unknown);
+        var chosen = candidates.ConvertAll(c => c.Community);
+        var provenance = await GraphProvenance.LoadAsync(guard, graphStore, [], [], chosen, ct).ConfigureAwait(false);
 
         var kept = guard.Admit(
-            reports,
-            report => CommunityIdOf(report) is { } id
-                && communities.TryGetValue(id, out var community)
-                && string.Equals(community.ReportSummary ?? string.Empty, report.Chunk.Text, StringComparison.Ordinal)
-                    ? provenance.JudgeCommunity(community)
-                    : (GraphItemAccess.Uncheckable, null),
-            report => report.Chunk.Text,
-            (report, text) => report with { Chunk = report.Chunk with { Text = text } },
+            candidates,
+            c => provenance.JudgeCommunity(c.Community),
+            c => c.Community.ReportSummary!,
+            (c, text) => (c.Report with { Chunk = c.Report.Chunk with { Text = text } }, c.Community),
             out var uncheckable);
 
-        guard.ReportUncheckable("global", uncheckable);
-        return kept;
+        guard.ReportUncheckable("global", uncheckable + unknown);
+        return kept.ConvertAll(k => k.Report);
+    }
+
+    /// <summary>Pairs each report chunk with the community it names, once per community.</summary>
+    /// <remarks>
+    /// The report text comes from the community as it stands, not from the chunk. A chunk can be
+    /// stale: detection renumbers communities on every run and old report chunks stay in the chunk
+    /// store (#1112). It can also have been redacted already by a guard further down the pipeline.
+    /// Taking the current report, once per community, means the text sent to the model is exactly
+    /// the text the members and their relationships are judged for.
+    /// </remarks>
+    /// <param name="reports">Candidate report chunks, in order.</param>
+    /// <param name="communities">The communities the chunks name, by id.</param>
+    /// <param name="unknown">How many chunks named no community holding a report.</param>
+    /// <returns>Each named community once, with the first chunk that named it.</returns>
+    private static List<(SearchResult Report, Community Community)> SelectCurrentReports(
+        List<SearchResult> reports, Dictionary<int, Community> communities, out int unknown)
+    {
+        var candidates = new List<(SearchResult Report, Community Community)>();
+        var taken = new HashSet<int>();
+        unknown = 0;
+        foreach (var report in reports)
+        {
+            if (CommunityIdOf(report) is { } id && communities.TryGetValue(id, out var community)
+                && !string.IsNullOrEmpty(community.ReportSummary))
+            {
+                if (taken.Add(id))
+                {
+                    candidates.Add((report, community));
+                }
+            }
+            else
+            {
+                unknown++;
+            }
+        }
+
+        return candidates;
     }
 
     /// <summary>Reads the community id a report chunk was tagged with at ingestion.</summary>

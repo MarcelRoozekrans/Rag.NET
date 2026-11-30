@@ -366,14 +366,9 @@ public sealed partial class GraphRagSearch : IGraphRagSearch
     /// <returns>The inputs with every item the guards do not permit removed.</returns>
     private async Task<LocalSearchInputs> GuardAsync(LocalSearchInputs inputs, CancellationToken ct)
     {
-        var names = inputs.Relationships
-            .Where(r => r.SourceChunkIds.Count == 0)
-            .SelectMany(r => new[] { r.SourceEntity, r.TargetEntity })
-            .Concat(inputs.Communities.SelectMany(c => c.MemberEntities));
-
         var provenance = await GraphProvenance.LoadAsync(
-            _guard, _graphStore, inputs.SelectedEntities, names,
-            inputs.Relationships.SelectMany(r => r.SourceChunkIds), ct).ConfigureAwait(false);
+            _guard, _graphStore, inputs.SelectedEntities, inputs.Relationships, inputs.Communities, ct)
+            .ConfigureAwait(false);
 
         var entities = _guard.Admit(
             inputs.SelectedEntities, provenance.JudgeEntity,
