@@ -169,6 +169,41 @@ public interface IGraphStore : IAsyncDisposable
         return byId.Values.ToList();
     }
 
+    /// <summary>Gets communities by id, skipping ids the store does not hold.</summary>
+    /// <remarks>
+    /// <para>
+    /// Global search needs it to check a community-report chunk before the report reaches a
+    /// prompt (#1111). The chunk names its community by id, and the community's members are what
+    /// lead back to the documents the report was written from.
+    /// </para>
+    /// <para>
+    /// <b>The default loads the whole graph and filters it.</b> Stores should override it, for the
+    /// same reason as <see cref="GetEntitiesAsync"/>.
+    /// </para>
+    /// </remarks>
+    /// <param name="ids">Community ids.</param>
+    /// <param name="ct">Cancels the read.</param>
+    /// <returns>The communities that exist, each once, in unspecified order.</returns>
+    async Task<IReadOnlyList<Community>> GetCommunitiesAsync(
+        IReadOnlyCollection<int> ids, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(ids);
+
+        var wanted = new HashSet<int>(ids);
+        var graph = await GetFullGraphAsync(ct).ConfigureAwait(false);
+        var found = new List<Community>(wanted.Count);
+
+        for (var i = 0; i < graph.Communities.Count; i++)
+        {
+            if (wanted.Remove(graph.Communities[i].Id))
+            {
+                found.Add(graph.Communities[i]);
+            }
+        }
+
+        return found;
+    }
+
     /// <summary>Load the complete graph — all entities, relationships, and communities.</summary>
     Task<GraphSnapshot> GetFullGraphAsync(CancellationToken ct = default);
 

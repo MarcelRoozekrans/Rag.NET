@@ -374,6 +374,42 @@ public class GraphEntityExtractionBehaviorTests : IAsyncDisposable
         Assert.Same(refusal, ex);
     }
 
+    /// <remarks>
+    /// #1111: descriptions are model output written from document text, so an injection in the
+    /// document can survive into them. They go through the registered sanitisers before the graph
+    /// store and the embedder see them, with the source chunk's metadata as context.
+    /// </remarks>
+    [Fact]
+    public async Task HandleAsync_SanitisesDescriptionsBeforeStoringAndEmbeddingThem()
+    {
+        var sanitiser = new RedactingSanitiser("company");
+        var relationshipSanitiser = new RedactingSanitiser("developed");
+        var sut = new GraphEntityExtractionBehavior(
+            _chatClient, _embedder, _graphStore, new GraphRagOptions { GleaningPasses = 0 },
+            [sanitiser, relationshipSanitiser]);
+        var ctx = CreateContext();
+        ctx.Chunks[0] = ctx.Chunks[0] with
+        {
+            Metadata = new Dictionary<string, MetadataValue>(StringComparer.Ordinal) { ["trust_level"] = "external" },
+        };
+
+        SetupChatClient(ValidJson);
+        SetupEmbedder(4);
+
+        await sut.HandleAsync(ctx, TestContext.Current.CancellationToken,
+            (c, ct) => ValueTask.FromResult(new IngestionResult { DocumentId = c.Metadata.DocumentId, ChunksStored = 0 }));
+
+        var snapshot = await _graphStore.GetFullGraphAsync(TestContext.Current.CancellationToken);
+        Assert.Equal("Tech [REDACTED]", Assert.Single(snapshot.Entities).Description);
+        Assert.Equal("[REDACTED]", Assert.Single(snapshot.Relationships).Description);
+
+        Assert.DoesNotContain(ctx.EmbeddedChunks, c => c.Chunk.Text.Contains("company", StringComparison.Ordinal));
+        Assert.DoesNotContain(ctx.EmbeddedChunks, c => c.Chunk.Text.Contains("developed", StringComparison.Ordinal));
+
+        Assert.All(sanitiser.Seen, seen => Assert.Equal("external", seen.Metadata["trust_level"].ToString()));
+        Assert.Contains(sanitiser.Seen, seen => string.Equals(seen.Text, "Tech company", StringComparison.Ordinal));
+    }
+
     private static IngestionContext CreateContext()
     {
         var ctx = new IngestionContext

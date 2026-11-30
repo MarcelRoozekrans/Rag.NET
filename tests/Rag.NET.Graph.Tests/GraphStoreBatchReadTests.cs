@@ -167,6 +167,24 @@ public sealed class GraphStoreBatchReadTests
         Assert.Empty(await store.GetRelationshipsAsync([], ct));
         Assert.Empty(await store.GetCommunitiesForEntitiesAsync([], ct));
         Assert.Empty(await store.GetDegreesAsync([], ct));
+        Assert.Empty(await store.GetCommunitiesAsync([], ct));
+    }
+
+    /// <remarks>
+    /// Global search checks a report chunk by its community id (#1111), so the read has to return
+    /// the members as well as the report, and skip an id the store no longer holds.
+    /// </remarks>
+    [Fact]
+    public async Task CommunitiesComeBackByIdWithTheirMembers()
+    {
+        await using var store = await SeedAsync();
+
+        var found = await store.GetCommunitiesAsync([1, 99], TestContext.Current.CancellationToken);
+
+        var community = Assert.Single(found);
+        Assert.Equal(1, community.Id);
+        Assert.Equal("Nineteenth-century physicists", community.ReportSummary);
+        Assert.Equal(2, community.MemberEntities.Count);
     }
 
     /// <remarks>
@@ -201,6 +219,11 @@ public sealed class GraphStoreBatchReadTests
         Assert.Equal(
             (await store.GetCommunitiesForEntitiesAsync(names, ct)).Select(c => c.Id).Order(),
             (await viaDefaults.GetCommunitiesForEntitiesAsync(names, ct)).Select(c => c.Id).Order());
+
+        int[] ids = [1, 2, 99];
+        Assert.Equal(
+            (await store.GetCommunitiesAsync(ids, ct)).Select(c => (c.Id, c.ReportSummary, c.MemberEntities.Count)).Order(),
+            (await viaDefaults.GetCommunitiesAsync(ids, ct)).Select(c => (c.Id, c.ReportSummary, c.MemberEntities.Count)).Order());
     }
 
     /// <summary>

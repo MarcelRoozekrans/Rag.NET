@@ -743,6 +743,51 @@ public sealed class SqliteGraphStore : IGraphStore
         return Task.FromResult<IReadOnlyList<Community>>(result);
     }
 
+    /// <inheritdoc/>
+    /// <remarks>One query for the communities, then one member read each.</remarks>
+    public Task<IReadOnlyList<Community>> GetCommunitiesAsync(
+        IReadOnlyCollection<int> ids, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(ids);
+
+        var result = new List<Community>();
+        if (ids.Count == 0)
+        {
+            return Task.FromResult<IReadOnlyList<Community>>(result);
+        }
+
+        var found = new List<(int Id, int Level, string? Report)>();
+        using (var cmd = _connection.CreateCommand())
+        {
+            var placeholders = new List<string>(ids.Count);
+            foreach (var id in ids)
+            {
+                var name = "$c" + placeholders.Count.ToString(CultureInfo.InvariantCulture);
+                placeholders.Add(name);
+                cmd.Parameters.Add(new SqliteParameter(name, SqliteType.Integer) { Value = id });
+            }
+
+            cmd.CommandText =
+                "SELECT id, level, report_summary FROM communities WHERE id IN (" +
+                string.Join(",", placeholders) + ")";
+
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+            {
+                ct.ThrowIfCancellationRequested();
+                found.Add((reader.GetInt32(0), reader.GetInt32(1), reader.IsDBNull(2) ? null : reader.GetString(2)));
+            }
+        }
+
+        for (var i = 0; i < found.Count; i++)
+        {
+            result.Add(new Community(
+                found[i].Id, found[i].Level, LoadCommunityMembers(found[i].Id), found[i].Report));
+        }
+
+        return Task.FromResult<IReadOnlyList<Community>>(result);
+    }
+
     /// <summary>Adds degrees counted over one endpoint column into the running totals.</summary>
     /// <param name="degrees">Totals by entity name, pre-seeded with every requested name.</param>
     /// <param name="column">The endpoint column to group by.</param>

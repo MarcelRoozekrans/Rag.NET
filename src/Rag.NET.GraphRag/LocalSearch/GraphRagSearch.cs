@@ -34,9 +34,15 @@ public sealed partial class GraphRagSearch : IGraphRagSearch
     private readonly IChatClient _chatClient;
     private readonly LocalSearchContextOptions _options;
     private readonly LocalSearchContextBuilder _builder;
+    private readonly GraphContextGuard _guard;
     private readonly ILogger _logger;
 
-    /// <summary>Creates the search.</summary>
+    /// <summary>Creates the search, running no retrieval guards over graph context.</summary>
+    /// <remarks>
+    /// Kept for callers that construct the search by hand. <c>UseGraphRag</c> uses the overload
+    /// that takes the registered guards; an instance built with this one shows every graph item
+    /// to every caller, whatever guards the container holds.
+    /// </remarks>
     /// <param name="graphStore">Where entities, relationships and communities live.</param>
     /// <param name="chunkStore">The graph's own vector store, holding entity chunks (#247).</param>
     /// <param name="documentStore">The document store, read by key for source chunks.</param>
@@ -52,6 +58,34 @@ public sealed partial class GraphRagSearch : IGraphRagSearch
         IChatClient chatClient,
         LocalSearchContextOptions options,
         ILogger<GraphRagSearch>? logger = null)
+        : this(graphStore, chunkStore, documentStore, embedder, chatClient, options, [], logger)
+    {
+    }
+
+    /// <summary>Creates the search, checking graph context against the given retrieval guards.</summary>
+    /// <remarks>
+    /// With at least one guard, an entity, relationship or community reaches the context only if
+    /// every document chunk it was extracted from survives the guards, and its text is what the
+    /// guards left of it (#1111). An item whose sources cannot be read is left out. With none,
+    /// nothing is checked and no extra reads happen.
+    /// </remarks>
+    /// <param name="graphStore">Where entities, relationships and communities live.</param>
+    /// <param name="chunkStore">The graph's own vector store, holding entity chunks (#247).</param>
+    /// <param name="documentStore">The document store, read by key for source chunks.</param>
+    /// <param name="embedder">Embeds the query for entity selection.</param>
+    /// <param name="chatClient">Generates the answer.</param>
+    /// <param name="options">Budget and ranking settings.</param>
+    /// <param name="guards">The retrieval guards graph context has to pass, in the order they run.</param>
+    /// <param name="logger">Optional; absent means no diagnostics, not a failure.</param>
+    public GraphRagSearch(
+        IGraphStore graphStore,
+        GraphChunkStore chunkStore,
+        IVectorStore documentStore,
+        IEmbeddingGenerator<string, Embedding<float>> embedder,
+        IChatClient chatClient,
+        LocalSearchContextOptions options,
+        IEnumerable<IRetrievalGuard> guards,
+        ILogger<GraphRagSearch>? logger = null)
     {
         _graphStore = graphStore ?? throw new ArgumentNullException(nameof(graphStore));
         _chunkStore = chunkStore ?? throw new ArgumentNullException(nameof(chunkStore));
@@ -59,9 +93,14 @@ public sealed partial class GraphRagSearch : IGraphRagSearch
         _embedder = embedder ?? throw new ArgumentNullException(nameof(embedder));
         _chatClient = chatClient ?? throw new ArgumentNullException(nameof(chatClient));
         _options = options ?? throw new ArgumentNullException(nameof(options));
+        ArgumentNullException.ThrowIfNull(guards);
         _builder = new LocalSearchContextBuilder(options);
         _logger = (ILogger?)logger ?? NullLogger.Instance;
+        _guard = new GraphContextGuard(guards, documentStore, _logger);
     }
+
+    /// <summary>The retrieval guards graph context is checked against; empty when none.</summary>
+    internal IReadOnlyList<IRetrievalGuard> Guards => _guard.Guards;
 
     /// <inheritdoc/>
     public Task<LocalSearchContext> BuildLocalContextAsync(
@@ -291,15 +330,79 @@ public sealed partial class GraphRagSearch : IGraphRagSearch
             .GetCommunitiesForEntitiesAsync(names, ct).ConfigureAwait(false);
         var degrees = await _graphStore
             .GetDegreesAsync(DegreeSubjects(names, relationships), ct).ConfigureAwait(false);
-        var sourceChunks = await FetchSourceChunksAsync(entities, ct).ConfigureAwait(false);
-
-        return new LocalSearchInputs
+        var inputs = new LocalSearchInputs
         {
             SelectedEntities = entities,
             Relationships = relationships,
             Communities = communities,
-            SourceChunks = sourceChunks,
             EntityDegrees = degrees,
+        };
+
+        if (_guard.IsActive)
+        {
+            return await GuardAsync(inputs, ct).ConfigureAwait(false);
+        }
+
+        var sourceChunks = await FetchSourceChunksAsync(entities, ct).ConfigureAwait(false);
+        return inputs with { SourceChunks = sourceChunks };
+    }
+
+    /// <summary>Keeps only the graph context the caller's retrieval guards permit (#1111).</summary>
+    /// <remarks>
+    /// <para>
+    /// An entity is shown only if every one of its source chunks survives the guards. A
+    /// relationship is judged by its own source chunks, or, when it recorded none, by both
+    /// endpoints: the chunk it came from mentions both, so it is among each endpoint's sources. A
+    /// community is shown only if every member is. Each kept item's text then goes through the
+    /// guards too, and the Sources section is built from the permitted, redacted chunks.
+    /// </para>
+    /// <para>
+    /// One extra batch read of the entities the selection does not hold (out-of-network endpoints
+    /// and community members), and one batch chunk lookup for every source of everything collected.
+    /// </para>
+    /// </remarks>
+    /// <param name="inputs">Everything collected for the selected entities.</param>
+    /// <param name="ct">Cancels the reads.</param>
+    /// <returns>The inputs with every item the guards do not permit removed.</returns>
+    private async Task<LocalSearchInputs> GuardAsync(LocalSearchInputs inputs, CancellationToken ct)
+    {
+        var names = inputs.Relationships
+            .Where(r => r.SourceChunkIds.Count == 0)
+            .SelectMany(r => new[] { r.SourceEntity, r.TargetEntity })
+            .Concat(inputs.Communities.SelectMany(c => c.MemberEntities));
+
+        var provenance = await GraphProvenance.LoadAsync(
+            _guard, _graphStore, inputs.SelectedEntities, names,
+            inputs.Relationships.SelectMany(r => r.SourceChunkIds), ct).ConfigureAwait(false);
+
+        var entities = _guard.Admit(
+            inputs.SelectedEntities, provenance.JudgeEntity,
+            e => e.Description, (e, text) => e with { Description = text }, out var hiddenEntities);
+        var relationships = _guard.Admit(
+            inputs.Relationships, provenance.JudgeRelationship,
+            r => r.Description, (r, text) => r with { Description = text }, out var hiddenRelationships);
+        var communities = _guard.Admit(
+            inputs.Communities, provenance.JudgeCommunity,
+            c => c.ReportSummary ?? string.Empty, (c, text) => c with { ReportSummary = text }, out var hiddenCommunities);
+
+        _guard.ReportUncheckable("local", hiddenEntities + hiddenRelationships + hiddenCommunities);
+
+        // The Sources section is the permitted entities' own chunks, as the guards left them.
+        var chunks = new Dictionary<string, TextChunk>(StringComparer.Ordinal);
+        foreach (var entity in entities)
+        {
+            foreach (var id in entity.SourceChunkIds)
+            {
+                chunks[id] = provenance.Sources.Permitted[id];
+            }
+        }
+
+        return inputs with
+        {
+            SelectedEntities = entities,
+            Relationships = relationships,
+            Communities = communities,
+            SourceChunks = chunks,
         };
     }
 

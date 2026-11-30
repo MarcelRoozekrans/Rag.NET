@@ -67,6 +67,32 @@ public class CommunityDetectionBehaviorTests : IAsyncDisposable
         Assert.True(snapshot.Communities.Count >= 2);
     }
 
+    /// <remarks>
+    /// #1111: a report is model output written from member descriptions, and it is fed back into
+    /// global and local answer prompts, so it is sanitised before it is stored or embedded.
+    /// </remarks>
+    [Fact]
+    public async Task HandleAsync_SanitisesReportsBeforeStoringAndEmbeddingThem()
+    {
+        var sanitiser = new RedactingSanitiser("report");
+        var sut = new CommunityDetectionBehavior(
+            _chatClient, _embedder, _graphStore, new GraphRagOptions { Enabled = true }, [sanitiser]);
+        var ctx = CreateContext();
+
+        await PopulateGraphStore();
+        SetupChatClient("Community report text");
+        SetupEmbedder(4);
+
+        await sut.HandleAsync(ctx, TestContext.Current.CancellationToken,
+            (c, ct) => ValueTask.FromResult(new IngestionResult { DocumentId = c.Metadata.DocumentId, ChunksStored = 0 }));
+
+        var snapshot = await _graphStore.GetFullGraphAsync(TestContext.Current.CancellationToken);
+        Assert.NotEmpty(snapshot.Communities);
+        Assert.All(snapshot.Communities, c => Assert.Equal("Community [REDACTED] text", c.ReportSummary));
+        Assert.All(ctx.EmbeddedChunks, c => Assert.Equal("Community [REDACTED] text", c.Chunk.Text));
+        Assert.All(sanitiser.Seen, seen => Assert.Equal("community_report", seen.Metadata["graph_type"].ToString()));
+    }
+
     [Fact]
     public async Task HandleAsync_GeneratesCommunityReports()
     {

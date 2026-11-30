@@ -456,6 +456,46 @@ graph. `docs/plans/2026-08-15-graphrag-answer-level-evaluation.md` has the desig
 
 Not implemented, and not declared. Routing a query to Local or Global by classifying it as specific/factual versus broad/thematic is a real feature and a real cost — an extra LLM call per query — so it will arrive as one, with a benchmark behind it, rather than as an enum member that does nothing. Register the behaviors you want in the meantime.
 
+## Access control and sanitising
+
+Graph context does not pass through the retrieval pipeline, so `RetrievalGuardBehavior` never sees
+it. Graph items carry no `allowed_roles` or `trust_level` of their own either. Since #1111, both
+searches check graph context against the registered `IRetrievalGuard`s themselves, and ingestion
+runs the registered `IChunkSanitiser`s over the text the model writes into the graph.
+
+**Access is decided by provenance.** Every entity records the document chunks it was extracted
+from, and local and global search read those chunks by key and run the guard chain over them:
+
+- an entity is shown only if every one of its source chunks survives the guards;
+- a relationship is judged by its own source chunks, or by both endpoints when it recorded none;
+- a community report is shown only if every member entity is.
+
+So the RBAC, trust-level and custom guards that filter retrieved chunks also filter graph context,
+and a change to a document's roles applies at the next query without rebuilding the graph.
+
+**The most restrictive source wins.** A merged entity description and a community report hold text
+from every source, so one source the caller may not see hides the whole item. In a corpus that
+mixes restricted and public documents, unprivileged callers therefore see less graph context.
+Splitting graph data per source is #1108.
+
+**It fails closed.** With a guard registered, an item whose access cannot be checked is left out and
+a warning is logged: the document store has no `IChunkLookup`, an item recorded no sources, or a
+community no longer exists. Global search also drops a report chunk whose text no longer matches its
+community's current report, because detection renumbers communities on every run.
+
+**Redaction reaches graph text.** A guard that redacts rather than drops, such as the regex guard,
+runs over entity and relationship descriptions, community reports and source chunks, and the
+redacted copy is what the prompt holds.
+
+**Sanitising at ingestion.** Entity and relationship descriptions are sanitised straight after
+extraction, with their source chunk's metadata. Community reports are sanitised straight after they
+are written, with the report chunk's metadata. Both happen before anything is stored or embedded.
+Entity names are not sanitised, because they are the keys entities merge on.
+
+With no guard and no sanitiser registered, none of this runs and no extra reads happen. The
+constructors that take no guards or sanitisers remain for hand-built instances, and run none.
+`UseGraphRag` always passes the registered ones.
+
 ## Cost and Performance
 
 ### Ingestion Cost

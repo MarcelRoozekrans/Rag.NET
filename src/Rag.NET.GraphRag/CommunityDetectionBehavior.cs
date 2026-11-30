@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using Microsoft.Extensions.AI;
+using Rag.NET.Abstractions;
 using Rag.NET.Graph;
 using Rag.NET.Graph.Algorithms;
 using Rag.NET.Ingestion;
@@ -19,6 +20,35 @@ public sealed class CommunityDetectionBehavior(
     IGraphStore graphStore,
     GraphRagOptions options) : IIngestionBehavior
 {
+    private readonly IChunkSanitiser[] _sanitisers = [];
+
+    /// <summary>Creates the behaviour, sanitising every community report it writes.</summary>
+    /// <remarks>
+    /// A report is model output written from member descriptions, and it is fed back into global
+    /// and local answer prompts, so it goes through the sanitisers before it is stored or embedded
+    /// (#1111). The constructor without sanitisers is kept for callers that construct the behaviour
+    /// by hand; <c>UseGraphRag</c> uses this one.
+    /// </remarks>
+    /// <param name="chatClient">Writes the community reports.</param>
+    /// <param name="embedder">Embeds the reports.</param>
+    /// <param name="graphStore">The graph communities are detected over and written to.</param>
+    /// <param name="options">Detection and report settings.</param>
+    /// <param name="sanitisers">The chunk sanitisers, in the order they run.</param>
+    public CommunityDetectionBehavior(
+        IChatClient chatClient,
+        IEmbeddingGenerator<string, Embedding<float>> embedder,
+        IGraphStore graphStore,
+        GraphRagOptions options,
+        IEnumerable<IChunkSanitiser> sanitisers)
+        : this(chatClient, embedder, graphStore, options)
+    {
+        ArgumentNullException.ThrowIfNull(sanitisers);
+        _sanitisers = [.. sanitisers];
+    }
+
+    /// <summary>The sanitisers community reports go through; empty when none.</summary>
+    internal IReadOnlyList<IChunkSanitiser> Sanitisers => _sanitisers;
+
     /// <summary>
     /// Characters held back from the content budget for the truncation notices, so the finished
     /// prompt stays inside <see cref="GraphRagOptions.MaxCommunityReportPromptLength"/> rather than
@@ -271,7 +301,7 @@ public sealed class CommunityDetectionBehavior(
                         $"The model could not write the report for community {communities[i].Id}.", ex);
                 }
 
-                reports[i] = response.Text ?? string.Empty;
+                reports[i] = SanitiseReport(response.Text ?? string.Empty, communities[i]);
             }).ConfigureAwait(false);
 
         var updated = new List<Community>(communities.Count);
@@ -283,6 +313,32 @@ public sealed class CommunityDetectionBehavior(
 
         return new ReportGeneration(updated, truncated);
     }
+
+    /// <summary>Runs one report through every sanitiser, with the metadata its chunk will carry.</summary>
+    private string SanitiseReport(string report, Community community)
+    {
+        if (_sanitisers.Length == 0)
+        {
+            return report;
+        }
+
+        var metadata = ReportMetadata(community);
+        foreach (var sanitiser in _sanitisers)
+        {
+            report = sanitiser.Sanitise(report, metadata);
+        }
+
+        return report;
+    }
+
+    /// <summary>The metadata a community-report chunk is stored with.</summary>
+    private static Dictionary<string, MetadataValue> ReportMetadata(Community community) =>
+        new(StringComparer.Ordinal)
+        {
+            ["graph_type"] = "community_report",
+            ["community_id"] = community.Id.ToString(CultureInfo.InvariantCulture),
+            ["community_level"] = community.Level.ToString(CultureInfo.InvariantCulture),
+        };
 
     /// <summary>Indexes the snapshot's entities by name, the way the store compares names.</summary>
     /// <remarks>
@@ -529,12 +585,7 @@ public sealed class CommunityDetectionBehavior(
                     Text = community.ReportSummary ?? string.Empty,
                     DocumentId = ctx.Metadata.DocumentId,
                     ChunkIndex = -(ctx.EmbeddedChunks.Count + 1),
-                    Metadata = new Dictionary<string, MetadataValue>(StringComparer.Ordinal)
-                    {
-                        ["graph_type"] = "community_report",
-                        ["community_id"] = community.Id.ToString(CultureInfo.InvariantCulture),
-                        ["community_level"] = community.Level.ToString(CultureInfo.InvariantCulture),
-                    },
+                    Metadata = ReportMetadata(community),
                 },
                 Embedding = embeddings[i].Vector,
             });

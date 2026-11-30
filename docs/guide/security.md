@@ -406,6 +406,13 @@ services.AddRagNetAspNetCoreSecurity();
 
 `AddRagNetAspNetCoreSecurity` also calls `AddHttpContextAccessor()`, so no separate registration is needed.
 
+### GraphRAG context
+
+GraphRAG builds its prompt context outside the retrieval pipeline, so it checks that context against
+the same registered guards itself. An entity, relationship or community report reaches the prompt
+only if every document chunk it was extracted from passes RBAC and every other guard. See
+[Access control and sanitising](graphrag.md#access-control-and-sanitising).
+
 ### Registration
 
 ```csharp
