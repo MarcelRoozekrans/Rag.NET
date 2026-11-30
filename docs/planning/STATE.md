@@ -1,13 +1,22 @@
 # Session State
 
-**Last updated:** 2026-11-30. **Next:** build #1112 on branch `fix/graph-document-removal`, test-first,
-from the design the operator approved on 2026-11-30: `docs/plans/2026-11-30-graph-document-removal-design.md`.
-Its decisions are per-document entity contributions, graph removal on every ingest and through a new
-delete-only hook, stale community reports dropped and re-detected, and report chunks under one
-fixed id. One PR closes #1112; merge through coderabbit-merge and ci-watch once green and approved.
-#1112's two comments from the #1123 review are covered by the design: a community report that
-outlives a deleted relationship, and graph text that survives an Overwrite re-ingest that reuses a
-chunk key.
+**Last updated:** 2026-11-30. **Next:** merge the #1112 PR once CI is green and CodeRabbit approves
+its head, then record the merge here. It ships as 3.0.0: the operator chose the two breaking
+constructor changes on 2026-11-30.
+
+**#1112 built** on `fix/graph-document-removal`, as designed in
+`docs/plans/2026-11-30-graph-document-removal-design.md`, plus the "Decided during the build" notes:
+- `entity_contributions` in `SqliteGraphStore`, `IGraphStore.RemoveDocumentAsync` with a default,
+  and `DeleteByDocumentIdAsync` doing the same contribution-aware removal.
+- The first graph writer in an ingest, mind map or GraphRAG extraction, removes the document's
+  earlier graph once. The router replaces its graph chunks and the report set.
+- `IDocumentDeletionHook` in Abstractions, called by `PipelineIngestor.DeleteAsync` only, and
+  registered once by `UseGraphRag` and `UseMindMapExtraction`.
+- Global search always sends each community's current report. The rebuilder writes to
+  `GraphChunkStore`. `CompatibilitySuppressions.2.x.xml` in GraphRag lists the two removed
+  constructors.
+- Release PR **#1125** (2.0.4) is still the operator's call; after this merges, release-please will
+  turn it into 3.0.0.
 
 **#1111 merged** on 2026-11-30 as ae01997e (#1123), after CodeRabbit approved and CI went green.
 The design below is what was built, plus the review rounds:
