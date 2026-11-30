@@ -94,13 +94,120 @@ public sealed class GraphChunkRoutingBehaviorTests
         Assert.Empty(stored);
     }
 
-    private static IngestionContext CreateContext() => new()
+    /// <remarks>
+    /// A re-ingest replaces the document's graph chunks (#1112). Before, they were upserted by key,
+    /// so a new version with fewer entities left the old version's surplus chunks searchable.
+    /// </remarks>
+    [Fact]
+    public async Task ReIngestingADocumentReplacesItsGraphChunks()
+    {
+        using var inner = new InMemoryVectorStore();
+        var sut = new GraphChunkRoutingBehavior(new GraphChunkStore(inner));
+
+        var first = CreateContext();
+        first.EmbeddedChunks.Add(Chunk("old entity", graphType: "entity", index: -1));
+        first.EmbeddedChunks.Add(Chunk("old relationship", graphType: "relationship", index: -2));
+        await sut.HandleAsync(first, TestContext.Current.CancellationToken, Next);
+
+        var second = CreateContext();
+        second.EmbeddedChunks.Add(Chunk("new entity", graphType: "entity", index: -1));
+        await sut.HandleAsync(second, TestContext.Current.CancellationToken, Next);
+
+        Assert.Equal(["new entity"], await StoredTextsAsync(inner), StringComparer.Ordinal);
+    }
+
+    [Fact]
+    public async Task ADocumentThatNoLongerYieldsGraphChunksLosesItsOldOnes()
+    {
+        using var inner = new InMemoryVectorStore();
+        var sut = new GraphChunkRoutingBehavior(new GraphChunkStore(inner));
+
+        var first = CreateContext();
+        first.EmbeddedChunks.Add(Chunk("old entity", graphType: "entity", index: -1));
+        await sut.HandleAsync(first, TestContext.Current.CancellationToken, Next);
+
+        var second = CreateContext();
+        second.EmbeddedChunks.Add(Chunk("article text", graphType: null, index: 0));
+        await sut.HandleAsync(second, TestContext.Current.CancellationToken, Next);
+
+        Assert.Empty(await StoredTextsAsync(inner));
+    }
+
+    /// <remarks>
+    /// Report chunks are one set under one document id, replaced on each detection run. They used
+    /// to go under whichever document triggered detection, so every run's reports piled up.
+    /// </remarks>
+    [Fact]
+    public async Task CommunityReportsAreReplacedAsASetAndOtherDocumentsKeepTheirChunks()
+    {
+        using var inner = new InMemoryVectorStore();
+        var sut = new GraphChunkRoutingBehavior(new GraphChunkStore(inner));
+
+        var first = CreateContext();
+        first.EmbeddedChunks.Add(Chunk("doc1 entity", graphType: "entity", index: -1));
+        first.EmbeddedChunks.Add(Report("first run, report one", index: -1));
+        first.EmbeddedChunks.Add(Report("first run, report two", index: -2));
+        await sut.HandleAsync(first, TestContext.Current.CancellationToken, Next);
+
+        var second = CreateContext("doc2");
+        second.EmbeddedChunks.Add(Chunk("doc2 entity", graphType: "entity", index: -1, document: "doc2"));
+        second.EmbeddedChunks.Add(Report("second run, report one", index: -1));
+        await sut.HandleAsync(second, TestContext.Current.CancellationToken, Next);
+
+        Assert.Equal(
+            ["doc1 entity", "doc2 entity", "second run, report one"],
+            (await StoredTextsAsync(inner)).Order(StringComparer.Ordinal),
+            StringComparer.Ordinal);
+    }
+
+    /// <remarks>
+    /// Without a detection run in this ingest there is no new set, and the current one stays.
+    /// </remarks>
+    [Fact]
+    public async Task AnIngestWithoutReportsKeepsTheCurrentReports()
+    {
+        using var inner = new InMemoryVectorStore();
+        var sut = new GraphChunkRoutingBehavior(new GraphChunkStore(inner));
+
+        var first = CreateContext();
+        first.EmbeddedChunks.Add(Report("current report", index: -1));
+        await sut.HandleAsync(first, TestContext.Current.CancellationToken, Next);
+
+        var second = CreateContext("doc2");
+        second.EmbeddedChunks.Add(Chunk("doc2 entity", graphType: "entity", index: -1, document: "doc2"));
+        await sut.HandleAsync(second, TestContext.Current.CancellationToken, Next);
+
+        Assert.Contains("current report", await StoredTextsAsync(inner), StringComparer.Ordinal);
+    }
+
+    private static ValueTask<IngestionResult> Next(IngestionContext c, CancellationToken ct) =>
+        ValueTask.FromResult(new IngestionResult { DocumentId = c.Metadata.DocumentId, ChunksStored = 0 });
+
+    private static async Task<List<string>> StoredTextsAsync(InMemoryVectorStore store)
+    {
+        var stored = await store.SearchAsync(
+            new float[] { 0.1f, 0.2f, 0.3f },
+            new SearchOptions { TopK = 100 },
+            TestContext.Current.CancellationToken);
+        return stored.Select(r => r.Chunk.Text).ToList();
+    }
+
+    private static EmbeddedChunk Report(string text, int index)
+    {
+        var chunk = Chunk(text, graphType: "community_report", index: index);
+        return chunk with
+        {
+            Chunk = chunk.Chunk with { DocumentId = new DocumentId(GraphProjectionRebuilder.ReportDocumentId) },
+        };
+    }
+
+    private static IngestionContext CreateContext(string document = "doc1") => new()
     {
         Stream = Stream.Null,
-        Metadata = new DocumentMetadata { DocumentId = new DocumentId("doc1"), FileName = "doc1.txt" },
+        Metadata = new DocumentMetadata { DocumentId = new DocumentId(document), FileName = document + ".txt" },
     };
 
-    private static EmbeddedChunk Chunk(string text, string? graphType, int index)
+    private static EmbeddedChunk Chunk(string text, string? graphType, int index, string document = "doc1")
     {
         var metadata = new Dictionary<string, MetadataValue>(StringComparer.Ordinal);
         if (graphType is not null)
@@ -113,7 +220,7 @@ public sealed class GraphChunkRoutingBehaviorTests
             Chunk = new TextChunk
             {
                 Text = text,
-                DocumentId = new DocumentId("doc1"),
+                DocumentId = new DocumentId(document),
                 ChunkIndex = index,
                 Metadata = metadata,
             },

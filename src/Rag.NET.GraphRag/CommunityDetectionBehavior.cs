@@ -82,14 +82,20 @@ public sealed class CommunityDetectionBehavior(
     /// again — acceptable, because detection is idempotent and the next growth increment repeats it,
     /// and because <see cref="GraphProjectionRebuilder"/> exists for when it must be current now.
     /// </para>
+    /// <para>
+    /// <b>Also true when a community has no report.</b> Removing a document drops the reports of the
+    /// communities it touched (#1112), and they are written again here, on the next ingest, whatever
+    /// the growth since the last detection.
+    /// </para>
     /// </remarks>
     /// <param name="entityCount">Entities currently in the graph.</param>
+    /// <param name="reportMissing">Whether a community in the graph has no report.</param>
     /// <returns>Whether to run detection for this document.</returns>
-    private bool ShouldDetect(int entityCount)
+    private bool ShouldDetect(int entityCount, bool reportMissing)
     {
         lock (_detectionGate)
         {
-            if (_entitiesAtLastDetection < 0 || options.CommunityDetectionGrowthThreshold <= 0)
+            if (reportMissing || _entitiesAtLastDetection < 0 || options.CommunityDetectionGrowthThreshold <= 0)
             {
                 _entitiesAtLastDetection = entityCount;
                 return true;
@@ -136,7 +142,7 @@ public sealed class CommunityDetectionBehavior(
             return await next(ctx, ct).ConfigureAwait(false);
         }
 
-        if (!ShouldDetect(snapshot.Entities.Count))
+        if (!ShouldDetect(snapshot.Entities.Count, HasMissingReport(snapshot)))
         {
             activity?.SetTag("graphrag.community.skipped", true);
             activity?.SetTag("graphrag.community.entity.count", snapshot.Entities.Count);
@@ -167,6 +173,22 @@ public sealed class CommunityDetectionBehavior(
     /// <param name="ctx">Receives the community-report chunks.</param>
     /// <param name="ct">Cancellation.</param>
     /// <returns>The number of communities detected; zero when the graph is empty.</returns>
+    /// <summary>Reports whether a community in the graph has no report.</summary>
+    /// <param name="snapshot">The graph.</param>
+    /// <returns><see langword="true"/> when one has none.</returns>
+    private static bool HasMissingReport(GraphSnapshot snapshot)
+    {
+        for (var i = 0; i < snapshot.Communities.Count; i++)
+        {
+            if (snapshot.Communities[i].ReportSummary is null)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     internal async Task<int> DetectNowAsync(IngestionContext ctx, CancellationToken ct)
     {
         using var activity = RagTelemetrySource.ActivitySource.StartActivity("ragnet.graphrag.communities.rebuild");
@@ -336,6 +358,9 @@ public sealed class CommunityDetectionBehavior(
     /// Also what the report is presented with to the retrieval guards at query time (#1111), so a
     /// guard keyed on <c>graph_type</c> treats it as it treats the stored chunk.
     /// </remarks>
+    /// <summary>The document id every community report chunk is stored under.</summary>
+    private static readonly DocumentId ReportDocumentId = new(GraphProjectionRebuilder.ReportDocumentId);
+
     internal static Dictionary<string, MetadataValue> ReportMetadata(Community community) =>
         new(StringComparer.Ordinal)
         {
@@ -587,8 +612,12 @@ public sealed class CommunityDetectionBehavior(
                 Chunk = new TextChunk
                 {
                     Text = community.ReportSummary ?? string.Empty,
-                    DocumentId = ctx.Metadata.DocumentId,
-                    ChunkIndex = -(ctx.EmbeddedChunks.Count + 1),
+
+                    // One set under one id, whichever document triggered detection, so the router
+                    // and GraphProjectionRebuilder can replace it as a whole (#1112). It went under
+                    // the triggering document before, and every run's reports piled up.
+                    DocumentId = ReportDocumentId,
+                    ChunkIndex = -(i + 1),
                     Metadata = ReportMetadata(community),
                 },
                 Embedding = embeddings[i].Vector,

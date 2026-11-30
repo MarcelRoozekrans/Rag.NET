@@ -32,6 +32,11 @@ namespace Rag.NET.GraphRag;
 /// chunks mixed in with the articles, and nothing here removes them: this routes what is being
 /// ingested now. Re-ingest to get a clean split.
 /// </para>
+/// <para>
+/// <b>It replaces rather than adds (#1112).</b> The document's earlier graph chunks are deleted
+/// before its new ones are stored, and a batch holding community reports replaces the whole report
+/// set, stored under <see cref="GraphProjectionRebuilder.ReportDocumentId"/>.
+/// </para>
 /// </remarks>
 /// <param name="chunkStore">Where the graph's chunks go.</param>
 public sealed class GraphChunkRoutingBehavior(GraphChunkStore chunkStore) : IIngestionBehavior
@@ -59,6 +64,11 @@ public sealed class GraphChunkRoutingBehavior(GraphChunkStore chunkStore) : IIng
             }
         }
 
+        // Replaces what an earlier ingest of this document stored (#1112), also when this one
+        // yields no graph chunks: the store upserts by key, so a new version with fewer entities
+        // would leave the old version's surplus chunks searchable.
+        await chunkStore.Store.DeleteByDocumentIdAsync(ctx.Metadata.DocumentId.Value, ct).ConfigureAwait(false);
+
         if (graphChunks.Count == 0)
         {
             return await next(ctx, ct).ConfigureAwait(false);
@@ -68,6 +78,14 @@ public sealed class GraphChunkRoutingBehavior(GraphChunkStore chunkStore) : IIng
         activity?.SetTag("graphrag.route.graph_chunks", graphChunks.Count);
         activity?.SetTag("graphrag.route.document_chunks", keep.Count);
 
+        // A detection run's reports are the whole set, under one id, so the previous set goes.
+        if (HoldsReports(graphChunks))
+        {
+            await chunkStore.Store
+                .DeleteByDocumentIdAsync(GraphProjectionRebuilder.ReportDocumentId, ct)
+                .ConfigureAwait(false);
+        }
+
         await chunkStore.Store.StoreAsync(graphChunks, ct).ConfigureAwait(false);
 
         // Rewritten in place: IngestionContext exposes EmbeddedChunks as a List the pipeline shares,
@@ -76,5 +94,22 @@ public sealed class GraphChunkRoutingBehavior(GraphChunkStore chunkStore) : IIng
         ctx.EmbeddedChunks.AddRange(keep);
 
         return await next(ctx, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Reports whether a batch holds community report chunks.</summary>
+    /// <param name="chunks">Graph chunks.</param>
+    /// <returns><see langword="true"/> when one is stored under the report id.</returns>
+    private static bool HoldsReports(List<EmbeddedChunk> chunks)
+    {
+        foreach (ref readonly var chunk in CollectionsMarshal.AsSpan(chunks))
+        {
+            if (string.Equals(
+                    chunk.Chunk.DocumentId.Value, GraphProjectionRebuilder.ReportDocumentId, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

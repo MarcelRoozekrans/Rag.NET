@@ -199,6 +199,60 @@ public sealed class CommunityDetectionCostTests : IAsyncDisposable
         Assert.Equal(afterOne, await SnapshotCommunitiesAsync(), StringComparer.Ordinal);
     }
 
+    /// <remarks>
+    /// Removing a document drops the reports of the communities it touched (#1112). The next
+    /// ingest must write them again even when the growth threshold would skip detection, or global
+    /// search would go without those reports until the graph grew by another 10%.
+    /// </remarks>
+    [Fact]
+    public async Task AMissingReportMakesDetectionDueBelowTheThreshold()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        SetupModels();
+        await SeedTwoCliquesAsync();
+        var counting = new CountingGraphStore(_inner);
+        var sut = new CommunityDetectionBehavior(
+            _chatClient, _embedder, counting, new GraphRagOptions { Enabled = true });
+
+        await RunOnceAsync(sut, "doc-0");
+        await RunOnceAsync(sut, "doc-1");
+        Assert.Equal(1, counting.PageRankWriteBacks);
+
+        var communities = (await _inner.GetFullGraphAsync(ct)).Communities;
+        await _inner.SetCommunitiesAsync(
+            [communities[0] with { ReportSummary = null }, .. communities.Skip(1)], ct);
+
+        await RunOnceAsync(sut, "doc-2");
+
+        Assert.Equal(2, counting.PageRankWriteBacks);
+        Assert.All((await _inner.GetFullGraphAsync(ct)).Communities, c => Assert.NotNull(c.ReportSummary));
+    }
+
+    /// <remarks>
+    /// One set under one id, with one index per report, so the router can replace the set and no
+    /// two reports share a key. They went under the document that triggered detection before.
+    /// </remarks>
+    [Fact]
+    public async Task ReportChunksGoUnderTheFixedReportIdWithDistinctIndices()
+    {
+        SetupModels();
+        await SeedTwoCliquesAsync();
+        var sut = new CommunityDetectionBehavior(
+            _chatClient, _embedder, _inner, new GraphRagOptions { Enabled = true });
+        var ctx = CreateContext("doc-0");
+
+        _ = await sut.HandleAsync(
+            ctx,
+            TestContext.Current.CancellationToken,
+            (c, ct) => ValueTask.FromResult(
+                new IngestionResult { DocumentId = c.Metadata.DocumentId, ChunksStored = 0 }));
+
+        var reports = ctx.EmbeddedChunks.ConvertAll(c => c.Chunk);
+        Assert.NotEmpty(reports);
+        Assert.All(reports, r => Assert.Equal(GraphProjectionRebuilder.ReportDocumentId, r.DocumentId.Value));
+        Assert.Equal(reports.Count, reports.Select(r => r.ChunkIndex).Distinct().Count());
+    }
+
     private async Task RunOnceAsync(CommunityDetectionBehavior sut, string documentId) =>
         await sut.HandleAsync(
             CreateContext(documentId),
