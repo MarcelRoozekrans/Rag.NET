@@ -46,6 +46,38 @@ public sealed class CommunityDetectionBehavior(
         _sanitisers = [.. sanitisers];
     }
 
+    /// <summary>
+    /// Creates the behaviour, publishing each run's report set to <paramref name="reportStore"/> itself.
+    /// </summary>
+    /// <remarks>
+    /// The overload <c>UseGraphRag</c> uses (#1112). A run commits its communities and replaces the
+    /// report set under one gate per graph store, after checking that no removal has changed the
+    /// text its reports were written from, and an older run never replaces a newer run's set.
+    /// The other overloads add the report chunks to the ingest instead, for
+    /// <see cref="GraphChunkRoutingBehavior"/> to store, where that ordering does not reach.
+    /// </remarks>
+    /// <param name="chatClient">Writes the community reports.</param>
+    /// <param name="embedder">Embeds them.</param>
+    /// <param name="graphStore">The graph.</param>
+    /// <param name="options">Detection settings.</param>
+    /// <param name="sanitisers">Run over each report before it is stored or embedded.</param>
+    /// <param name="reportStore">Where the report set is published.</param>
+    public CommunityDetectionBehavior(
+        IChatClient chatClient,
+        IEmbeddingGenerator<string, Embedding<float>> embedder,
+        IGraphStore graphStore,
+        GraphRagOptions options,
+        IEnumerable<IChunkSanitiser> sanitisers,
+        GraphChunkStore reportStore)
+        : this(chatClient, embedder, graphStore, options, sanitisers)
+    {
+        ArgumentNullException.ThrowIfNull(reportStore);
+        _reportStore = reportStore;
+    }
+
+    /// <summary>Where runs publish their report set; <see langword="null"/> means through the ingest.</summary>
+    private readonly GraphChunkStore? _reportStore;
+
     /// <summary>The sanitisers community reports go through; empty when none.</summary>
     internal IReadOnlyList<IChunkSanitiser> Sanitisers => _sanitisers;
 
@@ -143,6 +175,8 @@ public sealed class CommunityDetectionBehavior(
         using var activity = RagTelemetrySource.ActivitySource.StartActivity("ragnet.graphrag.communities");
         activity?.SetTag("document.id", ctx.Metadata.DocumentId.Value);
 
+        // Taken before the snapshot, so a run that started earlier never publishes over this one.
+        var ticket = GraphStoreGate.For(graphStore).Issue();
         var snapshot = await graphStore.GetFullGraphAsync(ct).ConfigureAwait(false);
 
         // #300: detection is a whole-graph operation on a per-document behaviour, so this ran once
@@ -169,7 +203,7 @@ public sealed class CommunityDetectionBehavior(
 
         try
         {
-            await DetectAsync(ctx, snapshot, activity, ct).ConfigureAwait(false);
+            await DetectAsync(ctx, snapshot, ticket, _reportStore, activity, ct).ConfigureAwait(false);
         }
         finally
         {
@@ -214,14 +248,27 @@ public sealed class CommunityDetectionBehavior(
     /// <param name="ctx">Receives the community-report chunks.</param>
     /// <param name="ct">Cancellation.</param>
     /// <returns>The number of communities detected; zero when the graph is empty.</returns>
-    internal async Task<int> DetectNowAsync(IngestionContext ctx, CancellationToken ct)
+    internal async Task<int> DetectNowAsync(IngestionContext ctx, GraphChunkStore? publishTo, CancellationToken ct)
     {
         using var activity = RagTelemetrySource.ActivitySource.StartActivity("ragnet.graphrag.communities.rebuild");
 
+        var gate = GraphStoreGate.For(graphStore);
+        var ticket = gate.Issue();
         var snapshot = await graphStore.GetFullGraphAsync(ct).ConfigureAwait(false);
         if (snapshot.Entities.Count == 0)
         {
             activity?.SetTag("graphrag.community.count", 0);
+
+            // An empty graph has no reports, so the published set goes too.
+            if (publishTo is not null)
+            {
+                _ = await gate.CommitAsync(ticket, async () =>
+                {
+                    await publishTo.Store.DeleteByDocumentIdAsync(ReportDocumentId.Value, ct).ConfigureAwait(false);
+                    return true;
+                }, ct).ConfigureAwait(false);
+            }
+
             return 0;
         }
 
@@ -233,7 +280,7 @@ public sealed class CommunityDetectionBehavior(
 
         try
         {
-            return await DetectAsync(ctx, snapshot, activity, ct).ConfigureAwait(false);
+            return await DetectAsync(ctx, snapshot, ticket, publishTo, activity, ct).ConfigureAwait(false);
         }
         finally
         {
@@ -250,6 +297,8 @@ public sealed class CommunityDetectionBehavior(
     private async Task<int> DetectAsync(
         IngestionContext ctx,
         GraphSnapshot snapshot,
+        long ticket,
+        GraphChunkStore? publishTo,
         System.Diagnostics.Activity? activity,
         CancellationToken ct)
     {
@@ -266,17 +315,84 @@ public sealed class CommunityDetectionBehavior(
             communities, snapshot, ranks, client, ct).ConfigureAwait(false);
 
         var updatedCommunities = generated.Communities;
+        var reportChunks = await EmbedCommunityReports(updatedCommunities, ct).ConfigureAwait(false);
 
-        // Store communities
-        await graphStore.SetCommunitiesAsync(updatedCommunities, ct).ConfigureAwait(false);
-        activity?.SetTag("graphrag.community.count", updatedCommunities.Count);
+        var stale = false;
+        var published = await GraphStoreGate.For(graphStore).CommitAsync(ticket, async () =>
+        {
+            if (!await GraphSnapshotCheck.IsCurrentAsync(graphStore, snapshot, updatedCommunities, ct).ConfigureAwait(false))
+            {
+                stale = true;
+                return false;
+            }
+
+            await graphStore.SetCommunitiesAsync(updatedCommunities, ct).ConfigureAwait(false);
+            if (publishTo is not null)
+            {
+                await PublishAsync(publishTo, reportChunks, ct).ConfigureAwait(false);
+            }
+
+            return true;
+        }, ct).ConfigureAwait(false);
+
         activity?.SetTag("graphrag.community.report.truncated", generated.TruncatedReports);
         activity?.SetTag("graphrag.community.report.concurrency", options.CommunityReportConcurrency);
+        if (!published)
+        {
+            // A removal changed text these reports quote: written again on the next ingest. A
+            // newer run having published already needs nothing.
+            if (stale)
+            {
+                MarkDue();
+            }
 
-        // Embed community reports
-        await EmbedCommunityReports(ctx, updatedCommunities, ct).ConfigureAwait(false);
+            activity?.SetTag("graphrag.community.discarded", true);
+            return 0;
+        }
+
+        activity?.SetTag("graphrag.community.count", updatedCommunities.Count);
+        if (publishTo is null)
+        {
+            ctx.EmbeddedChunks.AddRange(reportChunks);
+        }
 
         return updatedCommunities.Count;
+    }
+
+    /// <summary>Replaces the published report set, making detection due again if that fails.</summary>
+    /// <remarks>
+    /// Delete, then store: <see cref="IVectorStore"/> deletes by document id only, and a smaller set
+    /// must not leave the surplus behind. If the store fails after the delete, the graph already
+    /// holds reports global search can no longer find, so the next ingest detects and publishes
+    /// again whatever the growth threshold says.
+    /// </remarks>
+    /// <param name="publishTo">The chunk store.</param>
+    /// <param name="reportChunks">The run's report chunks.</param>
+    /// <param name="ct">Cancels the writes.</param>
+    private async Task PublishAsync(GraphChunkStore publishTo, List<EmbeddedChunk> reportChunks, CancellationToken ct)
+    {
+        try
+        {
+            await publishTo.Store.DeleteByDocumentIdAsync(ReportDocumentId.Value, ct).ConfigureAwait(false);
+            if (reportChunks.Count > 0)
+            {
+                await publishTo.Store.StoreAsync(reportChunks, ct).ConfigureAwait(false);
+            }
+        }
+        catch
+        {
+            MarkDue();
+            throw;
+        }
+    }
+
+    /// <summary>Makes the next ingest run detection, whatever the growth since the last one.</summary>
+    private void MarkDue()
+    {
+        lock (_detectionGate)
+        {
+            _entitiesAtLastDetection = -1;
+        }
     }
 
     /// <summary>What one pass of report generation produced, and how much of it did not fit.</summary>
@@ -605,8 +721,7 @@ public sealed class CommunityDetectionBehavior(
             : block + FormattableString.Invariant(
                 $"\n({shown} of this community's {total} relationships are shown; {OmissionNote}");
 
-    private async Task EmbedCommunityReports(
-        IngestionContext ctx,
+    private async Task<List<EmbeddedChunk>> EmbedCommunityReports(
         IReadOnlyList<Community> communities,
         CancellationToken ct)
     {
@@ -637,10 +752,11 @@ public sealed class CommunityDetectionBehavior(
                 $"The embedding model failed for {communities.Count} community reports.", ex);
         }
 
+        var chunks = new List<EmbeddedChunk>(communities.Count);
         for (int i = 0; i < communities.Count; i++)
         {
             var community = communities[i];
-            ctx.EmbeddedChunks.Add(new EmbeddedChunk
+            chunks.Add(new EmbeddedChunk
             {
                 Chunk = new TextChunk
                 {
@@ -656,5 +772,7 @@ public sealed class CommunityDetectionBehavior(
                 Embedding = embeddings[i].Vector,
             });
         }
+
+        return chunks;
     }
 }

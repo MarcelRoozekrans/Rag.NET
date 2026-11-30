@@ -275,6 +275,11 @@ What a document contributed to the graph leaves with it (#1112):
   of its entities or relationships, without a model call. The next ingest runs detection whatever
   the growth threshold says and writes them again; `GraphProjectionRebuilder.RebuildAsync` does it
   at once. Until then global search leaves those communities out.
+- **Concurrent ingests and rebuilds stay consistent.** Reports are written outside any lock, but a
+  run commits and publishes them under a lock per graph store that GraphRAG's removals also take.
+  A run whose source text a removal has changed since it read the graph is discarded and detection
+  is due again. A run that started before one already published is discarded too, and a failed
+  publish makes the next ingest detect again.
 
 **Graphs written before 3.0** have no per-document record. On first open, each entity becomes one
 contribution under the document that wrote it last, so removing that document removes the row's

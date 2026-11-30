@@ -191,7 +191,8 @@ public static class RagBuilderExtensions
                 sp.GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>(),
                 sp.GetRequiredService<IGraphStore>(),
                 options,
-                sp.GetServices<IChunkSanitiser>()));
+                sp.GetServices<IChunkSanitiser>(),
+                sp.GetRequiredService<GraphChunkStore>()));
     }
 
     /// <summary>Registers the retrieval-side behaviours and the ingest-side chunk router.</summary>

@@ -91,3 +91,9 @@ Where the build placed what the design describes:
   it. Removing at the start of GraphRAG extraction alone deleted the map the same ingest wrote. Mind
   maps are replaced on re-ingest too, and `UseMindMapExtraction` registers the deletion hook, once
   alongside `UseGraphRag`.
+- Review of #1127 raised three races between removal and report publication. The operator chose
+  an internal guard on 2026-11-30: detection publishes its own report set; commit and publish run
+  under one gate per graph store that GraphRAG's removals take; a run checks before committing that
+  its members' text is unchanged, apart from additions; tickets stop an older run publishing over a
+  newer one; and a stale run or a failed publish makes detection due. No public API changed apart
+  from a new `CommunityDetectionBehavior` constructor that takes the `GraphChunkStore`.

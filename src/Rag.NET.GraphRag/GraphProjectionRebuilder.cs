@@ -98,29 +98,18 @@ public sealed class GraphProjectionRebuilder(
             },
         };
 
-        var communities = await behavior.DetectNowAsync(ctx, cancellationToken).ConfigureAwait(false);
-
         // Rebuilds before #1112 wrote the reports to the document stores, vector and BM25 (#487),
         // where they mixed with the articles. Those copies go; nothing writes there any more.
-        // First, so a chunk store configured on the document store keeps the set stored below.
+        // First, so a chunk store configured on the document store keeps the set published below.
         await vectorStore
             .DeleteByDocumentIdAsync(ReportDocumentId, cancellationToken)
             .ConfigureAwait(false);
         bm25Index.Remove(ReportDocumentId);
 
-        // Removed before the new set is stored, and also when there is no new set: Leiden is not
-        // stable across runs, so a smaller projection must not leave the surplus behind, and an
-        // empty graph has no reports at all.
-        await chunkStore.Store
-            .DeleteByDocumentIdAsync(ReportDocumentId, cancellationToken)
-            .ConfigureAwait(false);
-
-        if (ctx.EmbeddedChunks.Count > 0)
-        {
-            await chunkStore.Store
-                .StoreAsync(ctx.EmbeddedChunks, cancellationToken)
-                .ConfigureAwait(false);
-        }
+        // Detection replaces the report set in the chunk store itself, under the same gate and
+        // ordering as ingestion, so a rebuild racing an ingest cannot publish an older set over a
+        // newer one. An empty graph clears the set.
+        var communities = await behavior.DetectNowAsync(ctx, chunkStore, cancellationToken).ConfigureAwait(false);
 
         return communities;
     }

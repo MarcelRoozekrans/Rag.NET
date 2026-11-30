@@ -68,6 +68,7 @@ public sealed class SqliteGraphStore : IGraphStore
                     document_id TEXT NOT NULL,
                     description TEXT NOT NULL,
                     source_chunk_ids TEXT,
+                    type TEXT,
                     PRIMARY KEY (entity_name, document_id)
                 );
 
@@ -75,6 +76,9 @@ public sealed class SqliteGraphStore : IGraphStore
                 CREATE INDEX IF NOT EXISTS ix_relationships_document ON relationships(source_document_id);
                 """;
         cmd.ExecuteNonQuery();
+
+        // Each contribution's type, so removing a document restores the type the others gave.
+        EnsureColumn("entity_contributions", "type");
     }
 
     /// <summary>Reports whether the database already holds a table.</summary>
@@ -219,8 +223,8 @@ public sealed class SqliteGraphStore : IGraphStore
     {
         using var cmd = _connection.CreateCommand();
         cmd.CommandText = """
-            INSERT INTO entity_contributions (entity_name, document_id, description, source_chunk_ids)
-            SELECT name, COALESCE(source_document_id, ''), description, source_chunk_ids FROM entities;
+            INSERT INTO entity_contributions (entity_name, document_id, description, source_chunk_ids, type)
+            SELECT name, COALESCE(source_document_id, ''), description, source_chunk_ids, type FROM entities;
             """;
         cmd.ExecuteNonQuery();
     }
@@ -443,15 +447,17 @@ public sealed class SqliteGraphStore : IGraphStore
 
         using var cmd = _connection.CreateCommand();
         cmd.CommandText = """
-            INSERT INTO entity_contributions (entity_name, document_id, description, source_chunk_ids)
-            VALUES ($name, $document, $description, $chunkIds)
+            INSERT INTO entity_contributions (entity_name, document_id, description, source_chunk_ids, type)
+            VALUES ($name, $document, $description, $chunkIds, $type)
             ON CONFLICT(entity_name, document_id) DO UPDATE SET
                 description = entity_contributions.description || char(10) || $description,
-                source_chunk_ids = $chunkIds
+                source_chunk_ids = $chunkIds,
+                type = $type
             """;
         cmd.Parameters.Add(new SqliteParameter("$name", name));
         cmd.Parameters.Add(new SqliteParameter("$document", document));
         cmd.Parameters.Add(new SqliteParameter("$description", entity.Description));
+        cmd.Parameters.Add(new SqliteParameter("$type", entity.Type));
         cmd.Parameters.Add(new SqliteParameter("$chunkIds", merged.Count > 0
             ? FormatChunkIds(merged)
             : (object)DBNull.Value));
@@ -963,6 +969,19 @@ public sealed class SqliteGraphStore : IGraphStore
         return dropped;
     }
 
+    /// <summary>Deletes an entity no contribution is left for, with its community memberships.</summary>
+    /// <param name="name">The entity's key.</param>
+    private void DeleteEntity(string name)
+    {
+        using var delete = _connection.CreateCommand();
+        delete.CommandText = """
+            DELETE FROM entities WHERE name = $name;
+            DELETE FROM community_members WHERE entity_name = $name;
+            """;
+        delete.Parameters.Add(new SqliteParameter("$name", name));
+        delete.ExecuteNonQuery();
+    }
+
     /// <summary>Derives an entity row again from the contributions it has left.</summary>
     /// <remarks>
     /// Contributions are read in the order they were first written, and their source chunk ids are
@@ -975,11 +994,12 @@ public sealed class SqliteGraphStore : IGraphStore
         var descriptions = new List<string>();
         List<string>? chunkIds = null;
         string? lastDocument = null;
+        string? lastType = null;
 
         using (var read = _connection.CreateCommand())
         {
             read.CommandText = """
-                SELECT document_id, description, COALESCE(source_chunk_ids, '')
+                SELECT document_id, description, COALESCE(source_chunk_ids, ''), type
                 FROM entity_contributions
                 WHERE entity_name = $name
                 ORDER BY rowid
@@ -995,28 +1015,30 @@ public sealed class SqliteGraphStore : IGraphStore
                 }
 
                 descriptions.Add(reader.GetString(1));
+                if (!reader.IsDBNull(3))
+                {
+                    lastType = reader.GetString(3);
+                }
+
                 chunkIds = MergeProvenance(chunkIds, ParseStoredChunkIds(reader.GetString(2)));
             }
+        }
+
+        if (chunkIds is null)
+        {
+            DeleteEntity(name);
+            return;
         }
 
         using var write = _connection.CreateCommand();
         write.Parameters.Add(new SqliteParameter("$name", name));
 
-        if (chunkIds is null)
-        {
-            write.CommandText = """
-                DELETE FROM entities WHERE name = $name;
-                DELETE FROM community_members WHERE entity_name = $name;
-                """;
-            write.ExecuteNonQuery();
-            return;
-        }
-
         write.CommandText = """
             UPDATE entities
             SET description = $description,
                 source_chunk_ids = $chunkIds,
-                source_document_id = $document
+                source_document_id = $document,
+                type = COALESCE($type, type)
             WHERE name = $name
             """;
         write.Parameters.Add(new SqliteParameter("$description", string.Join('\n', descriptions)));
@@ -1024,6 +1046,7 @@ public sealed class SqliteGraphStore : IGraphStore
             ? FormatChunkIds(chunkIds)
             : (object)DBNull.Value));
         write.Parameters.Add(new SqliteParameter("$document", lastDocument ?? (object)DBNull.Value));
+        write.Parameters.Add(new SqliteParameter("$type", lastType ?? (object)DBNull.Value));
         write.ExecuteNonQuery();
     }
 

@@ -32,7 +32,7 @@ internal sealed class GraphDocumentDeletionHook(IGraphStore? graphStore = null, 
     {
         if (graphStore is not null)
         {
-            _ = await graphStore.RemoveDocumentAsync(documentId, cancellationToken).ConfigureAwait(false);
+            await GraphStoreGate.RemoveDocumentAsync(graphStore, documentId, cancellationToken).ConfigureAwait(false);
         }
 
         if (chunkStore is not null)

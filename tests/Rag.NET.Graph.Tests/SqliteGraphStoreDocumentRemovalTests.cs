@@ -77,6 +77,18 @@ public sealed class SqliteGraphStoreDocumentRemovalTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task RemovingADocumentRestoresTheTypeTheOtherDocumentGave()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await _store.AddEntitiesAsync([Entity("Acme", "from docA", "docA")], ct);
+        await _store.AddEntitiesAsync([new GraphEntity("Acme", "Person", "from docB") { SourceDocumentId = "docB", SourceChunkIds = ["docB_0"] }], ct);
+
+        await _store.RemoveDocumentAsync("docB", ct);
+
+        Assert.Equal("Organization", Assert.Single(await _store.GetEntitiesAsync(["Acme"], ct)).Type);
+    }
+
+    [Fact]
     public async Task RemovingADocumentRemovesOnlyItsRelationships()
     {
         var ct = TestContext.Current.CancellationToken;

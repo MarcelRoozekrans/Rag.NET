@@ -35,7 +35,7 @@ internal static class GraphDocumentRemoval
             return;
         }
 
-        _ = await graphStore.RemoveDocumentAsync(ctx.Metadata.DocumentId.Value, ct).ConfigureAwait(false);
+        await GraphStoreGate.RemoveDocumentAsync(graphStore, ctx.Metadata.DocumentId.Value, ct).ConfigureAwait(false);
 
         if (value is not HashSet<IGraphStore> removed)
         {

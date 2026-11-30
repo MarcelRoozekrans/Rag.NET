@@ -335,6 +335,134 @@ public sealed class CommunityDetectionCostTests : IAsyncDisposable
         Assert.DoesNotContain(reports, r => string.Equals(r.Chunk.Text, "stale report", StringComparison.Ordinal));
     }
 
+    private static ChatResponse Reply(string text) => new([new ChatMessage(ChatRole.Assistant, text)]);
+
+    private static IChatClient GatedChat(TaskCompletionSource<ChatResponse> gate)
+    {
+        var chat = Substitute.For<IChatClient>();
+        _ = chat.GetResponseAsync(
+                Arg.Any<IEnumerable<ChatMessage>>(), Arg.Any<ChatOptions?>(), Arg.Any<CancellationToken>())
+            .Returns(_ => gate.Task);
+        return chat;
+    }
+
+    private async Task<List<string>> PublishedReportsAsync(InMemoryVectorStore store) =>
+        [.. (await store.SearchAsync(
+                new float[] { 0.1f, 0.2f, 0.3f }, new SearchOptions { TopK = 100 }, TestContext.Current.CancellationToken))
+            .Select(r => r.Chunk.Text)];
+
+    /// <remarks>
+    /// A run writes its reports from a snapshot, for minutes. A document removed meanwhile must
+    /// not have its text committed and published afterwards (#1112): the run is discarded, and the
+    /// next ingest writes the reports again.
+    /// </remarks>
+    [Fact]
+    public async Task ARemovalDuringDetectionDiscardsTheRunsReports()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        SetupModels();
+        await SeedTwoCliquesAsync();
+        await _inner.AddEntitiesAsync(
+            [new GraphEntity("A1", "Org", "secret text") { SourceDocumentId = "doc-secret", SourceChunkIds = ["doc-secret_0"] }], ct);
+        using var chunkStore = new InMemoryVectorStore();
+        var chunks = new GraphChunkStore(chunkStore);
+        var gate = new TaskCompletionSource<ChatResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sut = new CommunityDetectionBehavior(
+            GatedChat(gate), _embedder, _inner, new GraphRagOptions { Enabled = true }, [], chunks);
+
+        var run = sut.DetectNowAsync(CreateContext("doc-0"), chunks, ct);
+        await new GraphDocumentDeletionHook(_inner, chunks).OnDocumentDeletedAsync("doc-secret", ct);
+        gate.SetResult(Reply("STALE report quoting secret text"));
+
+        Assert.Equal(0, await run);
+        Assert.Empty(await PublishedReportsAsync(chunkStore));
+        Assert.DoesNotContain(
+            (await _inner.GetFullGraphAsync(ct)).Communities,
+            c => c.ReportSummary?.Contains("STALE", StringComparison.Ordinal) == true);
+
+        var next = new CommunityDetectionBehavior(
+            _chatClient, _embedder, _inner, new GraphRagOptions { Enabled = true }, [], chunks);
+        Assert.True(await next.DetectNowAsync(CreateContext("doc-1"), chunks, ct) > 0);
+        Assert.NotEmpty(await PublishedReportsAsync(chunkStore));
+    }
+
+    /// <remarks>
+    /// Two runs can overlap, an ingest and a rebuild for one. The one that started first and
+    /// finishes last must not replace the newer run's report set with its own.
+    /// </remarks>
+    [Fact]
+    public async Task AnOlderRunFinishingLastDoesNotReplaceANewerReportSet()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        SetupModels();
+        await SeedTwoCliquesAsync();
+        using var chunkStore = new InMemoryVectorStore();
+        var chunks = new GraphChunkStore(chunkStore);
+        var olderGate = new TaskCompletionSource<ChatResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var newerGate = new TaskCompletionSource<ChatResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var older = new CommunityDetectionBehavior(
+            GatedChat(olderGate), _embedder, _inner, new GraphRagOptions { Enabled = true }, [], chunks);
+        var newer = new CommunityDetectionBehavior(
+            GatedChat(newerGate), _embedder, _inner, new GraphRagOptions { Enabled = true }, [], chunks);
+
+        var olderRun = older.DetectNowAsync(CreateContext("doc-0"), chunks, ct);
+        var newerRun = newer.DetectNowAsync(CreateContext("doc-1"), chunks, ct);
+        newerGate.SetResult(Reply("newer report"));
+        Assert.True(await newerRun > 0);
+        olderGate.SetResult(Reply("older report"));
+
+        Assert.Equal(0, await olderRun);
+        Assert.All(await PublishedReportsAsync(chunkStore), text => Assert.Equal("newer report", text));
+        Assert.All((await _inner.GetFullGraphAsync(ct)).Communities, c => Assert.Equal("newer report", c.ReportSummary));
+    }
+
+    /// <remarks>
+    /// The old set is deleted before the new one is stored. If storing fails, the graph holds
+    /// reports global search cannot find, so the next ingest must detect and publish again even
+    /// though the graph has not grown.
+    /// </remarks>
+    [Fact]
+    public async Task AFailedPublishMakesDetectionDueOnTheNextIngest()
+    {
+        SetupModels();
+        await SeedTwoCliquesAsync();
+        var counting = new CountingGraphStore(_inner);
+        using var inner = new InMemoryVectorStore();
+        var failing = new FailOnceVectorStore(inner);
+        var sut = new CommunityDetectionBehavior(
+            _chatClient, _embedder, counting, new GraphRagOptions { Enabled = true }, [], new GraphChunkStore(failing));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => RunOnceAsync(sut, "doc-0"));
+        await RunOnceAsync(sut, "doc-1");
+
+        Assert.Equal(2, counting.PageRankWriteBacks);
+        Assert.NotEmpty(await PublishedReportsAsync(inner));
+    }
+
+    /// <summary>A vector store whose first store fails.</summary>
+    private sealed class FailOnceVectorStore(InMemoryVectorStore inner) : Rag.NET.Abstractions.IVectorStore
+    {
+        private bool _failed;
+
+        public Task StoreAsync(IReadOnlyList<EmbeddedChunk> chunks, CancellationToken cancellationToken = default)
+        {
+            if (!_failed)
+            {
+                _failed = true;
+                throw new InvalidOperationException("store failed");
+            }
+
+            return inner.StoreAsync(chunks, cancellationToken);
+        }
+
+        public Task<IReadOnlyList<SearchResult>> SearchAsync(
+            ReadOnlyMemory<float> queryEmbedding, SearchOptions options, CancellationToken cancellationToken = default) =>
+            inner.SearchAsync(queryEmbedding, options, cancellationToken);
+
+        public Task DeleteByDocumentIdAsync(string documentId, CancellationToken cancellationToken = default) =>
+            inner.DeleteByDocumentIdAsync(documentId, cancellationToken);
+    }
+
     private async Task RunOnceAsync(CommunityDetectionBehavior sut, string documentId) =>
         await sut.HandleAsync(
             CreateContext(documentId),
@@ -436,6 +564,16 @@ public sealed class CommunityDetectionCostTests : IAsyncDisposable
 
         public Task DeleteByDocumentIdAsync(string documentId, CancellationToken ct = default) =>
             inner.DeleteByDocumentIdAsync(documentId, ct);
+
+        // Forwarded like a real store answers them, so the snapshot check before a commit (#1112)
+        // does not fall back to the interface default's whole-graph read and inflate the count.
+        public Task<IReadOnlyList<GraphEntity>> GetEntitiesAsync(
+            IReadOnlyList<string> names, CancellationToken ct = default) =>
+            inner.GetEntitiesAsync(names, ct);
+
+        public Task<IReadOnlyList<GraphRelationship>> GetRelationshipsAsync(
+            IReadOnlyList<string> names, CancellationToken ct = default) =>
+            inner.GetRelationshipsAsync(names, ct);
 
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
