@@ -337,6 +337,10 @@ public sealed class CommunityDetectionCostTests : IAsyncDisposable
         Assert.DoesNotContain(reports, r => string.Equals(r.Chunk.Text, "stale report", StringComparison.Ordinal));
     }
 
+    /// <summary>Each community's id and report, in id order, for comparing two states.</summary>
+    private static List<string> Describe(IReadOnlyList<Community> communities) =>
+        [.. communities.OrderBy(c => c.Id).Select(c => $"{c.Id}:{c.ReportSummary}")];
+
     private static ChatResponse Reply(string text) => new([new ChatMessage(ChatRole.Assistant, text)]);
 
     private static IChatClient GatedChat(TaskCompletionSource<ChatResponse> gate)
@@ -369,8 +373,13 @@ public sealed class CommunityDetectionCostTests : IAsyncDisposable
         using var chunkStore = new InMemoryVectorStore();
         var chunks = new GraphChunkStore(chunkStore);
         var gate = new TaskCompletionSource<ChatResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var answer = gate.Task;
+        var chat = Substitute.For<IChatClient>();
+        _ = chat.GetResponseAsync(
+                Arg.Any<IEnumerable<ChatMessage>>(), Arg.Any<ChatOptions?>(), Arg.Any<CancellationToken>())
+            .Returns(_ => answer);
         var sut = new CommunityDetectionBehavior(
-            GatedChat(gate), _embedder, _inner, new GraphRagOptions { Enabled = true }, [], chunks);
+            chat, _embedder, _inner, new GraphRagOptions { Enabled = true }, [], chunks);
 
         var run = sut.DetectNowAsync(CreateContext("doc-0"), chunks, ct);
         await new GraphDocumentDeletionHook(_inner, chunks).OnDocumentDeletedAsync("doc-secret", ct);
@@ -382,10 +391,13 @@ public sealed class CommunityDetectionCostTests : IAsyncDisposable
             (await _inner.GetFullGraphAsync(ct)).Communities,
             c => c.ReportSummary?.Contains("STALE", StringComparison.Ordinal) == true);
 
-        var next = new CommunityDetectionBehavior(
-            _chatClient, _embedder, _inner, new GraphRagOptions { Enabled = true }, [], chunks);
-        Assert.True(await next.DetectNowAsync(CreateContext("doc-1"), chunks, ct) > 0);
-        Assert.NotEmpty(await PublishedReportsAsync(chunkStore));
+        // The same behaviour, through an ordinary ingest at an unchanged entity count: only the
+        // discarded run's due publication makes it detect.
+        answer = Task.FromResult(Reply("fresh report"));
+        await RunOnceAsync(sut, "doc-1");
+        var published = await PublishedReportsAsync(chunkStore);
+        Assert.NotEmpty(published);
+        Assert.All(published, text => Assert.Equal("fresh report", text));
     }
 
     /// <remarks>
@@ -411,13 +423,15 @@ public sealed class CommunityDetectionCostTests : IAsyncDisposable
         var newerRun = newer.DetectNowAsync(CreateContext("doc-1"), chunks, ct);
         newerGate.SetResult(Reply("newer report"));
         Assert.True(await newerRun > 0);
+        var newerCommunities = Describe((await _inner.GetFullGraphAsync(ct)).Communities);
+        Assert.NotEmpty(newerCommunities);
         olderGate.SetResult(Reply("older report"));
 
         Assert.Equal(0, await olderRun);
         var published = await PublishedReportsAsync(chunkStore);
         Assert.NotEmpty(published);
         Assert.All(published, text => Assert.Equal("newer report", text));
-        Assert.All((await _inner.GetFullGraphAsync(ct)).Communities, c => Assert.Equal("newer report", c.ReportSummary));
+        Assert.Equal(newerCommunities, Describe((await _inner.GetFullGraphAsync(ct)).Communities));
     }
 
     /// <remarks>

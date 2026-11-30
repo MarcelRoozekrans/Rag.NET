@@ -112,16 +112,27 @@ public sealed class GraphGlobalSearchBehavior : IRetrievalBehavior
             : [];
 
         // Also when every handed-down report was left out: a legacy chunk of a community that is
-        // gone must not stop global search while the chunk store holds current reports.
+        // gone must not stop global search while the chunk store holds current reports. Stale
+        // chunks can rank above every current report and fill the bound, so while nothing fetched
+        // survives the check and the store returned all that was asked for, ask for twice as many.
         var fetched = false;
-        if (communityReports.Count == 0)
+        var limit = options.GlobalReportCandidates ?? DefaultReportCandidates;
+        while (communityReports.Count == 0)
         {
-            var stored = await FetchCommunityReports(ctx, next, ct).ConfigureAwait(false);
+            var stored = await FetchCommunityReports(ctx, next, limit, ct).ConfigureAwait(false);
             fetched = true;
-            if (stored.Count > 0)
+            if (stored.Count == 0)
             {
-                communityReports = await CheckReportsAsync(stored, ct).ConfigureAwait(false);
+                break;
             }
+
+            communityReports = await CheckReportsAsync(stored, ct).ConfigureAwait(false);
+            if (stored.Count < limit || limit == int.MaxValue)
+            {
+                break;
+            }
+
+            limit = limit > int.MaxValue / 2 ? int.MaxValue : limit * 2;
         }
 
         if (communityReports.Count == 0)
@@ -166,6 +177,7 @@ public sealed class GraphGlobalSearchBehavior : IRetrievalBehavior
     private async Task<List<SearchResult>> FetchCommunityReports(
         RetrievalContext ctx,
         Func<RetrievalContext, CancellationToken, ValueTask<IReadOnlyList<SearchResult>>> next,
+        int limit,
         CancellationToken ct)
     {
         // Asks the store that holds community reports, rather than re-entering the caller's pipeline
@@ -181,7 +193,7 @@ public sealed class GraphGlobalSearchBehavior : IRetrievalBehavior
             embedder,
             ctx,
             CommunityReportKind,
-            options.GlobalReportCandidates ?? DefaultReportCandidates,
+            limit,
             ct).ConfigureAwait(false);
 
         _ = next;

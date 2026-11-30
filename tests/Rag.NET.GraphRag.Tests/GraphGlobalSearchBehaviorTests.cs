@@ -452,6 +452,46 @@ public class GraphGlobalSearchBehaviorTests : IAsyncLifetime
         Assert.DoesNotContain(prompts, p => p.Contains("OLD", StringComparison.Ordinal));
     }
 
+    /// <remarks>
+    /// The fetch is bounded by <c>GlobalReportCandidates</c>, and a stale chunk can rank above every
+    /// current report. With a bound of one it takes the only slot, so the fetch has to look further
+    /// when nothing it returned survives the check.
+    /// </remarks>
+    [Fact]
+    public async Task AStaleReportTakingEveryFetchSlotDoesNotHideACurrentOne()
+    {
+        await SeedReportAsync("STALE report about a deleted document", await AddCommunityAsync(null));
+        var current = await AddCommunityAsync("current report");
+        await _chunkStore.Store.StoreAsync(
+        [
+            new EmbeddedChunk
+            {
+                Chunk = new TextChunk
+                {
+                    Text = "current report",
+                    DocumentId = new DocumentId("graphrag://communities"),
+                    ChunkIndex = -(current + 1),
+                    Metadata = new Dictionary<string, MetadataValue>(StringComparer.Ordinal)
+                    {
+                        ["graph_type"] = "community_report",
+                        ["community_id"] = current.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    },
+                },
+                Embedding = new float[] { 0.3f, 0.2f, 0.1f },
+            },
+        ], TestContext.Current.CancellationToken);
+        var sut = new GraphGlobalSearchBehavior(
+            _chatClient, new GraphRagGlobalSearchOptions { GlobalReportCandidates = 1 }, _chunkStore, _embedder, _graph);
+        SetupChatClient("global answer");
+
+        _ = await sut.HandleAsync(CreateContext(), CancellationToken.None,
+            (c, _) => ValueTask.FromResult(PlainResults()));
+
+        var prompts = PromptsSent();
+        Assert.Contains(prompts, p => p.Contains("current report", StringComparison.Ordinal));
+        Assert.DoesNotContain(prompts, p => p.Contains("STALE", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task WithNoCurrentReportGlobalSearchCallsNoModel()
     {

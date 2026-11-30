@@ -117,3 +117,7 @@ Where the build placed what the design describes:
     replacement.
   - Deleting a document while its own ingest is extracting, and a report removed and republished
     with identical text between global search's reads, are tracked in #1129.
+- The fifth review, settled by the operator on 2026-11-30: the global report fetch doubles its
+  bound while nothing it returns survives the check, three tests were tightened, and four more
+  races, all wanting a version for the published graph state, went to #1129. The PR merges on
+  green CI with those open.

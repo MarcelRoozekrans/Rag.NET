@@ -195,7 +195,13 @@ public sealed class SqliteGraphStoreDocumentRemovalTests : IAsyncDisposable
     public async Task TheDefaultRemovalDropsTheReportsOfTouchedCommunities()
     {
         var ct = TestContext.Current.CancellationToken;
-        IGraphStore store = new GraphStoreBatchReadTests.DefaultShim(_store);
+        Dictionary<int, string?>? beforeDelete = null;
+        IGraphStore store = new GraphStoreBatchReadTests.DefaultShim(_store)
+        {
+            // The reports are cleared first, so a retry after a failed delete still finds them.
+            BeforeDelete = async () => beforeDelete =
+                (await _store.GetFullGraphAsync(ct)).Communities.ToDictionary(c => c.Id, c => c.ReportSummary),
+        };
         await store.AddEntitiesAsync([Entity("Acme", "a", "docA"), Entity("Omega", "o", "docB")], ct);
         await store.AddRelationshipsAsync([Relationship("Beta", "Gamma", "docA")], ct);
         await store.SetCommunitiesAsync(
@@ -215,6 +221,10 @@ public sealed class SqliteGraphStoreDocumentRemovalTests : IAsyncDisposable
         Assert.Null(reports[1]);
         Assert.Null(reports[2]);
         Assert.Equal("report three", reports[3]);
+        Assert.NotNull(beforeDelete);
+        Assert.Null(beforeDelete[1]);
+        Assert.Null(beforeDelete[2]);
+        Assert.Equal("report three", beforeDelete[3]);
         await Assert.ThrowsAsync<ArgumentException>(() => store.RemoveDocumentAsync("", ct));
     }
 
