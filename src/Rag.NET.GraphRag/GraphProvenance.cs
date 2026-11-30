@@ -173,7 +173,22 @@ internal sealed class GraphProvenance
             return (GraphItemAccess.Uncheckable, []);
         }
 
-        return (GraphItemAccess.Permitted, [.. verdicts.SelectMany(v => v.Sources)]);
+        // One chunk can be the source of several members or relationships. Inspecting it once is
+        // enough: a guard sees the same chunk, with the same identity, every time.
+        var sources = new List<TextChunk>();
+        var seen = new HashSet<(string, int)>();
+        foreach (var verdict in verdicts)
+        {
+            foreach (var source in verdict.Sources)
+            {
+                if (seen.Add((source.DocumentId.Value, source.ChunkIndex)))
+                {
+                    sources.Add(source);
+                }
+            }
+        }
+
+        return (GraphItemAccess.Permitted, sources);
     }
 
     private (GraphItemAccess Access, IReadOnlyList<TextChunk> Sources) JudgeName(string name) =>

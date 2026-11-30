@@ -423,6 +423,31 @@ public class GraphEntityExtractionBehaviorTests : IAsyncDisposable
         Assert.Empty(sut.Sanitisers);
     }
 
+    /// <remarks>
+    /// <see cref="GraphRagOptions.RelationshipTypes"/> promises that only listed descriptions are
+    /// stored, so a description a sanitiser rewrote out of the list is dropped rather than stored.
+    /// </remarks>
+    [Fact]
+    public async Task HandleAsync_DropsARelationshipASanitiserRewroteOutOfTheAllowedTypes()
+    {
+        var sut = new GraphEntityExtractionBehavior(
+            _chatClient, _embedder, _graphStore,
+            new GraphRagOptions { GleaningPasses = 0, RelationshipTypes = ["developed"] },
+            [new RedactingSanitiser("developed")],
+            null);
+        var ctx = CreateContext();
+
+        SetupChatClient(ValidJson);
+        SetupEmbedder(4);
+
+        await sut.HandleAsync(ctx, TestContext.Current.CancellationToken,
+            (c, ct) => ValueTask.FromResult(new IngestionResult { DocumentId = c.Metadata.DocumentId, ChunksStored = 0 }));
+
+        var snapshot = await _graphStore.GetFullGraphAsync(TestContext.Current.CancellationToken);
+        Assert.Empty(snapshot.Relationships);
+        Assert.DoesNotContain(ctx.EmbeddedChunks, c => c.Chunk.Text.Contains("[REDACTED]", StringComparison.Ordinal));
+    }
+
     private static IngestionContext CreateContext()
     {
         var ctx = new IngestionContext

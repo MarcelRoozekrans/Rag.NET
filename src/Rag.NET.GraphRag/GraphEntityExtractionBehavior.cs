@@ -167,6 +167,10 @@ public sealed partial class GraphEntityExtractionBehavior : IIngestionBehavior
                 graphEntities[i] = graphEntities[i] with { Description = Sanitise(graphEntities[i].Description, metadata) };
             for (var i = 0; i < graphRelationships.Count; i++)
                 graphRelationships[i] = graphRelationships[i] with { Description = Sanitise(graphRelationships[i].Description, metadata) };
+
+            // RelationshipTypes promises that only listed descriptions are stored. A sanitiser can
+            // rewrite a listed one, so the filter runs again on what the sanitisers left.
+            graphRelationships.RemoveAll(r => !IsAllowedType(_options.RelationshipTypes, r.Description));
         }
 
         if (graphEntities.Count > 0)

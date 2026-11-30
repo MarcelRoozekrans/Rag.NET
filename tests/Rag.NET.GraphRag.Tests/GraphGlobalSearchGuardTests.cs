@@ -276,6 +276,34 @@ public sealed class GraphGlobalSearchGuardTests : IAsyncDisposable
         Assert.DoesNotContain(_model.Prompts, p => p.Contains("Report two", StringComparison.Ordinal));
     }
 
+    /// <remarks>
+    /// A chunk that is the source of several members is inspected once, not once per member.
+    /// </remarks>
+    [Fact]
+    public async Task ASourceSharedByMembersIsInspectedOnce()
+    {
+        await SeedAsync();
+        var ct = TestContext.Current.CancellationToken;
+        await _graph.AddEntitiesAsync([new GraphEntity("DELTA", "Thing", "delta") { SourceChunkIds = ["public_1"] }], ct);
+        await _graph.SetCommunitiesAsync([new Community(2, 0, ["CHARLIE", "DELTA"], ReportTwo)], ct);
+        var inspected = 0;
+        var sut = Create([new MappingGuard(chunk =>
+        {
+            if (chunk.Text.StartsWith("Report two", StringComparison.Ordinal)
+                && string.Equals(chunk.DocumentId.Value, "public", StringComparison.Ordinal))
+            {
+                inspected++;
+            }
+
+            return chunk.Text;
+        })]);
+
+        await sut.HandleAsync(Context(), ct, NoResults);
+
+        // Two passes, one to decide drops and one to chain redactions, each once for the shared chunk.
+        Assert.Equal(2, inspected);
+    }
+
     [Fact]
     public async Task WithAGuardAndNoKeyedReadNoReportReachesTheModel()
     {
