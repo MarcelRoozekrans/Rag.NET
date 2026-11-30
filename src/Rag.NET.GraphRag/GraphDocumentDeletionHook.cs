@@ -25,11 +25,22 @@ internal sealed class GraphDocumentDeletionHook(IGraphStore? graphStore = null, 
 {
     /// <inheritdoc/>
     /// <remarks>
+    /// <para>
     /// The communities the document touched lose their report until the next ingest runs
     /// community detection again, or <see cref="GraphProjectionRebuilder"/> runs.
+    /// </para>
+    /// <para>
+    /// The report set's own id is passed over: no document can be ingested under it, so it has no
+    /// graph data, and the report set is not a document's to delete.
+    /// </para>
     /// </remarks>
     public async Task OnDocumentDeletedAsync(string documentId, CancellationToken cancellationToken = default)
     {
+        if (ReservedDocumentId.IsReserved(documentId))
+        {
+            return;
+        }
+
         if (graphStore is not null)
         {
             await GraphStoreGate.RemoveDocumentAsync(graphStore, documentId, cancellationToken).ConfigureAwait(false);

@@ -174,8 +174,79 @@ public sealed class GraphDocumentDeletionTests
         Assert.Equal(overwrite ? 0 : 1, left.Count);
     }
 
+    /// <remarks>
+    /// The report set is stored under <see cref="GraphProjectionRebuilder.ReportDocumentId"/>. A
+    /// document ingested under that id would have its cleanup delete the report set, so the id is
+    /// refused before any write, with or without <c>Overwrite</c>.
+    /// </remarks>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task IngestingUnderTheReportIdIsRefusedBeforeAnyWrite(bool overwrite)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var chunks = new InMemoryVectorStore();
+        await chunks.StoreAsync([GraphChunk(GraphProjectionRebuilder.ReportDocumentId, "a community report")], ct);
+        var sut = new GraphOverwriteBehavior(null, new GraphChunkStore(chunks));
+        var reached = false;
+
+        _ = await Assert.ThrowsAsync<ArgumentException>(async () => await sut.HandleAsync(
+            ReportIdContext(overwrite), ct, (c, _) =>
+            {
+                reached = true;
+                return ValueTask.FromResult(new IngestionResult { DocumentId = c.Metadata.DocumentId, ChunksStored = 0 });
+            }));
+
+        Assert.False(reached);
+        Assert.Single(await chunks.SearchAsync(new float[] { 0.1f, 0.2f, 0.3f }, new SearchOptions { TopK = 10 }, ct));
+    }
+
+    /// <remarks>The router refuses it too, for a pipeline assembled without <c>UseGraphRag</c>.</remarks>
     [Fact]
-    public void TheOverwritePurgeRunsRightAfterOverwriteBehavior()
+    public async Task TheRouterRefusesTheReportIdAndKeepsTheReportSet()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var chunks = new InMemoryVectorStore();
+        await chunks.StoreAsync([GraphChunk(GraphProjectionRebuilder.ReportDocumentId, "a community report")], ct);
+        var sut = new GraphChunkRoutingBehavior(new GraphChunkStore(chunks));
+
+        _ = await Assert.ThrowsAsync<ArgumentException>(async () => await sut.HandleAsync(
+            ReportIdContext(false), ct, (c, _) => ValueTask.FromResult(
+                new IngestionResult { DocumentId = c.Metadata.DocumentId, ChunksStored = 0 })));
+
+        Assert.Single(await chunks.SearchAsync(new float[] { 0.1f, 0.2f, 0.3f }, new SearchOptions { TopK = 10 }, ct));
+    }
+
+    /// <remarks>
+    /// No document can be stored under the report id, so a delete of it has no graph data to
+    /// remove, and the report set is not a document's to take with it.
+    /// </remarks>
+    [Fact]
+    public async Task DeletingTheReportIdLeavesTheReportSet()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var chunks = new InMemoryVectorStore();
+        await chunks.StoreAsync([GraphChunk(GraphProjectionRebuilder.ReportDocumentId, "a community report")], ct);
+
+        await new GraphDocumentDeletionHook(null, new GraphChunkStore(chunks))
+            .OnDocumentDeletedAsync(GraphProjectionRebuilder.ReportDocumentId, ct);
+
+        Assert.Single(await chunks.SearchAsync(new float[] { 0.1f, 0.2f, 0.3f }, new SearchOptions { TopK = 10 }, ct));
+    }
+
+    private static Rag.NET.Ingestion.IngestionContext ReportIdContext(bool overwrite) => new()
+    {
+        Stream = Stream.Null,
+        Metadata = new DocumentMetadata
+        {
+            DocumentId = new DocumentId(GraphProjectionRebuilder.ReportDocumentId),
+            FileName = "reports.txt",
+        },
+        Options = new IngestionOptions { Overwrite = overwrite },
+    };
+
+    [Fact]
+    public void TheReservedIdCheckRunsBeforeOverwriteBehavior()
     {
         var services = new ServiceCollection();
         services.AddRagNet(rag => rag.UseGraphRag().UseMindMapExtraction());
@@ -184,7 +255,7 @@ public sealed class GraphDocumentDeletionTests
         var types = provider.GetRequiredService<IngestionPipelineBuilder>().GetBehaviorTypes().ToList();
 
         Assert.Equal(
-            types.IndexOf(typeof(Rag.NET.Ingestion.Behaviors.OverwriteBehavior)) + 1,
+            types.IndexOf(typeof(Rag.NET.Ingestion.Behaviors.OverwriteBehavior)) - 1,
             types.IndexOf(typeof(GraphOverwriteBehavior)));
         Assert.Single(types, t => t.Equals(typeof(GraphOverwriteBehavior)));
     }

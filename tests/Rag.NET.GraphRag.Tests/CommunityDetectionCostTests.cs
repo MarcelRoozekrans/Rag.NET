@@ -412,7 +412,9 @@ public sealed class CommunityDetectionCostTests : IAsyncDisposable
         olderGate.SetResult(Reply("older report"));
 
         Assert.Equal(0, await olderRun);
-        Assert.All(await PublishedReportsAsync(chunkStore), text => Assert.Equal("newer report", text));
+        var published = await PublishedReportsAsync(chunkStore);
+        Assert.NotEmpty(published);
+        Assert.All(published, text => Assert.Equal("newer report", text));
         Assert.All((await _inner.GetFullGraphAsync(ct)).Communities, c => Assert.Equal("newer report", c.ReportSummary));
     }
 
@@ -437,6 +439,100 @@ public sealed class CommunityDetectionCostTests : IAsyncDisposable
 
         Assert.Equal(2, counting.PageRankWriteBacks);
         Assert.NotEmpty(await PublishedReportsAsync(inner));
+    }
+
+    /// <remarks>
+    /// A publish that failed after deleting the old set leaves the graph with reports global search
+    /// cannot find. The retry it makes due can fail too, here while embedding; the publication must
+    /// still be due on the ingest after that, although the graph has not grown.
+    /// </remarks>
+    [Fact]
+    public async Task APublicationStaysDueUntilARetrySucceeds()
+    {
+        SetupModels();
+        await SeedTwoCliquesAsync();
+        var counting = new CountingGraphStore(_inner);
+        using var inner = new InMemoryVectorStore();
+        var embeddings = 0;
+        var embedder = Substitute.For<IEmbeddingGenerator<string, Embedding<float>>>();
+        _ = embedder.GenerateAsync(
+                Arg.Any<IEnumerable<string>>(), Arg.Any<EmbeddingGenerationOptions?>(), Arg.Any<CancellationToken>())
+            .Returns(callInfo =>
+            {
+                if (++embeddings == 2)
+                {
+                    throw new InvalidOperationException("embedding failed");
+                }
+
+                var texts = callInfo.Arg<IEnumerable<string>>()!.ToList();
+                return Task.FromResult<GeneratedEmbeddings<Embedding<float>>>(
+                    new(texts.Select(_ => new Embedding<float>(new float[] { 0.1f, 0.2f, 0.3f })).ToList()));
+            });
+        var sut = new CommunityDetectionBehavior(
+            _chatClient, embedder, counting, new GraphRagOptions { Enabled = true }, [],
+            new GraphChunkStore(new FailOnceVectorStore(inner)));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => RunOnceAsync(sut, "doc-0"));
+        await Assert.ThrowsAsync<ModelCallException>(() => RunOnceAsync(sut, "doc-1"));
+        await RunOnceAsync(sut, "doc-2");
+        await RunOnceAsync(sut, "doc-3");
+
+        Assert.Equal(3, counting.PageRankWriteBacks);
+        Assert.NotEmpty(await PublishedReportsAsync(inner));
+    }
+
+    /// <remarks>
+    /// A rebuild that read an empty graph clears the report set. Its ticket does not order its
+    /// read: a run with an older ticket can read the graph after ingestion filled it and publish
+    /// first. The rebuild must then leave that set alone.
+    /// </remarks>
+    [Fact]
+    public async Task ARebuildThatReadAnEmptyGraphKeepsASetPublishedSince()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        SetupModels();
+        var olderRead = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var emptyRead = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var counting = new CountingGraphStore(_inner)
+        {
+            BeforeLoad = load => load == 1 ? olderRead.Task : Task.CompletedTask,
+            AfterLoad = load => load == 2 ? emptyRead.Task : Task.CompletedTask,
+        };
+        using var chunkStore = new InMemoryVectorStore();
+        var chunks = new GraphChunkStore(chunkStore);
+        var older = new CommunityDetectionBehavior(
+            _chatClient, _embedder, counting, new GraphRagOptions { Enabled = true }, [], chunks);
+        var rebuild = new CommunityDetectionBehavior(
+            _chatClient, _embedder, counting, new GraphRagOptions { Enabled = true }, [], chunks);
+
+        var olderRun = older.DetectNowAsync(CreateContext("doc-0"), chunks, ct);
+        var emptyRun = rebuild.DetectNowAsync(CreateContext("doc-1"), chunks, ct);
+        await SeedTwoCliquesAsync();
+        olderRead.SetResult();
+        Assert.True(await olderRun > 0);
+        emptyRead.SetResult();
+
+        Assert.Equal(0, await emptyRun);
+        Assert.NotEmpty(await PublishedReportsAsync(chunkStore));
+    }
+
+    /// <remarks>
+    /// The report prompt names each member's type. A write that changes a member's type keeps its
+    /// description prefix, so the snapshot check has to compare the type as well.
+    /// </remarks>
+    [Fact]
+    public async Task ATypeChangedSinceTheSnapshotMakesItStale()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await SeedTwoCliquesAsync();
+        var snapshot = await _inner.GetFullGraphAsync(ct);
+        await _inner.AddEntitiesAsync([new GraphEntity("A1", "Person", "Company A1") { SourceDocumentId = "doc-x" }], ct);
+        var now = Assert.Single(await _inner.GetEntitiesAsync(["A1"], ct));
+        Assert.Equal("Person", now.Type);
+        Assert.StartsWith("Company A1", now.Description, StringComparison.Ordinal);
+
+        Assert.False(await GraphSnapshotCheck.IsCurrentAsync(
+            _inner, snapshot, [new Community(0, 0, ["A1", "A2"], null)], ct));
     }
 
     /// <summary>A vector store whose first store fails.</summary>
@@ -532,10 +628,27 @@ public sealed class CommunityDetectionCostTests : IAsyncDisposable
 
         public int PageRankWriteBacks { get; private set; }
 
-        public Task<GraphSnapshot> GetFullGraphAsync(CancellationToken ct = default)
+        /// <summary>Awaited before a load reads the store, given the load's number from 1.</summary>
+        public Func<int, Task>? BeforeLoad { get; init; }
+
+        /// <summary>Awaited after a load has read the store, before it returns.</summary>
+        public Func<int, Task>? AfterLoad { get; init; }
+
+        public async Task<GraphSnapshot> GetFullGraphAsync(CancellationToken ct = default)
         {
-            FullGraphLoads++;
-            return inner.GetFullGraphAsync(ct);
+            var load = ++FullGraphLoads;
+            if (BeforeLoad is not null)
+            {
+                await BeforeLoad(load).ConfigureAwait(false);
+            }
+
+            var snapshot = await inner.GetFullGraphAsync(ct).ConfigureAwait(false);
+            if (AfterLoad is not null)
+            {
+                await AfterLoad(load).ConfigureAwait(false);
+            }
+
+            return snapshot;
         }
 
         public Task SetPageRankScoresAsync(IReadOnlyDictionary<string, double> scores, CancellationToken ct = default)

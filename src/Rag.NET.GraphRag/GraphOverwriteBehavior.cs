@@ -4,14 +4,22 @@ using Rag.NET.Models;
 
 namespace Rag.NET.GraphRag;
 
-/// <summary>Removes the document's graph data up front when an ingest sets <c>Overwrite</c>.</summary>
+/// <summary>
+/// Refuses the report set's id, then removes the document's graph data up front when an ingest
+/// sets <c>Overwrite</c>.
+/// </summary>
 /// <remarks>
 /// <para>
 /// <c>Overwrite</c> promises the old document is gone whatever happens next, and
 /// <c>OverwriteBehavior</c> keeps that promise for the document stores. A replacement that fails to
 /// parse or yields no chunks never reaches graph extraction or <see cref="GraphChunkRoutingBehavior"/>,
-/// so without this the old graph and graph chunks stayed searchable (#1112). Placed straight after
-/// <c>OverwriteBehavior</c> by <c>UseGraphRag</c> and <c>UseMindMapExtraction</c>.
+/// so without this the old graph and graph chunks stayed searchable (#1112).
+/// </para>
+/// <para>
+/// Placed straight before <c>OverwriteBehavior</c> by <c>UseGraphRag</c> and
+/// <c>UseMindMapExtraction</c>, so a document under
+/// <see cref="GraphProjectionRebuilder.ReportDocumentId"/> is refused before anything is written
+/// or deleted; see <see cref="ReservedDocumentId"/>.
 /// </para>
 /// <para>
 /// Without <c>Overwrite</c> the graph is replaced when it is written, as BM25 is, so a re-ingest
@@ -31,6 +39,7 @@ internal sealed class GraphOverwriteBehavior(IGraphStore? graphStore = null, Gra
     {
         ArgumentNullException.ThrowIfNull(ctx);
         ArgumentNullException.ThrowIfNull(next);
+        ReservedDocumentId.ThrowIfReserved(ctx.Metadata.DocumentId.Value);
 
         if (ctx.Options?.Overwrite == true)
         {

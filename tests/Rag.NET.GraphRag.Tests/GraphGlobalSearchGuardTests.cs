@@ -329,6 +329,114 @@ public sealed class GraphGlobalSearchGuardTests : IAsyncDisposable
         Assert.Contains(_model.Prompts, p => p.Contains(ReportTwo, StringComparison.Ordinal));
     }
 
+    /// <remarks>
+    /// A handed-down report whose community is gone is left out. That must not stop global search
+    /// when the graph chunk store holds current reports: it fetches them as it would for no report.
+    /// </remarks>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task WhenNoHandedDownReportSurvivesTheChunkStoreIsAsked(bool guarded)
+    {
+        await SeedAsync();
+        var sut = Create(guarded ? [new DroppingGuard(IsSecret)] : []);
+        var candidates = new List<SearchResult> { Report(9, "A legacy report about a deleted community") };
+
+        await sut.HandleAsync(
+            Context(), TestContext.Current.CancellationToken, (_, _) => ValueTask.FromResult<IReadOnlyList<SearchResult>>(candidates));
+
+        Assert.DoesNotContain(_model.Prompts, p => p.Contains("legacy report", StringComparison.Ordinal));
+        Assert.Contains(_model.Prompts, p => p.Contains(ReportTwo, StringComparison.Ordinal));
+    }
+
+    /// <remarks>
+    /// The report text and the sources it is judged by are read at different moments. A removal
+    /// landing between the two reads drops the report and the denied source together; the report
+    /// read before it must not then pass on the sources that are left.
+    /// </remarks>
+    [Fact]
+    public async Task AReportReadBeforeARemovalIsNotJudgedByTheSourcesLeftAfterIt()
+    {
+        await SeedAsync();
+        var ct = TestContext.Current.CancellationToken;
+        const string reportThree = "Report three: echo in both versions";
+        await _graph.AddEntitiesAsync(
+            [new GraphEntity("ECHO", "Thing", "echo") { SourceDocumentId = "public", SourceChunkIds = ["public_2"] }], ct);
+        await _graph.AddEntitiesAsync(
+            [new GraphEntity("ECHO", "Thing", "secret echo") { SourceDocumentId = "restricted", SourceChunkIds = ["restricted_1"] }], ct);
+        var communities = (await _graph.GetFullGraphAsync(ct)).Communities.ToList();
+        communities.Add(new Community(3, 0, ["ECHO"], reportThree));
+        await _graph.SetCommunitiesAsync(communities, ct);
+        await _documents.StoreAsync([Article("public", 2, "echo is public"), Article("restricted", 1, "echo is secret")], ct);
+        await StoreReportChunkAsync(3, reportThree, -4);
+        var racing = new RemovingGraphStore(_graph, "restricted");
+        var sut = new GraphGlobalSearchBehavior(
+            _model, new GraphRagGlobalSearchOptions(), _chunks, _embedder, racing, _documents, [new DroppingGuard(IsSecret)]);
+
+        await sut.HandleAsync(Context(), ct, NoResults);
+
+        Assert.True(racing.Removed);
+        Assert.DoesNotContain(_model.Prompts, p => p.Contains(reportThree, StringComparison.Ordinal));
+        Assert.Contains(_model.Prompts, p => p.Contains(ReportTwo, StringComparison.Ordinal));
+    }
+
+    /// <summary>Removes a document from the graph right after the first community read returns.</summary>
+    /// <param name="inner">The real store.</param>
+    /// <param name="documentId">The document to remove.</param>
+    private sealed class RemovingGraphStore(SqliteGraphStore inner, string documentId) : IGraphStore
+    {
+        public bool Removed { get; private set; }
+
+        public async Task<IReadOnlyList<Community>> GetCommunitiesAsync(
+            IReadOnlyCollection<int> ids, CancellationToken ct = default)
+        {
+            var communities = await inner.GetCommunitiesAsync(ids, ct);
+            if (!Removed)
+            {
+                Removed = true;
+                _ = await inner.RemoveDocumentAsync(documentId, ct);
+            }
+
+            return communities;
+        }
+
+        public Task<IReadOnlyList<GraphEntity>> GetEntitiesAsync(
+            IReadOnlyList<string> names, CancellationToken ct = default) =>
+            inner.GetEntitiesAsync(names, ct);
+
+        public Task<IReadOnlyList<GraphRelationship>> GetRelationshipsAsync(
+            IReadOnlyList<string> names, CancellationToken ct = default) =>
+            inner.GetRelationshipsAsync(names, ct);
+
+        public Task AddEntitiesAsync(IReadOnlyList<GraphEntity> entities, CancellationToken ct = default) =>
+            inner.AddEntitiesAsync(entities, ct);
+
+        public Task SetPageRankScoresAsync(IReadOnlyDictionary<string, double> scores, CancellationToken ct = default) =>
+            inner.SetPageRankScoresAsync(scores, ct);
+
+        public Task AddRelationshipsAsync(IReadOnlyList<GraphRelationship> relationships, CancellationToken ct = default) =>
+            inner.AddRelationshipsAsync(relationships, ct);
+
+        public Task<IReadOnlyList<GraphEntity>> GetNeighborsAsync(string entityName, int depth, CancellationToken ct = default) =>
+            inner.GetNeighborsAsync(entityName, depth, ct);
+
+        public Task<IReadOnlyList<GraphRelationship>> GetRelationshipsAsync(string entityName, CancellationToken ct = default) =>
+            inner.GetRelationshipsAsync(entityName, ct);
+
+        public Task SetCommunitiesAsync(IReadOnlyList<Community> communities, CancellationToken ct = default) =>
+            inner.SetCommunitiesAsync(communities, ct);
+
+        public Task<IReadOnlyList<Community>> GetCommunitiesForEntityAsync(string entityName, CancellationToken ct = default) =>
+            inner.GetCommunitiesForEntityAsync(entityName, ct);
+
+        public Task<GraphSnapshot> GetFullGraphAsync(CancellationToken ct = default) => inner.GetFullGraphAsync(ct);
+
+        public Task DeleteByDocumentIdAsync(string documentId, CancellationToken ct = default) =>
+            inner.DeleteByDocumentIdAsync(documentId, ct);
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
     public async ValueTask DisposeAsync()
     {
         await _graph.DisposeAsync();

@@ -105,23 +105,27 @@ public sealed class GraphGlobalSearchBehavior : IRetrievalBehavior
         Func<RetrievalContext, CancellationToken, ValueTask<IReadOnlyList<SearchResult>>> next)
     {
         var results = await next(ctx, ct).ConfigureAwait(false);
-        var (communityReports, otherResults) = PartitionResults(results);
+        var (handedDown, otherResults) = PartitionResults(results);
 
+        var communityReports = handedDown.Count > 0
+            ? await CheckReportsAsync(handedDown, ct).ConfigureAwait(false)
+            : [];
+
+        // Also when every handed-down report was left out: a legacy chunk of a community that is
+        // gone must not stop global search while the chunk store holds current reports.
         var fetched = false;
         if (communityReports.Count == 0)
         {
-            communityReports = await FetchCommunityReports(ctx, next, ct).ConfigureAwait(false);
+            var stored = await FetchCommunityReports(ctx, next, ct).ConfigureAwait(false);
             fetched = true;
+            if (stored.Count > 0)
+            {
+                communityReports = await CheckReportsAsync(stored, ct).ConfigureAwait(false);
+            }
         }
 
         if (communityReports.Count == 0)
-            return results;
-
-        communityReports = guard.IsActive
-            ? await GuardReportsAsync(communityReports, ct).ConfigureAwait(false)
-            : await CurrentReportsAsync(communityReports, ct).ConfigureAwait(false);
-        if (communityReports.Count == 0)
-            return otherResults.AsReadOnly();
+            return handedDown.Count == 0 ? results : otherResults.AsReadOnly();
 
         using var activity = RagTelemetrySource.ActivitySource.StartActivity("ragnet.graphrag.search");
         activity?.SetTag("graphrag.search.mode", "global");
@@ -184,6 +188,16 @@ public sealed class GraphGlobalSearchBehavior : IRetrievalBehavior
         return [.. reports];
     }
 
+    /// <summary>
+    /// Keeps the reports whose community holds a current report, run through the guards when any
+    /// are registered.
+    /// </summary>
+    /// <param name="reports">Candidate report chunks.</param>
+    /// <param name="ct">Cancels the reads.</param>
+    /// <returns>The reports to map, each carrying its community's current report.</returns>
+    private Task<List<SearchResult>> CheckReportsAsync(List<SearchResult> reports, CancellationToken ct) =>
+        guard.IsActive ? GuardReportsAsync(reports, ct) : CurrentReportsAsync(reports, ct);
+
     /// <summary>Keeps only the reports the caller's retrieval guards permit (#1111).</summary>
     /// <remarks>
     /// <para>
@@ -196,6 +210,14 @@ public sealed class GraphGlobalSearchBehavior : IRetrievalBehavior
     /// <b>The text mapped is the community's current report</b>, taken once per community, not the
     /// chunk's text; see the comment in the body. A chunk naming no community the store holds is
     /// left out, because nothing can be checked for it.
+    /// </para>
+    /// <para>
+    /// <b>The report and its sources must be read at one state.</b> The report is read first and
+    /// its members' sources after. A removal landing between the two drops the report and the
+    /// removed sources together, and the sources left could pass a report written from the removed
+    /// ones. So the communities are read again after the sources, and a report is mapped only if
+    /// it is still the community's report. A removal after that second read is judged with the
+    /// sources as they were, which still include the removed ones (#1112).
     /// </para>
     /// </remarks>
     /// <param name="reports">Candidate report chunks.</param>
@@ -214,6 +236,12 @@ public sealed class GraphGlobalSearchBehavior : IRetrievalBehavior
         var chosen = candidates.ConvertAll(c => c.Community);
         var provenance = await GraphProvenance.LoadAsync(guard, graphStore, [], [], chosen, ct).ConfigureAwait(false);
 
+        var unchanged = await LoadCommunitiesAsync(reports, ct).ConfigureAwait(false);
+        var changed = candidates.RemoveAll(c =>
+            !unchanged.TryGetValue(c.Community.Id, out var now)
+            || !string.Equals(now.ReportSummary, c.Community.ReportSummary, StringComparison.Ordinal)
+            || !now.MemberEntities.SequenceEqual(c.Community.MemberEntities, GraphNames.Comparer));
+
         var kept = guard.Admit(
             candidates,
             c => provenance.JudgeCommunity(c.Community),
@@ -221,7 +249,7 @@ public sealed class GraphGlobalSearchBehavior : IRetrievalBehavior
             (c, text) => (c.Report with { Chunk = c.Report.Chunk with { Text = text } }, c.Community),
             out var uncheckable);
 
-        guard.ReportUncheckable("global", uncheckable + unknown);
+        guard.ReportUncheckable("global", uncheckable + unknown + changed);
         return kept.ConvertAll(k => k.Report);
     }
 

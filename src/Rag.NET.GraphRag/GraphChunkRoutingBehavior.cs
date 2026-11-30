@@ -49,6 +49,9 @@ public sealed class GraphChunkRoutingBehavior(GraphChunkStore chunkStore) : IIng
         ArgumentNullException.ThrowIfNull(ctx);
         ArgumentNullException.ThrowIfNull(next);
 
+        // The cleanup below would delete the report set for a document under its id.
+        ReservedDocumentId.ThrowIfReserved(ctx.Metadata.DocumentId.Value);
+
         var graphChunks = new List<EmbeddedChunk>();
         var keep = new List<EmbeddedChunk>(ctx.EmbeddedChunks.Count);
 

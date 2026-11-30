@@ -97,3 +97,15 @@ Where the build placed what the design describes:
   its members' text is unchanged, apart from additions; tickets stop an older run publishing over a
   newer one; and a stale run or a failed publish makes detection due. No public API changed apart
   from a new `CommunityDetectionBehavior` constructor that takes the `GraphChunkStore`.
+- Third review round of #1127:
+  - A due publication is its own flag, cleared only when a run publishes, so a retry that fails
+    does not use it up.
+  - A rebuild that read an empty graph checks again under the gate before clearing the report set.
+  - The snapshot check compares each member's type too. A type change fails it even when it came
+    from an addition, because the report prompt names the type.
+  - `graphrag://communities` is reserved. `GraphOverwriteBehavior` now runs before
+    `OverwriteBehavior` and refuses it before anything is deleted; the router refuses it as well,
+    and the deletion hook passes it over.
+  - Global search fetches from the chunk store when no handed-down report survives the check. The
+    guarded path reads the communities again after loading provenance, and maps a report only if
+    it is unchanged.

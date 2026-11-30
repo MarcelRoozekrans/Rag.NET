@@ -103,6 +103,16 @@ public sealed class CommunityDetectionBehavior(
     /// <remarks>Guarded by <see cref="_detectionGate"/>.</remarks>
     private bool _detecting;
 
+    /// <summary>Whether the report set still has to be published, whatever the growth (#1112).</summary>
+    /// <remarks>
+    /// Set when a run's publication failed or was discarded as stale, and cleared only when a run
+    /// publishes. Kept apart from <see cref="_entitiesAtLastDetection"/>, which a starting run
+    /// overwrites: a retry that failed in turn would otherwise use up the signal, and the graph
+    /// would keep reports global search cannot find until it grew again. Guarded by
+    /// <see cref="_detectionGate"/>.
+    /// </remarks>
+    private bool _publicationDue;
+
     /// <summary>
     /// Decides whether the graph has grown enough since the last detection to justify another.
     /// </summary>
@@ -119,11 +129,12 @@ public sealed class CommunityDetectionBehavior(
     /// and because <see cref="GraphProjectionRebuilder"/> exists for when it must be current now.
     /// </para>
     /// <para>
-    /// <b>Also true when a community has no report.</b> Removing a document drops the reports of the
-    /// communities it touched (#1112), and they are written again here, on the next ingest, whatever
-    /// the growth since the last detection. Not while another detection runs: two ingests loading
-    /// the same snapshot would otherwise both regenerate every report. A snapshot loaded just before
-    /// that run finishes can still start one more.
+    /// <b>Also true when a community has no report, or the report set is due.</b> Removing a
+    /// document drops the reports of the communities it touched (#1112), and a publication can fail
+    /// or be discarded; either is put right here, on the next ingest, whatever the growth since the
+    /// last detection. Not while another detection runs: two ingests loading the same snapshot would
+    /// otherwise both regenerate every report. A snapshot loaded just before that run finishes can
+    /// still start one more.
     /// </para>
     /// <para>
     /// Marks a detection as running when it returns true; <see cref="EndDetection"/> clears it.
@@ -139,7 +150,7 @@ public sealed class CommunityDetectionBehavior(
             var grown = _entitiesAtLastDetection < 0
                 || options.CommunityDetectionGrowthThreshold <= 0
                 || entityCount >= _entitiesAtLastDetection * (1 + options.CommunityDetectionGrowthThreshold);
-            if (!grown && !(reportMissing && !_detecting))
+            if (!grown && !((reportMissing || _publicationDue) && !_detecting))
             {
                 return false;
             }
@@ -152,7 +163,8 @@ public sealed class CommunityDetectionBehavior(
 
     /// <summary>Marks the running detection as finished, whether it succeeded or not.</summary>
     /// <remarks>
-    /// A failed run leaves its reports missing, so the next ingest starts detection again.
+    /// A failed run leaves its reports missing or its publication due, so the next ingest starts
+    /// detection again.
     /// </remarks>
     private void EndDetection()
     {
@@ -259,11 +271,18 @@ public sealed class CommunityDetectionBehavior(
         {
             activity?.SetTag("graphrag.community.count", 0);
 
-            // An empty graph has no reports, so the published set goes too.
+            // An empty graph has no reports, so the published set goes too. Checked again under
+            // the gate: the ticket orders this run's start, not its read, so a run with an older
+            // ticket can have read the graph since ingestion filled it and published its set.
             if (publishTo is not null)
             {
                 _ = await gate.CommitAsync(ticket, async () =>
                 {
+                    if ((await graphStore.GetFullGraphAsync(ct).ConfigureAwait(false)).Entities.Count > 0)
+                    {
+                        return false;
+                    }
+
                     await publishTo.Store.DeleteByDocumentIdAsync(ReportDocumentId.Value, ct).ConfigureAwait(false);
                     return true;
                 }, ct).ConfigureAwait(false);
@@ -317,12 +336,12 @@ public sealed class CommunityDetectionBehavior(
         var updatedCommunities = generated.Communities;
         var reportChunks = await EmbedCommunityReports(updatedCommunities, ct).ConfigureAwait(false);
 
-        var stale = false;
         var published = await GraphStoreGate.For(graphStore).CommitAsync(ticket, async () =>
         {
             if (!await GraphSnapshotCheck.IsCurrentAsync(graphStore, snapshot, updatedCommunities, ct).ConfigureAwait(false))
             {
-                stale = true;
+                // A removal changed text these reports quote: written again on the next ingest.
+                MarkDue();
                 return false;
             }
 
@@ -332,6 +351,8 @@ public sealed class CommunityDetectionBehavior(
                 await PublishAsync(publishTo, reportChunks, ct).ConfigureAwait(false);
             }
 
+            // Under the gate, so a failure marked by a later commit is never cleared by this one.
+            ClearDue();
             return true;
         }, ct).ConfigureAwait(false);
 
@@ -339,13 +360,7 @@ public sealed class CommunityDetectionBehavior(
         activity?.SetTag("graphrag.community.report.concurrency", options.CommunityReportConcurrency);
         if (!published)
         {
-            // A removal changed text these reports quote: written again on the next ingest. A
-            // newer run having published already needs nothing.
-            if (stale)
-            {
-                MarkDue();
-            }
-
+            // Stale, or a newer run has published already, which needs nothing.
             activity?.SetTag("graphrag.community.discarded", true);
             return 0;
         }
@@ -363,8 +378,8 @@ public sealed class CommunityDetectionBehavior(
     /// <remarks>
     /// Delete, then store: <see cref="IVectorStore"/> deletes by document id only, and a smaller set
     /// must not leave the surplus behind. If the store fails after the delete, the graph already
-    /// holds reports global search can no longer find, so the next ingest detects and publishes
-    /// again whatever the growth threshold says.
+    /// holds reports global search can no longer find, so the publication stays due until a run
+    /// publishes: the next ingest detects and publishes again whatever the growth threshold says.
     /// </remarks>
     /// <param name="publishTo">The chunk store.</param>
     /// <param name="reportChunks">The run's report chunks.</param>
@@ -386,12 +401,21 @@ public sealed class CommunityDetectionBehavior(
         }
     }
 
-    /// <summary>Makes the next ingest run detection, whatever the growth since the last one.</summary>
+    /// <summary>Makes ingests run detection, whatever the growth, until a run publishes.</summary>
     private void MarkDue()
     {
         lock (_detectionGate)
         {
-            _entitiesAtLastDetection = -1;
+            _publicationDue = true;
+        }
+    }
+
+    /// <summary>Records that a run has published, so growth alone decides again.</summary>
+    private void ClearDue()
+    {
+        lock (_detectionGate)
+        {
+            _publicationDue = false;
         }
     }
 

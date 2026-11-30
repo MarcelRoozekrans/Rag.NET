@@ -14,8 +14,13 @@ namespace Rag.NET.GraphRag;
 /// <b>Additions pass, removals fail.</b> Ingests running alongside only append: an entity's
 /// description grows at its end and relationships are added. A removal derives a description again
 /// from what is left, and deletes the document's relationships. So the snapshot is current when every
-/// member entity still exists and starts with the description the run saw, and every relationship
-/// between two members is still there.
+/// member entity still exists, has the type the run saw and starts with the description it saw, and
+/// every relationship between two members is still there.
+/// </para>
+/// <para>
+/// <b>A changed type fails, addition or not.</b> The report prompt names each member's type, and
+/// the last write sets it, so an addition can change it as well as a removal can. The run is then
+/// discarded and the reports are written again on the next ingest. Relationships carry no type.
 /// </para>
 /// </remarks>
 internal static class GraphSnapshotCheck
@@ -25,7 +30,7 @@ internal static class GraphSnapshotCheck
     /// <param name="snapshot">What the run read.</param>
     /// <param name="communities">The communities the run is about to commit.</param>
     /// <param name="ct">Cancels the reads.</param>
-    /// <returns><see langword="false"/> when a removal has changed text the reports were written from.</returns>
+    /// <returns><see langword="false"/> when a write has changed text the reports were written from.</returns>
     internal static async Task<bool> IsCurrentAsync(
         IGraphStore graphStore, GraphSnapshot snapshot, IReadOnlyList<Community> communities, CancellationToken ct)
     {
@@ -51,6 +56,7 @@ internal static class GraphSnapshotCheck
         {
             if (members.Contains(entity.Name)
                 && (!current.TryGetValue(entity.Name, out var now)
+                    || !string.Equals(now.Type, entity.Type, StringComparison.Ordinal)
                     || !now.Description.StartsWith(entity.Description, StringComparison.Ordinal)))
             {
                 return false;

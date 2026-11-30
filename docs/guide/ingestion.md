@@ -113,7 +113,7 @@ public sealed class IngestionOptions
 }
 ```
 
-When `Overwrite = true`, the pipeline calls `IVectorStore.DeleteByDocumentIdAsync` before the document is parsed, purging the previous version's vectors outright. That vector-store delete is now **the only thing `Overwrite` exclusively buys**:
+When `Overwrite = true`, the pipeline calls `IVectorStore.DeleteByDocumentIdAsync` before the document is parsed, purging the previous version's vectors outright. That up-front vector-store delete is what `Overwrite` exclusively buys, together with one GraphRAG equivalent: with `UseGraphRag` or `UseMindMapExtraction`, it also removes the document's graph data and graph chunks before parsing, so they are gone even when the new version fails to parse or yields no chunks. Without `Overwrite`, the graph is replaced only when the new version is written. See [GraphRAG](graphrag.md).
 
 ```csharp
 await pipeline.IngestAsync(stream, metadata,

@@ -332,9 +332,10 @@ public static class RagBuilderExtensions
 
         // Overwrite promises the old document is gone whatever happens next; a replacement that
         // yields no chunks never reaches the graph writers, so the graph is purged up front too.
+        // Before OverwriteBehavior, so the report set's id is refused before anything is deleted.
         services.TryAddSingleton<GraphOverwriteBehavior>();
         services.RagIngestionPipeline(calledBy)
-            .Add<GraphOverwriteBehavior>(after: typeof(OverwriteBehavior));
+            .Add<GraphOverwriteBehavior>(before: typeof(OverwriteBehavior));
     }
 
     private static void ThrowIfInvalid(
