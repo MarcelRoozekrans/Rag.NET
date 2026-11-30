@@ -1,29 +1,25 @@
 # Session State
 
-**Last updated:** 2026-11-30, 17:00 UTC. **Next:** fix round 3 on PR **#1127**, branch
-`fix/graph-document-removal`, then merge once CodeRabbit approves the head and CI is green.
+**Last updated:** 2026-11-30, 19:15 UTC. **Next:** release PR **#1130** (3.0.0) is the
+operator's call. Open work: **#1129**, a version for the published graph state, and **#1128**,
+the Azure AI Search Docker-tier hang.
 
-**Where #1127 stands.** Two fix rounds are pushed; head a17f3f5e plus this STATE commit.
-- CodeRabbit's review of a17f3f5e requested changes: seven findings, six inline plus one
-  outside-diff item in the review body. Read them with
-  `gh api graphql` over reviewThreads, and read the review body as well. In short:
-  publication-due flag must survive a failed retry, which needs a separate pending flag rather
-  than the growth baseline; the empty-graph rebuild must recheck emptiness inside its commit;
-  reserve `graphrag://communities` so a document with that id cannot delete the report set;
-  global search should fetch from GraphChunkStore when no handed-down report survives; guarded
-  global search should load provenance before reading the reports it admits; GraphSnapshotCheck
-  should compare entity Type; the out-of-order test must assert the published list is non-empty.
-- This is the third and last fix round the coderabbit-merge loop allows. Anything CodeRabbit
-  raises after it goes to the operator, not into a fourth round.
-- CI on a17f3f5e: `build-test (ubuntu-latest)` failed only because the Docker-tier
-  `Rag.NET.VectorStores.AzureAISearch.Tests` hung on net10.0, filed as **#1128**, unrelated to
-  this PR. Never re-run it; the next push runs CI afresh.
-- CodeRabbit rate-limits about hourly. After a push, wait 5 minutes, post
-  `@coderabbitai full review`, and on a rate-limit reply wait the minutes it names, then post again.
-  Its empty thread replies make the gather script read `not-approved`; that is not a review.
-- The operator chose on 2026-11-30: global search always checks the current report; breaking
-  constructors ship as 3.0.0; concurrency handled by the internal guard, which is
-  GraphStoreGate plus GraphSnapshotCheck plus tickets. See the design doc's build notes.
+**#1127 merged** on 2026-11-30 as fd7b8775 and closes #1112, after five CodeRabbit rounds.
+- Rounds 3 to 5 fixed: a due publication is its own flag, cleared only by a publish; the
+  empty-graph rebuild rechecks under the gate; `graphrag://communities` is reserved, refused by
+  `GraphOverwriteBehavior`, which now runs before `OverwriteBehavior`; the snapshot check
+  compares type and accepts only whole-entry appends; guarded global search rereads communities
+  after provenance; the report fetch doubles its bound while every hit is stale; a rebuild whose
+  chunk store is the document store keeps the live set on failure.
+- Every later CodeRabbit review found new races of one kind. The operator chose to file them in
+  #1129 and merge on green CI; CodeRabbit's last change request was dismissed with a pointer to
+  #1129, and the merge used `--admin` past the review rule only.
+- **#1130 changelog gap:** it lists only the first `BREAKING CHANGE` footer of fd7b8775. The second,
+  `GraphProjectionRebuilder`'s constructor now taking the `GraphChunkStore`, is missing. Add it to
+  the release notes before or after merging #1130.
+- 2.0.4 was released by #1125 before this merge.
+- Disk on the agents host filled up during a full solution build. Five idle Rag.NET worktrees had
+  their bin and obj removed; four busy ones still hold about 57 GB of build output.
 
 **#1112 built** on `fix/graph-document-removal`, as designed in
 `docs/plans/2026-11-30-graph-document-removal-design.md`, plus the "Decided during the build" notes:
@@ -36,8 +32,6 @@
 - Global search always sends each community's current report. The rebuilder writes to
   `GraphChunkStore`. `CompatibilitySuppressions.2.x.xml` in GraphRag lists the two removed
   constructors.
-- Release PR **#1125** (2.0.4) is still the operator's call; after this merges, release-please will
-  turn it into 3.0.0.
 
 **#1111 merged** on 2026-11-30 as ae01997e (#1123), after CodeRabbit approved and CI went green.
 The design below is what was built, plus the review rounds:
