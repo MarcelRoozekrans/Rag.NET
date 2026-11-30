@@ -1,11 +1,25 @@
 # Session State
 
 **Last updated:** 2026-11-30. **Next:** #1111, on branch `fix/graphrag-context-guards`: GraphRAG
-graph context reaches the prompt without RBAC, retrieval guards or sanitising. The operator chose it
-on 2026-11-30. Start with a design pass: where graph context joins the prompt, and which guards the
-vector path runs that the graph path skips. Show the design to the operator before building. #1112,
-graph data left behind on delete or re-ingest, follows. Release PR #1116 (2.0.3) waits for the
-operator.
+graph context reaches the prompt without RBAC, retrieval guards or sanitising. Design approved by
+the operator on 2026-11-30; build test-first, PR closes #1111, merge through ci-watch once green and
+CodeRabbit approves. #1112, graph data left behind on delete or re-ingest, follows. Release PR #1116
+(2.0.3) waits for the operator.
+
+**#1111 design, approved 2026-11-30.**
+- Access is derived at query time from provenance: entity via `SourceChunkIds`, relationship via its
+  own ids or else both endpoints, community via its member entities. Those document chunks are read
+  by key and run through the registered `IRetrievalGuard` chain. An item reaches the prompt only if
+  every source chunk survives; its own text then also goes through the guards for redaction.
+- Most restrictive wins: one denied source hides the whole merged entity or community until #1108.
+- Fail closed: with a guard registered, an item whose access cannot be checked (no `IChunkLookup`,
+  no recorded sources, a missing community) is dropped and a warning logged.
+- Global search applies the same rule to each report before the map phase, and drops a report chunk
+  whose text no longer matches its community's current report.
+- `IChunkSanitiser` runs over entity and relationship descriptions after extraction and over each
+  community report after generation, before store and embed.
+- Public constructors get overloads that take guards or sanitisers; the old ones stay and run none.
+  No guards registered means no behaviour change and no extra reads.
 
 **Handoff, 2026-11-29, after #1121.**
 - **#1121 merged** as b6ee9759 and closed Renovate's #1090. Npgsql 11.0.0 is taken on net11.0 only;
