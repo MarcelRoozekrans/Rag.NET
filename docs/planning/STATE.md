@@ -1,12 +1,23 @@
 # Session State
 
-**Last updated:** 2026-11-30. **Next:** #1111, on branch `fix/graphrag-context-guards`: GraphRAG
-graph context reaches the prompt without RBAC, retrieval guards or sanitising. Design approved by
-the operator on 2026-11-30; build test-first, PR closes #1111, merge through ci-watch once green and
-CodeRabbit approves. #1112, graph data left behind on delete or re-ingest, follows. Release PR #1116
-(2.0.3) waits for the operator.
+**Last updated:** 2026-11-30. **Next:** #1112, graph data left behind after delete or re-ingest.
+Start with a design pass and put it to the operator before building. #1112 carries two comments
+from the #1123 review: a community report outlives a deleted relationship and still holds its text,
+and graph text from an old version survives an Overwrite re-ingest that reuses a chunk key, so the
+guards judge it by the new chunk's metadata.
 
-**#1111 design, approved 2026-11-30.**
+**#1111 merged** on 2026-11-30 as ae01997e (#1123), after CodeRabbit approved and CI went green.
+The design below is what was built, plus the review rounds:
+- Source chunk ids are now stored as a JSON array in `SqliteGraphStore`; old comma-joined rows
+  still read. A merge keeps the union of source chunk ids, and an unsourced side adds
+  `SqliteGraphStore.UnsourcedChunkId`, which never resolves, so a guarded reader leaves that text out.
+- Graphs built before the fix need re-ingesting into an empty graph store: their provenance is the
+  last writer's only, and their text was never sanitised.
+- Release PR **#1125** (2.0.4) lists the fix under Bug Fixes. Merging it is the operator's call.
+- 2.0.3 shipped: `publish-nuget` on v2.0.3 passed under GitVersion 7 and pushed 2.0.3 to
+  nuget.org, which settles the open GitVersion 7 item in the 2026-11-29 handoff.
+
+**#1111 design, approved 2026-11-30, as built.**
 - Access is derived at query time from provenance: entity via `SourceChunkIds`, relationship via its
   own ids or else both endpoints, community via its member entities. Those document chunks are read
   by key and run through the registered `IRetrievalGuard` chain. An item reaches the prompt only if
