@@ -1,5 +1,6 @@
 using Rag.NET.Abstractions;
 using Rag.NET.Graph;
+using Rag.NET.GraphRag.LocalSearch;
 using Xunit;
 
 namespace Rag.NET.GraphRag.Tests.LocalSearch;
@@ -183,5 +184,42 @@ public sealed partial class GraphRagSearchTests
 
         Assert.Equal(0, context.Reports.Rendered);
         Assert.True(context.Entities.Rendered > 0, "The checkable entities should still be assembled.");
+    }
+
+    /// <remarks>
+    /// A positional <see langword="null"/> logger bound to the overload without guards before the
+    /// guard overload existed, and must still: the call compiling is the assertion.
+    /// </remarks>
+    [Fact]
+    public async Task APositionalNullLoggerStillBindsToTheOverloadWithoutGuards()
+    {
+        await using var graph = new SqliteGraphStore(":memory:");
+        using var vectors = new Rag.NET.Storage.InMemoryVectorStore();
+
+        var search = new GraphRagSearch(
+            graph, new GraphChunkStore(vectors), vectors, new StubEmbedder(), new StubChatClient(),
+            new LocalSearchContextOptions(), null);
+
+        Assert.Empty(search.Guards);
+    }
+
+    /// <remarks>
+    /// Text merged into an entity without sources, as a mind-map node written outside ingestion
+    /// is, cannot be judged by the entity's other sources, so the entity is left out.
+    /// </remarks>
+    [Fact]
+    public async Task AnEntityHoldingUnsourcedTextIsHidden()
+    {
+        await using var fixture = await Fixture.CreateAsync(
+            guards: [new DroppingGuard(_ => false)],
+            seedExtra: (graph, ct) => graph.AddEntitiesAsync(
+                [new GraphEntity("KELVIN", "mind_map_node", "Unsourced summary")], ct));
+
+        var context = await fixture.Search.BuildLocalContextAsync(
+            "spectroscopy physicist", TestContext.Current.CancellationToken);
+
+        Assert.DoesNotContain("KELVIN", EntityRows(context.Text), StringComparer.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Unsourced summary", context.Text, StringComparison.Ordinal);
+        Assert.Contains("Swedish physicist", context.Text, StringComparison.Ordinal);
     }
 }

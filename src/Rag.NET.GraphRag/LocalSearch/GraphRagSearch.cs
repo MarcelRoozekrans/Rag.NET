@@ -58,7 +58,7 @@ public sealed partial class GraphRagSearch : IGraphRagSearch
         IChatClient chatClient,
         LocalSearchContextOptions options,
         ILogger<GraphRagSearch>? logger = null)
-        : this(graphStore, chunkStore, documentStore, embedder, chatClient, options, [], logger)
+        : this(graphStore, chunkStore, documentStore, embedder, chatClient, options, Array.Empty<IRetrievalGuard>(), logger)
     {
     }
 
@@ -76,7 +76,10 @@ public sealed partial class GraphRagSearch : IGraphRagSearch
     /// <param name="chatClient">Generates the answer.</param>
     /// <param name="options">Budget and ranking settings.</param>
     /// <param name="guards">The retrieval guards graph context has to pass, in the order they run.</param>
-    /// <param name="logger">Optional; absent means no diagnostics, not a failure.</param>
+    /// <param name="logger">
+    /// <see langword="null"/> means no diagnostics, not a failure. Required rather than defaulted, so
+    /// a positional <see langword="null"/> logger passed to the overload without guards still binds to it.
+    /// </param>
     public GraphRagSearch(
         IGraphStore graphStore,
         GraphChunkStore chunkStore,
@@ -85,7 +88,7 @@ public sealed partial class GraphRagSearch : IGraphRagSearch
         IChatClient chatClient,
         LocalSearchContextOptions options,
         IEnumerable<IRetrievalGuard> guards,
-        ILogger<GraphRagSearch>? logger = null)
+        ILogger<GraphRagSearch>? logger)
     {
         _graphStore = graphStore ?? throw new ArgumentNullException(nameof(graphStore));
         _chunkStore = chunkStore ?? throw new ArgumentNullException(nameof(chunkStore));

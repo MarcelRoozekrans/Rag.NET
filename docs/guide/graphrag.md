@@ -477,6 +477,12 @@ the document with `IngestionOptions.Overwrite = true`. The graph items derived f
 the new roles at the next query, without rebuilding communities. A graph item that still names a chunk the
 re-ingest removed can no longer be checked, so it is left out; #1112 covers that leftover graph data.
 
+**Unsourced text hides an entity.** Mind-map nodes written during ingestion record the document's
+chunks. A node written by calling `MindMapExtractor.ExtractAsync` without source chunks has none, and
+when its title matches an existing entity, the merge marks that entity `unsourced`
+(`SqliteGraphStore.UnsourcedChunkId`). With a guard registered, such an entity is left out, because
+part of its description cannot be checked.
+
 **Graphs built before this fix need rebuilding.** Until #1111 a merged entity kept only the source
 chunks of its latest extraction, while its description kept the text of every one. Such a row can
 be judged by a permitted chunk while holding text from a restricted one. Re-ingest the corpus into

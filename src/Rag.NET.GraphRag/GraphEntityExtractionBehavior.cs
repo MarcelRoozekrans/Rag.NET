@@ -60,7 +60,7 @@ public sealed partial class GraphEntityExtractionBehavior : IIngestionBehavior
         IGraphStore graphStore,
         GraphRagOptions options,
         ILogger<GraphEntityExtractionBehavior>? logger = null)
-        : this(chatClient, embedder, graphStore, options, [], logger)
+        : this(chatClient, embedder, graphStore, options, Array.Empty<IChunkSanitiser>(), logger)
     {
     }
 
@@ -75,14 +75,17 @@ public sealed partial class GraphEntityExtractionBehavior : IIngestionBehavior
     /// <param name="graphStore">Where entities and relationships are written.</param>
     /// <param name="options">Extraction settings.</param>
     /// <param name="sanitisers">The chunk sanitisers, in the order they run.</param>
-    /// <param name="logger">Optional; absent means no diagnostics, not a failure.</param>
+    /// <param name="logger">
+    /// <see langword="null"/> means no diagnostics, not a failure. Required rather than defaulted, so
+    /// a positional <see langword="null"/> logger passed to the overload without sanitisers still binds to it.
+    /// </param>
     public GraphEntityExtractionBehavior(
         IChatClient chatClient,
         IEmbeddingGenerator<string, Embedding<float>> embedder,
         IGraphStore graphStore,
         GraphRagOptions options,
         IEnumerable<IChunkSanitiser> sanitisers,
-        ILogger<GraphEntityExtractionBehavior>? logger = null)
+        ILogger<GraphEntityExtractionBehavior>? logger)
     {
         ArgumentNullException.ThrowIfNull(sanitisers);
 

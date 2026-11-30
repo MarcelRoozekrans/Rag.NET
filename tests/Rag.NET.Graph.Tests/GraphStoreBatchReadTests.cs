@@ -106,7 +106,41 @@ public sealed class GraphStoreBatchReadTests
         await store.AddEntitiesAsync([new GraphEntity("Kelvin", "Person", "No provenance")], ct);
 
         var kelvin = Assert.Single(await store.GetEntitiesAsync(["Kelvin"], ct));
-        Assert.Equal(["doc1_1", "doc2_4"], kelvin.SourceChunkIds);
+        // The unsourced merge keeps the ids and adds the marker; see AMergeOfUnsourcedTextMarksTheEntity.
+        Assert.Equal(["doc1_1", "doc2_4", SqliteGraphStore.UnsourcedChunkId], kelvin.SourceChunkIds);
+    }
+
+    /// <remarks>
+    /// #1111: text merged in without sources, or a row without sources merged with sourced text,
+    /// leaves a description the listed chunks did not write. The row is marked, so a reader that
+    /// checks provenance cannot judge it by the sourced part alone. Both merge orders are covered.
+    /// </remarks>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AMergeOfUnsourcedTextMarksTheEntity(bool sourcedFirst)
+    {
+        await using var store = new SqliteGraphStore(":memory:");
+        var ct = TestContext.Current.CancellationToken;
+        var sourced = new GraphEntity("Kelvin", "Person", "Sourced") { SourceChunkIds = ["doc1_1"] };
+        var unsourced = new GraphEntity("Kelvin", "mind_map_node", "Unsourced");
+
+        await store.AddEntitiesAsync([sourcedFirst ? sourced : unsourced], ct);
+        await store.AddEntitiesAsync([sourcedFirst ? unsourced : sourced], ct);
+
+        var kelvin = Assert.Single(await store.GetEntitiesAsync(["Kelvin"], ct));
+        Assert.Equal(["doc1_1", SqliteGraphStore.UnsourcedChunkId], kelvin.SourceChunkIds);
+    }
+
+    [Fact]
+    public async Task ANewEntityWithoutSourcesIsNotMarked()
+    {
+        await using var store = new SqliteGraphStore(":memory:");
+        var ct = TestContext.Current.CancellationToken;
+
+        await store.AddEntitiesAsync([new GraphEntity("Kelvin", "Person", "Unsourced")], ct);
+
+        Assert.Empty(Assert.Single(await store.GetEntitiesAsync(["Kelvin"], ct)).SourceChunkIds);
     }
 
     [Fact]

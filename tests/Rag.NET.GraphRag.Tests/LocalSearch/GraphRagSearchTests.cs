@@ -356,7 +356,8 @@ public sealed partial class GraphRagSearchTests
                     embedder,
                     fixture.Model,
                     options,
-                    guards);
+                    guards,
+                    null);
 
             return fixture;
         }

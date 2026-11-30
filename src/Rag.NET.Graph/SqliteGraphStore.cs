@@ -313,24 +313,46 @@ public sealed class SqliteGraphStore : IGraphStore
             ? string.Join(",", entity.SourceChunkIds)
             : (object)DBNull.Value));
 
-        var merged = MergeChunkIds(ReadChunkIds(Fold(entity.Name)), entity.SourceChunkIds);
+        var stored = ReadChunkIds(Fold(entity.Name));
+        var unsourcedMerge = stored is not null && (stored.Count == 0 || entity.SourceChunkIds.Count == 0);
+        var merged = MergeChunkIds(stored ?? [], entity.SourceChunkIds);
+        if (unsourcedMerge && !merged.Contains(UnsourcedChunkId, StringComparer.Ordinal))
+        {
+            merged.Add(UnsourcedChunkId);
+        }
+
         cmd.Parameters.Add(new SqliteParameter("$mergedChunkIds", merged.Count > 0
             ? string.Join(",", merged)
             : (object)DBNull.Value));
         cmd.ExecuteNonQuery();
     }
 
+    /// <summary>
+    /// Marks a merged entity whose description holds text that no source chunk accounts for.
+    /// </summary>
+    /// <remarks>
+    /// Added when an entity with no source chunks is merged into an existing row, or a sourced one
+    /// into a row that has none: the description then holds text the listed chunks did not write.
+    /// It is not a chunk id and never resolves to one, so a reader that checks provenance, such as
+    /// GraphRAG's retrieval guards (#1111), cannot check the row and leaves it out, rather than
+    /// judging the unsourced text by the sources of the rest.
+    /// </remarks>
+    public const string UnsourcedChunkId = "unsourced";
+
     /// <summary>Reads the source chunk ids an entity row already holds.</summary>
     /// <param name="foldedName">The entity's key.</param>
-    /// <returns>The stored ids, or none when there is no row or no ids.</returns>
-    private List<string> ReadChunkIds(string foldedName)
+    /// <returns>The stored ids; empty when the row has none; <see langword="null"/> when there is no row.</returns>
+    private List<string>? ReadChunkIds(string foldedName)
     {
         using var cmd = _connection.CreateCommand();
         cmd.CommandText = "SELECT source_chunk_ids FROM entities WHERE name = $name";
         cmd.Parameters.Add(new SqliteParameter("$name", foldedName));
-        return cmd.ExecuteScalar() is string stored
-            ? [.. stored.Split(',', StringSplitOptions.RemoveEmptyEntries)]
-            : [];
+        return cmd.ExecuteScalar() switch
+        {
+            null => null,
+            string stored => [.. stored.Split(',', StringSplitOptions.RemoveEmptyEntries)],
+            _ => [],
+        };
     }
 
     /// <summary>Unions stored and new source chunk ids, keeping first-seen order and dropping repeats.</summary>

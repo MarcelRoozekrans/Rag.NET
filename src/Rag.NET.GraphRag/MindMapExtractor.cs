@@ -43,8 +43,28 @@ public sealed partial class MindMapExtractor
     /// Returns an empty root node on LLM or parse failure. A deliberate refusal
     /// (<see cref="CallRefusedException"/>) and cancellation propagate instead.
     /// </summary>
-    public async Task<MindMapNode> ExtractAsync(string text, string documentId, CancellationToken ct)
+    public Task<MindMapNode> ExtractAsync(string text, string documentId, CancellationToken ct) =>
+        ExtractAsync(text, documentId, [], ct);
+
+    /// <summary>
+    /// Extracts a mind-map tree from <paramref name="text"/>, recording the chunks it was read from
+    /// on every node and edge written to the graph store.
+    /// </summary>
+    /// <remarks>
+    /// Nodes written without source chunks cannot be checked by GraphRAG's retrieval guards, so
+    /// guarded readers leave them out, and a node merged into an existing entity marks that entity
+    /// as holding unsourced text (#1111). Ingestion passes the document's chunks.
+    /// </remarks>
+    /// <param name="text">The text to map.</param>
+    /// <param name="documentId">The document the text came from.</param>
+    /// <param name="sourceChunkIds">The chunks the text was assembled from, in <c>{DocumentId}_{ChunkIndex}</c> form.</param>
+    /// <param name="ct">Cancellation.</param>
+    /// <returns>The root node, or an empty root on a model or parse failure.</returns>
+    public async Task<MindMapNode> ExtractAsync(
+        string text, string documentId, IReadOnlyList<string> sourceChunkIds, CancellationToken ct)
     {
+        ArgumentNullException.ThrowIfNull(sourceChunkIds);
+
         var client = _options.ChatClient ?? _chatClient;
         var prompt = _options.Prompt
             .Replace("{text}", text, StringComparison.Ordinal)
@@ -78,16 +98,18 @@ public sealed partial class MindMapExtractor
             return EmptyRoot();
 
         if (_graphStore is not null)
-            await PersistAsync(root, parentName: null, documentId, ct).ConfigureAwait(false);
+            await PersistAsync(root, parentName: null, documentId, sourceChunkIds, ct).ConfigureAwait(false);
 
         return root;
     }
 
-    private async Task PersistAsync(MindMapNode node, string? parentName, string documentId, CancellationToken ct)
+    private async Task PersistAsync(
+        MindMapNode node, string? parentName, string documentId, IReadOnlyList<string> sourceChunkIds, CancellationToken ct)
     {
         var entity = new GraphEntity(node.Title, "mind_map_node", node.Summary)
         {
             SourceDocumentId = documentId,
+            SourceChunkIds = sourceChunkIds,
         };
         await _graphStore!.AddEntitiesAsync([entity], ct).ConfigureAwait(false);
 
@@ -96,12 +118,13 @@ public sealed partial class MindMapExtractor
             var rel = new GraphRelationship(parentName, node.Title, "has_subtopic", Weight: 1.0)
             {
                 SourceDocumentId = documentId,
+                SourceChunkIds = sourceChunkIds,
             };
             await _graphStore.AddRelationshipsAsync([rel], ct).ConfigureAwait(false);
         }
 
         foreach (var child in node.Children)
-            await PersistAsync(child, node.Title, documentId, ct).ConfigureAwait(false);
+            await PersistAsync(child, node.Title, documentId, sourceChunkIds, ct).ConfigureAwait(false);
     }
 
     private MindMapNode? TryParse(string? response)

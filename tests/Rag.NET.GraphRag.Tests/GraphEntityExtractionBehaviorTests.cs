@@ -386,7 +386,8 @@ public class GraphEntityExtractionBehaviorTests : IAsyncDisposable
         var relationshipSanitiser = new RedactingSanitiser("developed");
         var sut = new GraphEntityExtractionBehavior(
             _chatClient, _embedder, _graphStore, new GraphRagOptions { GleaningPasses = 0 },
-            [sanitiser, relationshipSanitiser]);
+            [sanitiser, relationshipSanitiser],
+            null);
         var ctx = CreateContext();
         ctx.Chunks[0] = ctx.Chunks[0] with
         {
@@ -408,6 +409,18 @@ public class GraphEntityExtractionBehaviorTests : IAsyncDisposable
 
         Assert.All(sanitiser.Seen, seen => Assert.Equal("external", seen.Metadata["trust_level"].ToString()));
         Assert.Contains(sanitiser.Seen, seen => string.Equals(seen.Text, "Tech company", StringComparison.Ordinal));
+    }
+
+    /// <remarks>
+    /// A positional <see langword="null"/> logger bound to this overload before the sanitiser
+    /// overload existed, and must still: the call compiling is the assertion.
+    /// </remarks>
+    [Fact]
+    public void APositionalNullLoggerStillBindsToTheOverloadWithoutSanitisers()
+    {
+        var sut = new GraphEntityExtractionBehavior(_chatClient, _embedder, _graphStore, new GraphRagOptions(), null);
+
+        Assert.Empty(sut.Sanitisers);
     }
 
     private static IngestionContext CreateContext()
