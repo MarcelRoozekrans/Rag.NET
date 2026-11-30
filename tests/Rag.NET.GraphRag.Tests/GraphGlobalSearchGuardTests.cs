@@ -222,6 +222,60 @@ public sealed class GraphGlobalSearchGuardTests : IAsyncDisposable
         Assert.Contains(_model.Prompts, p => p.Contains("Report two: [REDACTED]", StringComparison.Ordinal));
     }
 
+    /// <remarks>
+    /// Each source is presented with its own document and index, so a guard keyed on the document
+    /// applies even when two sources carry identical metadata.
+    /// </remarks>
+    [Fact]
+    public async Task AGuardKeyedOnASourcesDocumentApplies()
+    {
+        await SeedAsync();
+        var ct = TestContext.Current.CancellationToken;
+        await _graph.AddEntitiesAsync(
+            [new GraphEntity("CHARLIE", "Thing", "charlie") { SourceChunkIds = ["special_0"] }], ct);
+        await _documents.StoreAsync([Article("special", 0, "charlie again")], ct);
+        var sut = Create([new MappingGuard(chunk => string.Equals(chunk.DocumentId.Value, "special", StringComparison.Ordinal)
+            ? chunk.Text.Replace("charlie", "[REDACTED]", StringComparison.Ordinal)
+            : chunk.Text)]);
+
+        await sut.HandleAsync(Context(), ct, NoResults);
+
+        Assert.Contains(_model.Prompts, p => p.Contains("Report two: [REDACTED]", StringComparison.Ordinal));
+    }
+
+    /// <remarks>
+    /// Drops are decided on the original text under every source. One source's guard redacting a
+    /// word must not hide that word from another source's guard that drops text containing it,
+    /// whichever source comes first.
+    /// </remarks>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ADropUnderAnySourceDoesNotDependOnSourceOrder(bool redactorFirst)
+    {
+        await SeedAsync();
+        var ct = TestContext.Current.CancellationToken;
+        await _graph.AddEntitiesAsync(
+        [
+            new GraphEntity("CHARLIE", "Thing", "charlie")
+            {
+                SourceChunkIds = redactorFirst ? ["redactor_0", "dropper_0"] : ["dropper_0", "redactor_0"],
+            },
+        ], ct);
+        await _documents.StoreAsync([Article("redactor", 0, "charlie a"), Article("dropper", 0, "charlie b")], ct);
+        var sut = Create([new MappingGuard(chunk => chunk.DocumentId.Value switch
+        {
+            "redactor" => chunk.Text.Replace("charlie", "[REDACTED]", StringComparison.Ordinal),
+            "dropper" when chunk.Text.Contains("Report", StringComparison.Ordinal)
+                && chunk.Text.Contains("charlie", StringComparison.Ordinal) => null,
+            _ => chunk.Text,
+        })]);
+
+        await sut.HandleAsync(Context(), ct, NoResults);
+
+        Assert.DoesNotContain(_model.Prompts, p => p.Contains("Report two", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task WithAGuardAndNoKeyedReadNoReportReachesTheModel()
     {

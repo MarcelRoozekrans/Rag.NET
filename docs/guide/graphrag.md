@@ -500,9 +500,10 @@ for.
 **Redaction reaches graph text.** A guard that redacts rather than drops, such as the regex guard,
 runs over entity and relationship descriptions, community reports and source chunks, and the
 redacted copy is what the prompt holds. Text written from several sources is inspected under each
-distinct source metadata in turn, so a guard that redacts by metadata applies every source's policy. A
-community report is also inspected as the report chunk it is stored as, so a guard keyed on its
-`graph_type` still applies to it.
+source in turn, presented as that source's own chunk, so a guard keyed on its document, index or
+metadata applies. Whether the text is dropped is decided on the original text under every source,
+so it does not depend on source order. A community report is also inspected as the report chunk it
+is stored as, so a guard keyed on its `graph_type` still applies to it.
 
 **Sanitising at ingestion.** Entity and relationship descriptions are sanitised straight after
 extraction, with their source chunk's metadata. Community reports are sanitised straight after they

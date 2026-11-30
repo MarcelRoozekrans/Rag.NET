@@ -95,113 +95,74 @@ internal sealed partial class GraphContextGuard
         return new CheckedSources(read, permitted);
     }
 
-    /// <summary>Runs every guard over graph-written text, under each of its sources' metadata.</summary>
+    /// <summary>Runs every guard over graph-written text, once under each of its sources.</summary>
     /// <remarks>
     /// <para>
-    /// A text written from several sources is inspected once per distinct metadata among them, as
-    /// a chunk carrying that source's metadata and document, so a guard keyed on metadata applies
-    /// each source's policy. The inspections chain: each one sees the text the previous one left,
-    /// so every redaction any source requires is kept, and a drop under any source hides the item.
-    /// Sources sharing metadata are inspected once, which keeps a document's many chunks to one pass.
+    /// Each inspection presents the text as one source chunk, with that chunk's own document, index
+    /// and metadata, so a guard keyed on any of them applies that source's policy. Every source is
+    /// inspected on its own, with none skipped as a repeat.
     /// </para>
     /// <para>
-    /// Access was already decided by <see cref="CheckSourcesAsync"/>; this decides what of the text
-    /// survives. Each pass is one guard run over every text that still has a source left to apply.
+    /// <b>Drops are decided on the original text,</b> under every source, so whether an item is
+    /// dropped does not depend on the order of its sources or on what another source's guard
+    /// already redacted. <b>Redactions then chain,</b> source by source, so every redaction any
+    /// source requires is kept. A guard that drops the text in either pass hides the item.
+    /// </para>
+    /// <para>
+    /// One guard run per source per pass, each over a single chunk. Guards are synchronous and run
+    /// in memory, and a single-chunk call is the only way to keep each source's own identity.
     /// </para>
     /// </remarks>
     /// <param name="texts">Each text with the sources it was written from; every list is non-empty.</param>
     /// <returns>Per input, the text as the guards left it, or <see langword="null"/> when dropped.</returns>
     private string?[] InspectTexts(IReadOnlyList<(string Text, IReadOnlyList<TextChunk> Sources)> texts)
     {
-        var current = new string?[texts.Count];
-        var presentations = new List<TextChunk>[texts.Count];
-        var passes = 0;
+        var inspected = new string?[texts.Count];
         for (var i = 0; i < texts.Count; i++)
         {
-            current[i] = texts[i].Text;
-            presentations[i] = DistinctByMetadata(texts[i].Sources);
-            passes = Math.Max(passes, presentations[i].Count);
+            var (text, sources) = texts[i];
+            if (!SurvivesEverySource(sources, text))
+            {
+                continue;
+            }
+
+            string? current = text;
+            for (var k = 0; k < sources.Count && current is not null; k++)
+            {
+                current = Present(sources[k], current);
+            }
+
+            inspected[i] = current;
         }
 
-        for (var pass = 0; pass < passes; pass++)
-        {
-            var results = new List<SearchResult>();
-            var inPass = new List<int>();
-            for (var i = 0; i < texts.Count; i++)
-            {
-                if (current[i] is { } text && pass < presentations[i].Count)
-                {
-                    // The position in this pass is the identity: guards return copies, so a
-                    // reference cannot be used, and a dropped text shifts every later position.
-                    results.Add(new SearchResult
-                    {
-                        Chunk = presentations[i][pass] with { Text = text, ChunkIndex = inPass.Count },
-                        Score = 1.0,
-                    });
-                    inPass.Add(i);
-                }
-            }
-
-            var survived = new string?[inPass.Count];
-            foreach (var survivor in Run(results))
-            {
-                var position = survivor.Chunk.ChunkIndex;
-                if (position >= 0 && position < survived.Length)
-                {
-                    survived[position] = survivor.Chunk.Text;
-                }
-            }
-
-            for (var k = 0; k < inPass.Count; k++)
-            {
-                current[inPass[k]] = survived[k];
-            }
-        }
-
-        return current;
+        return inspected;
     }
 
-    /// <summary>Keeps one source per distinct metadata, in first-seen order.</summary>
-    /// <remarks>
-    /// Compared key by key with typed <see cref="MetadataValue"/> equality, so the number 3 and the
-    /// string "3" are different metadata, as they are to a guard.
-    /// </remarks>
-    /// <param name="sources">Sources of one text.</param>
-    /// <returns>The sources to present the text as.</returns>
-    private static List<TextChunk> DistinctByMetadata(IReadOnlyList<TextChunk> sources)
+    /// <summary>Whether no guard drops the original text under any of its sources.</summary>
+    /// <param name="sources">The text's sources.</param>
+    /// <param name="text">The original text.</param>
+    /// <returns><see langword="true"/> when every inspection kept it.</returns>
+    private bool SurvivesEverySource(IReadOnlyList<TextChunk> sources, string text)
     {
-        var distinct = new List<TextChunk>();
-        foreach (var source in sources)
+        for (var k = 0; k < sources.Count; k++)
         {
-            if (!distinct.Exists(kept => SameMetadata(kept.Metadata, source.Metadata)))
-            {
-                distinct.Add(source);
-            }
-        }
-
-        return distinct;
-    }
-
-    /// <summary>Whether two metadata dictionaries hold the same keys with equal typed values.</summary>
-    /// <param name="left">One dictionary.</param>
-    /// <param name="right">The other.</param>
-    /// <returns><see langword="true"/> when they are equal.</returns>
-    private static bool SameMetadata(IDictionary<string, MetadataValue> left, IDictionary<string, MetadataValue> right)
-    {
-        if (left.Count != right.Count)
-        {
-            return false;
-        }
-
-        foreach (var (key, value) in left)
-        {
-            if (!right.TryGetValue(key, out var other) || !value.Equals(other))
+            if (Present(sources[k], text) is null)
             {
                 return false;
             }
         }
 
         return true;
+    }
+
+    /// <summary>Runs every guard over one text presented as one source chunk.</summary>
+    /// <param name="source">The source the text is presented as.</param>
+    /// <param name="text">The text.</param>
+    /// <returns>The text as the guards left it, or <see langword="null"/> when a guard dropped it.</returns>
+    private string? Present(TextChunk source, string text)
+    {
+        var survivors = Run([new SearchResult { Chunk = source with { Text = text }, Score = 1.0 }]);
+        return survivors.Count > 0 ? survivors[0].Chunk.Text : null;
     }
 
     /// <summary>Keeps the items whose sources the guards permit, with their text as the guards left it.</summary>
