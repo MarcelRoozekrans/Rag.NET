@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.0.3](https://github.com/MarcelRoozekrans/Rag.NET/compare/v2.0.2...v2.0.3) (2026-11-29)
+
+
+### Bug Fixes
+
+* **deps:** take Npgsql 11 on net11.0 only, and guard the net10.0 runtime line ([b6ee975](https://github.com/MarcelRoozekrans/Rag.NET/commit/b6ee975923e4e47fccc625d111b8f086934e6a64))
+* **ingestion:** stop extracted metadata overriding host and reserved keys ([6e1a991](https://github.com/MarcelRoozekrans/Rag.NET/commit/6e1a99106fae01009555b2958597fff63869644f))
+
 ## [2.0.2](https://github.com/MarcelRoozekrans/Rag.NET/compare/v2.0.1...v2.0.2) (2026-11-29)
 
 
