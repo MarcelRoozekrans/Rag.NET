@@ -34,6 +34,11 @@ public sealed class PipelineIngestor : IIngestor
     /// assembly cannot reference, so before this it was simply never told about deletions.
     /// </remarks>
     [Inject] public IEnumerable<IDocumentScopedStore> DocumentScopedStores { get; set; } = [];
+
+    /// <summary>
+    /// Told about a delete after the document-scoped stores, and never on ingest (#1112).
+    /// </summary>
+    [Inject] public IEnumerable<IDocumentDeletionHook> DeletionHooks { get; set; } = [];
     [Inject(Required = false)] public ILogger<PipelineIngestor>? Logger { get; set; }
 
 
@@ -120,6 +125,12 @@ public sealed class PipelineIngestor : IIngestor
         // the next corpus build turned them into a searchable summary carrying no document id.
         foreach (var store in DocumentScopedStores)
             await store.RemoveDocumentAsync(documentId, cancellationToken).ConfigureAwait(false);
+
+        // Stores that handle re-ingest themselves and hear about deletes only. GraphRAG's graph is
+        // one: it is written before StorageBehavior purges the scoped stores, so a scoped store
+        // would delete it on every ingest.
+        foreach (var hook in DeletionHooks)
+            await hook.OnDocumentDeletedAsync(documentId, cancellationToken).ConfigureAwait(false);
     }
 
     private Result<IngestionResult, RagError>? ValidateRequest(

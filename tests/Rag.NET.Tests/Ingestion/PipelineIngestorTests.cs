@@ -20,7 +20,8 @@ public class PipelineIngestorTests
         IRagDataManager? dataManager = null,
         IEmbeddingVersionStore? versionStore = null,
         IEnumerable<IDocumentScopedStore>? documentScopedStores = null,
-        Pipeline<IngestionContext, IngestionResult>? pipeline = null) =>
+        Pipeline<IngestionContext, IngestionResult>? pipeline = null,
+        IEnumerable<IDocumentDeletionHook>? deletionHooks = null) =>
         new()
         {
             Pipeline = pipeline ?? new Pipeline<IngestionContext, IngestionResult>(
@@ -33,6 +34,7 @@ public class PipelineIngestorTests
             DataManager = dataManager,
             VersionStore = versionStore,
             DocumentScopedStores = documentScopedStores ?? [],
+            DeletionHooks = deletionHooks ?? [],
         };
 
     [Fact]
@@ -106,6 +108,40 @@ public class PipelineIngestorTests
 
         await first.Received(1).RemoveDocumentAsync("doc-1", ct);
         await second.Received(1).RemoveDocumentAsync("doc-1", ct);
+    }
+
+    /// <remarks>
+    /// A deletion hook hears about a delete and nothing else (#1112). GraphRAG uses it for data an
+    /// ingest writes after StorageBehavior has purged the document-scoped stores, which a scoped
+    /// store would have deleted again straight after it was written.
+    /// </remarks>
+    [Fact]
+    public async Task DeleteAsync_CallsEveryDeletionHook()
+    {
+        var first = Substitute.For<IDocumentDeletionHook>();
+        var second = Substitute.For<IDocumentDeletionHook>();
+        var sut = CreateSut(deletionHooks: [first, second]);
+        var ct = TestContext.Current.CancellationToken;
+
+        await sut.DeleteAsync("doc-1", ct);
+
+        await first.Received(1).OnDocumentDeletedAsync("doc-1", ct);
+        await second.Received(1).OnDocumentDeletedAsync("doc-1", ct);
+    }
+
+    [Fact]
+    public async Task IngestAsync_DoesNotCallDeletionHooks()
+    {
+        var hook = Substitute.For<IDocumentDeletionHook>();
+        var sut = CreateSut(deletionHooks: [hook]);
+        var metadata = new DocumentMetadata { DocumentId = new DocumentId("doc-1"), FileName = "test.txt", ContentType = "text/plain" };
+        using var stream = new MemoryStream("hello"u8.ToArray());
+
+        _ = await sut.IngestAsync(
+            stream, metadata, new IngestionOptions { Overwrite = true },
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        await hook.DidNotReceiveWithAnyArgs().OnDocumentDeletedAsync(default!, TestContext.Current.CancellationToken);
     }
 
     /// <summary>None registered is the ordinary case, not a missing dependency.</summary>
