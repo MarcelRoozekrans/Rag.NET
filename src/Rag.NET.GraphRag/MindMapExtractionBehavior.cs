@@ -19,7 +19,15 @@ public sealed class MindMapExtractionBehavior(MindMapExtractor extractor, MindMa
         {
             var fullText = string.Join("\n\n", ctx.Chunks.Select(c => c.Text));
             var documentId = ctx.Metadata.DocumentId.ToString();
-            await extractor.ExtractAsync(fullText, documentId, ct).ConfigureAwait(false);
+            // The whole document's chunks are the map's sources: it is written from all of them, and
+            // GraphRAG's retrieval guards judge its nodes by them (#1111).
+            var sourceChunkIds = new List<string>(ctx.Chunks.Count);
+            foreach (var chunk in ctx.Chunks)
+            {
+                sourceChunkIds.Add(GraphChunkId.Format(chunk));
+            }
+
+            await extractor.ExtractAsync(fullText, documentId, sourceChunkIds, ct).ConfigureAwait(false);
         }
 
         return await next(ctx, ct).ConfigureAwait(false);

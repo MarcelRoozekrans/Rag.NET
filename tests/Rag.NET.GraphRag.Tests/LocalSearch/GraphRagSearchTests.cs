@@ -25,7 +25,7 @@ namespace Rag.NET.GraphRag.Tests.LocalSearch;
 /// a substitute that returns whatever it was told to returns those failures unchanged.
 /// </para>
 /// </remarks>
-public sealed class GraphRagSearchTests
+public sealed partial class GraphRagSearchTests
 {
     [Fact]
     public async Task ASelectedEntityBringsItsRelationshipsReportAndSourceChunks()
@@ -300,11 +300,18 @@ public sealed class GraphRagSearchTests
         /// <param name="documentStore">Override for the document store, to test capability absence.</param>
         /// <param name="emptyGraph">Whether to seed nothing, so nothing can be selected.</param>
         /// <param name="configure">Adjusts the local search options.</param>
+        /// <param name="guards">
+        /// Retrieval guards to construct the search with; <see langword="null"/> uses the constructor
+        /// that takes none.
+        /// </param>
+        /// <param name="seedExtra">Writes extra graph rows after the standard seed.</param>
         /// <returns>The fixture.</returns>
         public static async Task<Fixture> CreateAsync(
             IVectorStore? documentStore = null,
             bool emptyGraph = false,
-            Action<LocalSearchContextOptions>? configure = null)
+            Action<LocalSearchContextOptions>? configure = null,
+            IReadOnlyList<IRetrievalGuard>? guards = null,
+            Func<SqliteGraphStore, CancellationToken, Task>? seedExtra = null)
         {
             var ct = TestContext.Current.CancellationToken;
             var fixture = new Fixture
@@ -329,13 +336,28 @@ public sealed class GraphRagSearchTests
             var options = new LocalSearchContextOptions();
             configure?.Invoke(options);
 
-            fixture.Search = new GraphRagSearch(
-                fixture._graph,
-                new GraphChunkStore(fixture._chunks),
-                fixture._documents,
-                embedder,
-                fixture.Model,
-                options);
+            if (seedExtra is not null)
+            {
+                await seedExtra(fixture._graph, ct);
+            }
+
+            fixture.Search = guards is null
+                ? new GraphRagSearch(
+                    fixture._graph,
+                    new GraphChunkStore(fixture._chunks),
+                    fixture._documents,
+                    embedder,
+                    fixture.Model,
+                    options)
+                : new GraphRagSearch(
+                    fixture._graph,
+                    new GraphChunkStore(fixture._chunks),
+                    fixture._documents,
+                    embedder,
+                    fixture.Model,
+                    options,
+                    guards,
+                    null);
 
             return fixture;
         }

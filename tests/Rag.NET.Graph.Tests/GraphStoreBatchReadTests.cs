@@ -90,6 +90,119 @@ public sealed class GraphStoreBatchReadTests
     /// Degree counts relationships at <i>either</i> endpoint. Ångström has two, Kelvin two (one of
     /// them shared with Ångström), and an entity with none reports 0 rather than being omitted.
     /// </remarks>
+    /// <remarks>
+    /// #1111: a merge appends the new description, so the row must keep every chunk whose text it
+    /// holds. Replacing the ids let a description written partly from a restricted chunk be judged
+    /// by the later, permitted chunk alone.
+    /// </remarks>
+    [Fact]
+    public async Task AMergedEntityKeepsTheSourceChunksOfEveryExtraction()
+    {
+        await using var store = await SeedAsync();
+        var ct = TestContext.Current.CancellationToken;
+
+        await store.AddEntitiesAsync(
+            [new GraphEntity("KELVIN", "Person", "Defined absolute zero") { SourceChunkIds = ["doc2_4", "doc1_1"] }], ct);
+        await store.AddEntitiesAsync([new GraphEntity("Kelvin", "Person", "No provenance")], ct);
+
+        var kelvin = Assert.Single(await store.GetEntitiesAsync(["Kelvin"], ct));
+        // The unsourced merge keeps the ids and adds the marker; see AMergeOfUnsourcedTextMarksTheEntity.
+        Assert.Equal(["doc1_1", "doc2_4", SqliteGraphStore.UnsourcedChunkId], kelvin.SourceChunkIds);
+    }
+
+    /// <remarks>
+    /// #1111: text merged in without sources, or a row without sources merged with sourced text,
+    /// leaves a description the listed chunks did not write. The row is marked, so a reader that
+    /// checks provenance cannot judge it by the sourced part alone. Both merge orders are covered.
+    /// </remarks>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AMergeOfUnsourcedTextMarksTheEntity(bool sourcedFirst)
+    {
+        await using var store = new SqliteGraphStore(":memory:");
+        var ct = TestContext.Current.CancellationToken;
+        var sourced = new GraphEntity("Kelvin", "Person", "Sourced") { SourceChunkIds = ["doc1_1"] };
+        var unsourced = new GraphEntity("Kelvin", "mind_map_node", "Unsourced");
+
+        await store.AddEntitiesAsync([sourcedFirst ? sourced : unsourced], ct);
+        await store.AddEntitiesAsync([sourcedFirst ? unsourced : sourced], ct);
+
+        var kelvin = Assert.Single(await store.GetEntitiesAsync(["Kelvin"], ct));
+        Assert.Equal(["doc1_1", SqliteGraphStore.UnsourcedChunkId], kelvin.SourceChunkIds);
+    }
+
+    [Fact]
+    public async Task ANewEntityWithoutSourcesIsNotMarked()
+    {
+        await using var store = new SqliteGraphStore(":memory:");
+        var ct = TestContext.Current.CancellationToken;
+
+        await store.AddEntitiesAsync([new GraphEntity("Kelvin", "Person", "Unsourced")], ct);
+
+        Assert.Empty(Assert.Single(await store.GetEntitiesAsync(["Kelvin"], ct)).SourceChunkIds);
+    }
+
+    /// <remarks>
+    /// #1111: a document id may contain a comma. Stored comma-joined, <c>public_0,secret_0</c> read
+    /// back as two ids naming other documents, and the guard checked those instead.
+    /// </remarks>
+    [Fact]
+    public async Task ASourceChunkIdContainingACommaRoundTripsWhole()
+    {
+        await using var store = new SqliteGraphStore(":memory:");
+        var ct = TestContext.Current.CancellationToken;
+
+        await store.AddEntitiesAsync(
+            [new GraphEntity("Kelvin", "Person", "Text") { SourceChunkIds = ["public_0,secret_0"] }], ct);
+        await store.AddRelationshipsAsync(
+            [new GraphRelationship("Kelvin", "Ångström", "met") { SourceChunkIds = ["public_0,secret_0"] }], ct);
+
+        Assert.Equal(["public_0,secret_0"], Assert.Single(await store.GetEntitiesAsync(["Kelvin"], ct)).SourceChunkIds);
+        Assert.Equal(["public_0,secret_0"], Assert.Single(await store.GetRelationshipsAsync(["Kelvin"], ct)).SourceChunkIds);
+    }
+
+    /// <remarks>
+    /// Rows written before #1111 hold a comma-joined list, and must still read, including one whose
+    /// first document id starts with <c>[</c>: parsing that as JSON threw during the startup
+    /// migration and stopped the store from opening.
+    /// </remarks>
+    [Theory]
+    [InlineData("doc1_0,doc2_3", new[] { "doc1_0", "doc2_3" })]
+    [InlineData("[notes_0,doc2_3", new[] { "[notes_0", "doc2_3" })]
+    [InlineData("[notes]_0", new[] { "[notes]_0" })]
+    public async Task ARowWrittenInTheOldCommaJoinedFormStillReads(string stored, string[] expected)
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"graph-{Guid.NewGuid():N}.db");
+        var ct = TestContext.Current.CancellationToken;
+        try
+        {
+            await using (var store = new SqliteGraphStore(path))
+            {
+                await store.AddEntitiesAsync([new GraphEntity("Kelvin", "Person", "Text") { SourceChunkIds = ["x_0"] }], ct);
+            }
+
+            using (var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={path};Pooling=False"))
+            {
+                connection.Open();
+                using var cmd = connection.CreateCommand();
+                cmd.CommandText = "UPDATE entities SET source_chunk_ids = $ids";
+                cmd.Parameters.AddWithValue("$ids", stored);
+                cmd.ExecuteNonQuery();
+            }
+
+            await using (var store = new SqliteGraphStore(path))
+            {
+                Assert.Equal(expected, Assert.Single(await store.GetEntitiesAsync(["Kelvin"], ct)).SourceChunkIds);
+            }
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            File.Delete(path);
+        }
+    }
+
     [Fact]
     public async Task DegreeCountsBothEndpointsAndReportsZeroRatherThanNothing()
     {
@@ -167,6 +280,24 @@ public sealed class GraphStoreBatchReadTests
         Assert.Empty(await store.GetRelationshipsAsync([], ct));
         Assert.Empty(await store.GetCommunitiesForEntitiesAsync([], ct));
         Assert.Empty(await store.GetDegreesAsync([], ct));
+        Assert.Empty(await store.GetCommunitiesAsync([], ct));
+    }
+
+    /// <remarks>
+    /// Global search checks a report chunk by its community id (#1111), so the read has to return
+    /// the members as well as the report, and skip an id the store no longer holds.
+    /// </remarks>
+    [Fact]
+    public async Task CommunitiesComeBackByIdWithTheirMembers()
+    {
+        await using var store = await SeedAsync();
+
+        var found = await store.GetCommunitiesAsync([1, 99], TestContext.Current.CancellationToken);
+
+        var community = Assert.Single(found);
+        Assert.Equal(1, community.Id);
+        Assert.Equal("Nineteenth-century physicists", community.ReportSummary);
+        Assert.Equal(2, community.MemberEntities.Count);
     }
 
     /// <remarks>
@@ -201,6 +332,34 @@ public sealed class GraphStoreBatchReadTests
         Assert.Equal(
             (await store.GetCommunitiesForEntitiesAsync(names, ct)).Select(c => c.Id).Order(),
             (await viaDefaults.GetCommunitiesForEntitiesAsync(names, ct)).Select(c => c.Id).Order());
+
+        int[] ids = [1, 2, 99];
+        Assert.Equal(
+            (await store.GetCommunitiesAsync(ids, ct)).Select(c => (c.Id, c.ReportSummary, c.MemberEntities.Count)).Order(),
+            (await viaDefaults.GetCommunitiesAsync(ids, ct)).Select(c => (c.Id, c.ReportSummary, c.MemberEntities.Count)).Order());
+    }
+
+    /// <remarks>
+    /// #1111: two relationships with the same endpoints and description from different chunks are
+    /// two relationships. The default batch read collapsed them, so the access check saw only one
+    /// set of source chunks; it now agrees with the SQLite read, which returns every row.
+    /// </remarks>
+    [Fact]
+    public async Task TheDefaultBatchReadKeepsRelationshipsThatDifferOnlyInProvenance()
+    {
+        await using var store = await SeedAsync();
+        var ct = TestContext.Current.CancellationToken;
+        await store.AddRelationshipsAsync(
+            [new GraphRelationship("Ångström", "Kelvin", "corresponded with") { SourceChunkIds = ["doc9_0"] }], ct);
+
+        IGraphStore viaDefaults = new DefaultShim(store);
+        var found = await viaDefaults.GetRelationshipsAsync(["Ångström", "Kelvin"], ct);
+
+        var provenance = found
+            .Where(r => string.Equals(r.Description, "corresponded with", StringComparison.Ordinal))
+            .Select(r => string.Join(",", r.SourceChunkIds))
+            .Order(StringComparer.Ordinal);
+        Assert.Equal(["doc1_0", "doc9_0"], provenance, StringComparer.Ordinal);
     }
 
     /// <summary>

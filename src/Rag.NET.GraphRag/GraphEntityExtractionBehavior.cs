@@ -3,6 +3,7 @@ using System.Text.Json;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Rag.NET.Abstractions;
 using Rag.NET.Graph;
 using Rag.NET.Ingestion;
 using Rag.NET.Models;
@@ -40,21 +41,64 @@ public sealed partial class GraphEntityExtractionBehavior : IIngestionBehavior
     private readonly IEmbeddingGenerator<string, Embedding<float>> _embedder;
     private readonly IGraphStore _graphStore;
     private readonly GraphRagOptions _options;
+    private readonly IChunkSanitiser[] _sanitisers;
     private readonly ILogger _logger;
 
+    /// <summary>Creates the behaviour, sanitising no extracted descriptions.</summary>
+    /// <remarks>
+    /// Kept for callers that construct the behaviour by hand. <c>UseGraphRag</c> uses the overload
+    /// that takes the registered sanitisers.
+    /// </remarks>
+    /// <param name="chatClient">Extracts entities and relationships.</param>
+    /// <param name="embedder">Embeds the extracted descriptions.</param>
+    /// <param name="graphStore">Where entities and relationships are written.</param>
+    /// <param name="options">Extraction settings.</param>
+    /// <param name="logger">Optional; absent means no diagnostics, not a failure.</param>
     public GraphEntityExtractionBehavior(
         IChatClient chatClient,
         IEmbeddingGenerator<string, Embedding<float>> embedder,
         IGraphStore graphStore,
         GraphRagOptions options,
         ILogger<GraphEntityExtractionBehavior>? logger = null)
+        : this(chatClient, embedder, graphStore, options, Array.Empty<IChunkSanitiser>(), logger)
     {
+    }
+
+    /// <summary>Creates the behaviour, sanitising every extracted description.</summary>
+    /// <remarks>
+    /// Descriptions are model output written from document text, so an injection in a document can
+    /// survive into them, and from there into report and answer prompts (#1111). Each one goes
+    /// through the sanitisers, with its source chunk's metadata, before it is stored or embedded.
+    /// </remarks>
+    /// <param name="chatClient">Extracts entities and relationships.</param>
+    /// <param name="embedder">Embeds the extracted descriptions.</param>
+    /// <param name="graphStore">Where entities and relationships are written.</param>
+    /// <param name="options">Extraction settings.</param>
+    /// <param name="sanitisers">The chunk sanitisers, in the order they run.</param>
+    /// <param name="logger">
+    /// <see langword="null"/> means no diagnostics, not a failure. Required rather than defaulted, so
+    /// a positional <see langword="null"/> logger passed to the overload without sanitisers still binds to it.
+    /// </param>
+    public GraphEntityExtractionBehavior(
+        IChatClient chatClient,
+        IEmbeddingGenerator<string, Embedding<float>> embedder,
+        IGraphStore graphStore,
+        GraphRagOptions options,
+        IEnumerable<IChunkSanitiser> sanitisers,
+        ILogger<GraphEntityExtractionBehavior>? logger)
+    {
+        ArgumentNullException.ThrowIfNull(sanitisers);
+
         _chatClient = chatClient;
         _embedder = embedder;
         _graphStore = graphStore;
         _options = options;
+        _sanitisers = [.. sanitisers];
         _logger = (ILogger?)logger ?? NullLogger.Instance;
     }
+
+    /// <summary>The sanitisers extracted descriptions go through; empty when none.</summary>
+    internal IReadOnlyList<IChunkSanitiser> Sanitisers => _sanitisers;
 
     public async ValueTask<IngestionResult> HandleAsync(
         IngestionContext ctx,
@@ -116,6 +160,19 @@ public sealed partial class GraphEntityExtractionBehavior : IIngestionBehavior
         var graphEntities = ConvertEntities(entities, documentId, chunkId);
         var graphRelationships = ConvertRelationships(relationships, _options, documentId, weights, chunkId);
 
+        if (_sanitisers.Length > 0)
+        {
+            var metadata = (IReadOnlyDictionary<string, MetadataValue>)chunk.Metadata;
+            for (var i = 0; i < graphEntities.Count; i++)
+                graphEntities[i] = graphEntities[i] with { Description = Sanitise(graphEntities[i].Description, metadata) };
+            for (var i = 0; i < graphRelationships.Count; i++)
+                graphRelationships[i] = graphRelationships[i] with { Description = Sanitise(graphRelationships[i].Description, metadata) };
+
+            // RelationshipTypes promises that only listed descriptions are stored. A sanitiser can
+            // rewrite a listed one, so the filter runs again on what the sanitisers left.
+            graphRelationships.RemoveAll(r => !IsAllowedType(_options.RelationshipTypes, r.Description));
+        }
+
         if (graphEntities.Count > 0)
         {
             await _graphStore.AddEntitiesAsync(graphEntities, ct).ConfigureAwait(false);
@@ -127,6 +184,14 @@ public sealed partial class GraphEntityExtractionBehavior : IIngestionBehavior
             await _graphStore.AddRelationshipsAsync(graphRelationships, ct).ConfigureAwait(false);
             allRelationships.AddRange(graphRelationships);
         }
+    }
+
+    /// <summary>Runs one model-written description through every sanitiser, in order.</summary>
+    private string Sanitise(string text, IReadOnlyDictionary<string, MetadataValue> metadata)
+    {
+        foreach (var sanitiser in _sanitisers)
+            text = sanitiser.Sanitise(text, metadata);
+        return text;
     }
 
     /// <summary>

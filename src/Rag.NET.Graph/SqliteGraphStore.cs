@@ -219,7 +219,7 @@ public sealed class SqliteGraphStore : IGraphStore
                 SourceDocumentId = reader.IsDBNull(5) ? null : reader.GetString(5),
                 SourceChunkIds = reader.IsDBNull(6) || string.IsNullOrEmpty(reader.GetString(6))
                     ? []
-                    : reader.GetString(6).Split(',', StringSplitOptions.RemoveEmptyEntries),
+                    : ParseChunkIds(reader.GetString(6)),
             });
         }
 
@@ -297,7 +297,7 @@ public sealed class SqliteGraphStore : IGraphStore
                 description = entities.description || char(10) || $description,
                 page_rank = $pageRank,
                 source_document_id = COALESCE($sourceDocumentId, entities.source_document_id),
-                source_chunk_ids = COALESCE($sourceChunkIds, entities.source_chunk_ids)
+                source_chunk_ids = $mergedChunkIds
             """;
 
         // The key is folded; the caller's spelling is kept for display. First spelling wins on merge
@@ -310,9 +310,150 @@ public sealed class SqliteGraphStore : IGraphStore
         cmd.Parameters.Add(new SqliteParameter("$pageRank", SqliteType.Real) { Value = entity.PageRankScore });
         cmd.Parameters.Add(new SqliteParameter("$sourceDocumentId", entity.SourceDocumentId ?? (object)DBNull.Value));
         cmd.Parameters.Add(new SqliteParameter("$sourceChunkIds", entity.SourceChunkIds.Count > 0
-            ? string.Join(",", entity.SourceChunkIds)
+            ? FormatChunkIds(entity.SourceChunkIds)
+            : (object)DBNull.Value));
+
+        var stored = ReadChunkIds(Fold(entity.Name));
+        var unsourcedMerge = stored is not null && (stored.Count == 0 || entity.SourceChunkIds.Count == 0);
+        var merged = MergeChunkIds(stored ?? [], entity.SourceChunkIds);
+        if (unsourcedMerge && !merged.Contains(UnsourcedChunkId, StringComparer.Ordinal))
+        {
+            merged.Add(UnsourcedChunkId);
+        }
+
+        cmd.Parameters.Add(new SqliteParameter("$mergedChunkIds", merged.Count > 0
+            ? FormatChunkIds(merged)
             : (object)DBNull.Value));
         cmd.ExecuteNonQuery();
+    }
+
+    /// <summary>
+    /// Marks a merged entity whose description holds text that no source chunk accounts for.
+    /// </summary>
+    /// <remarks>
+    /// Added when an entity with no source chunks is merged into an existing row, or a sourced one
+    /// into a row that has none: the description then holds text the listed chunks did not write.
+    /// It is not a chunk id and never resolves to one, so a reader that checks provenance, such as
+    /// GraphRAG's retrieval guards (#1111), cannot check the row and leaves it out, rather than
+    /// judging the unsourced text by the sources of the rest.
+    /// </remarks>
+    public const string UnsourcedChunkId = "unsourced";
+
+    /// <summary>Reads the source chunk ids an entity row already holds.</summary>
+    /// <param name="foldedName">The entity's key.</param>
+    /// <returns>The stored ids; empty when the row has none; <see langword="null"/> when there is no row.</returns>
+    private List<string>? ReadChunkIds(string foldedName)
+    {
+        using var cmd = _connection.CreateCommand();
+        cmd.CommandText = "SELECT source_chunk_ids FROM entities WHERE name = $name";
+        cmd.Parameters.Add(new SqliteParameter("$name", foldedName));
+        return cmd.ExecuteScalar() switch
+        {
+            null => null,
+            string stored => [.. ParseChunkIds(stored)],
+            _ => [],
+        };
+    }
+
+    /// <summary>Writes source chunk ids as a JSON array of strings.</summary>
+    /// <remarks>
+    /// A JSON array rather than a comma-joined list, which the store wrote until #1111. A document id
+    /// may contain a comma, so <c>public_0,secret_0</c> read back as two ids naming other documents,
+    /// and GraphRAG's retrieval guards checked those instead of the real source.
+    /// </remarks>
+    /// <param name="ids">The ids.</param>
+    /// <returns>The stored form.</returns>
+    private static string FormatChunkIds(IReadOnlyList<string> ids)
+    {
+        var buffer = new System.Buffers.ArrayBufferWriter<byte>();
+        using (var writer = new System.Text.Json.Utf8JsonWriter(buffer))
+        {
+            writer.WriteStartArray();
+            foreach (var id in ids)
+            {
+                writer.WriteStringValue(id);
+            }
+
+            writer.WriteEndArray();
+        }
+
+        return System.Text.Encoding.UTF8.GetString(buffer.WrittenSpan);
+    }
+
+    /// <summary>Reads source chunk ids in either stored form.</summary>
+    /// <remarks>
+    /// A JSON array is read as written. Anything else is a row written before #1111, a comma-joined
+    /// list, and is split as it always was: for those rows a comma inside a document id cannot be
+    /// recovered, which re-ingesting the corpus fixes.
+    /// </remarks>
+    /// <param name="stored">The stored value.</param>
+    /// <returns>The ids.</returns>
+    private static string[] ParseChunkIds(string stored)
+    {
+        return stored.StartsWith('[') && TryParseJsonIds(stored) is { } ids
+            ? ids
+            : stored.Split(',', StringSplitOptions.RemoveEmptyEntries);
+    }
+
+    /// <summary>Reads a JSON array of strings, or nothing when the value is not one.</summary>
+    /// <remarks>
+    /// An old comma-joined row can start with <c>[</c> too, when its first document id does, so a
+    /// value that is not a JSON array of strings falls back to the comma split rather than throwing.
+    /// Throwing here would stop the store opening, because the migration reads every row.
+    /// </remarks>
+    /// <param name="stored">The stored value.</param>
+    /// <returns>The ids, or <see langword="null"/> when the value is not a JSON array of strings.</returns>
+    private static string[]? TryParseJsonIds(string stored)
+    {
+        try
+        {
+            using var document = System.Text.Json.JsonDocument.Parse(stored);
+            if (document.RootElement.ValueKind != System.Text.Json.JsonValueKind.Array)
+            {
+                return null;
+            }
+
+            var ids = new string[document.RootElement.GetArrayLength()];
+            var i = 0;
+            foreach (var element in document.RootElement.EnumerateArray())
+            {
+                if (element.ValueKind != System.Text.Json.JsonValueKind.String)
+                {
+                    return null;
+                }
+
+                ids[i++] = element.GetString()!;
+            }
+
+            return ids;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Unions stored and new source chunk ids, keeping first-seen order and dropping repeats.</summary>
+    /// <remarks>
+    /// A merge appends the new description to the stored one, so the row's provenance has to cover
+    /// every chunk whose text it now holds. It replaced the stored ids until #1111, which let a
+    /// description written partly from a restricted chunk be judged by a permitted chunk alone.
+    /// </remarks>
+    /// <param name="stored">Ids already on the row.</param>
+    /// <param name="added">Ids from the extraction being merged in.</param>
+    /// <returns>The union.</returns>
+    private static List<string> MergeChunkIds(List<string> stored, IReadOnlyList<string> added)
+    {
+        var seen = new HashSet<string>(stored, StringComparer.Ordinal);
+        foreach (var id in added)
+        {
+            if (seen.Add(id))
+            {
+                stored.Add(id);
+            }
+        }
+
+        return stored;
     }
 
     /// <inheritdoc/>
@@ -375,7 +516,7 @@ public sealed class SqliteGraphStore : IGraphStore
             cmd.Parameters.Add(new SqliteParameter("$weight", SqliteType.Real) { Value = rel.Weight });
             cmd.Parameters.Add(new SqliteParameter("$sourceDocumentId", rel.SourceDocumentId ?? (object)DBNull.Value));
             cmd.Parameters.Add(new SqliteParameter("$sourceChunkIds", rel.SourceChunkIds.Count > 0
-                ? string.Join(",", rel.SourceChunkIds)
+                ? FormatChunkIds(rel.SourceChunkIds)
                 : (object)DBNull.Value));
             cmd.ExecuteNonQuery();
         }
@@ -743,6 +884,51 @@ public sealed class SqliteGraphStore : IGraphStore
         return Task.FromResult<IReadOnlyList<Community>>(result);
     }
 
+    /// <inheritdoc/>
+    /// <remarks>One query for the communities, then one member read each.</remarks>
+    public Task<IReadOnlyList<Community>> GetCommunitiesAsync(
+        IReadOnlyCollection<int> ids, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(ids);
+
+        var result = new List<Community>();
+        if (ids.Count == 0)
+        {
+            return Task.FromResult<IReadOnlyList<Community>>(result);
+        }
+
+        var found = new List<(int Id, int Level, string? Report)>();
+        using (var cmd = _connection.CreateCommand())
+        {
+            var placeholders = new List<string>(ids.Count);
+            foreach (var id in ids)
+            {
+                var name = "$c" + placeholders.Count.ToString(CultureInfo.InvariantCulture);
+                placeholders.Add(name);
+                cmd.Parameters.Add(new SqliteParameter(name, SqliteType.Integer) { Value = id });
+            }
+
+            cmd.CommandText =
+                "SELECT id, level, report_summary FROM communities WHERE id IN (" +
+                string.Join(",", placeholders) + ")";
+
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+            {
+                ct.ThrowIfCancellationRequested();
+                found.Add((reader.GetInt32(0), reader.GetInt32(1), reader.IsDBNull(2) ? null : reader.GetString(2)));
+            }
+        }
+
+        for (var i = 0; i < found.Count; i++)
+        {
+            result.Add(new Community(
+                found[i].Id, found[i].Level, LoadCommunityMembers(found[i].Id), found[i].Report));
+        }
+
+        return Task.FromResult<IReadOnlyList<Community>>(result);
+    }
+
     /// <summary>Adds degrees counted over one endpoint column into the running totals.</summary>
     /// <param name="degrees">Totals by entity name, pre-seeded with every requested name.</param>
     /// <param name="column">The endpoint column to group by.</param>
@@ -807,7 +993,7 @@ public sealed class SqliteGraphStore : IGraphStore
     {
         var sourceChunkIds = reader.IsDBNull(5) || string.IsNullOrEmpty(reader.GetString(5))
             ? []
-            : reader.GetString(5).Split(',', StringSplitOptions.RemoveEmptyEntries);
+            : ParseChunkIds(reader.GetString(5));
 
         return new GraphEntity(reader.GetString(0), reader.GetString(1), reader.GetString(2))
         {
@@ -833,7 +1019,7 @@ public sealed class SqliteGraphStore : IGraphStore
             SourceDocumentId = reader.IsDBNull(4) ? null : reader.GetString(4),
             SourceChunkIds = reader.IsDBNull(5) || string.IsNullOrEmpty(reader.GetString(5))
                 ? []
-                : reader.GetString(5).Split(',', StringSplitOptions.RemoveEmptyEntries),
+                : ParseChunkIds(reader.GetString(5)),
         };
 
     private List<string> LoadCommunityMembers(int communityId)

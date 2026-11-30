@@ -1,4 +1,8 @@
+using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
+using NSubstitute;
+using Rag.NET.Abstractions;
+using Rag.NET.GraphRag.LocalSearch;
 using Rag.NET.DependencyInjection;
 using Rag.NET.Graph;
 using Xunit;
@@ -111,5 +115,35 @@ public class RagBuilderExtensionsTests
         var result = builder.UseGraphRag();
 
         Assert.Same(builder, result);
+    }
+
+    /// <remarks>
+    /// #1111: the guards and sanitisers a host registers are the ones the graph path runs. Passing
+    /// the right ones is the registration's job, so a factory that kept calling the constructors
+    /// that take none would leave every other test here green and the graph path unguarded.
+    /// </remarks>
+    [Fact]
+    public async Task UseGraphRag_HandsTheRegisteredGuardsAndSanitisersToTheGraphPath()
+    {
+        var builder = ConfiguredRagBuilder.Create();
+        var guard = new DroppingGuard(_ => false);
+        var sanitiser = new RedactingSanitiser("x");
+        builder.Services.AddSingleton<IRetrievalGuard>(guard);
+        builder.Services.AddSingleton<IChunkSanitiser>(sanitiser);
+        builder.Services.AddSingleton(Substitute.For<IChatClient>());
+        builder.Services.AddSingleton(Substitute.For<IEmbeddingGenerator<string, Embedding<float>>>());
+        builder.Services.AddSingleton<IVectorStore>(Substitute.For<IVectorStore>());
+
+        builder.UseGraphRag();
+        await using var sp = builder.Services.BuildServiceProvider();
+
+        Assert.Same(guard, Assert.Single(((GraphRagSearch)sp.GetRequiredService<IGraphRagSearch>()).Guards));
+        Assert.Same(guard, Assert.Single(sp.GetRequiredService<GraphGlobalSearchBehavior>().Guards));
+        Assert.Same(sanitiser, Assert.Single(sp.GetRequiredService<GraphEntityExtractionBehavior>().Sanitisers));
+        Assert.Same(sanitiser, Assert.Single(sp.GetRequiredService<CommunityDetectionBehavior>().Sanitisers));
+
+        builder.UseMindMapExtraction();
+        await using var withMindMap = builder.Services.BuildServiceProvider();
+        Assert.Same(sanitiser, Assert.Single(withMindMap.GetRequiredService<MindMapExtractor>().Sanitisers));
     }
 }

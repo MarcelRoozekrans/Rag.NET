@@ -97,20 +97,7 @@ public static class RagBuilderExtensions
         else
             graphStoreBuilder.UseEphemeralInMemory();
 
-        // Ingestion behaviors
-        builder.Services.AddSingleton<GraphEntityExtractionBehavior>(sp =>
-            new GraphEntityExtractionBehavior(
-                options.ExtractionChatClient ?? sp.GetRequiredService<IChatClient>(),
-                sp.GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>(),
-                sp.GetRequiredService<IGraphStore>(),
-                options));
-
-        builder.Services.AddSingleton<CommunityDetectionBehavior>(sp =>
-            new CommunityDetectionBehavior(
-                options.SummarizationChatClient ?? sp.GetRequiredService<IChatClient>(),
-                sp.GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>(),
-                sp.GetRequiredService<IGraphStore>(),
-                options));
+        RegisterIngestionBehaviors(builder.Services, options);
 
         // The on-demand counterpart to the ingest-time growth threshold (#300). Registered rather
         // than left for callers to construct, because it must share the ONE CommunityDetectionBehavior
@@ -169,7 +156,35 @@ public static class RagBuilderExtensions
                 sp.GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>(),
                 options.SummarizationChatClient ?? sp.GetRequiredService<IChatClient>(),
                 localSearchOptions,
+                sp.GetServices<IRetrievalGuard>(),
                 sp.GetService<ILogger<GraphRagSearch>>()));
+    }
+
+    /// <summary>Registers the two ingestion behaviours that write graph text.</summary>
+    /// <remarks>
+    /// Both take the registered chunk sanitisers, because what they write is model output derived
+    /// from document text, and it reaches later prompts (#1111).
+    /// </remarks>
+    /// <param name="services">The collection to register into.</param>
+    /// <param name="options">GraphRAG options, for the chat client overrides.</param>
+    private static void RegisterIngestionBehaviors(IServiceCollection services, GraphRagOptions options)
+    {
+        services.AddSingleton<GraphEntityExtractionBehavior>(sp =>
+            new GraphEntityExtractionBehavior(
+                options.ExtractionChatClient ?? sp.GetRequiredService<IChatClient>(),
+                sp.GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>(),
+                sp.GetRequiredService<IGraphStore>(),
+                options,
+                sp.GetServices<IChunkSanitiser>(),
+                sp.GetService<ILogger<GraphEntityExtractionBehavior>>()));
+
+        services.AddSingleton<CommunityDetectionBehavior>(sp =>
+            new CommunityDetectionBehavior(
+                options.SummarizationChatClient ?? sp.GetRequiredService<IChatClient>(),
+                sp.GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>(),
+                sp.GetRequiredService<IGraphStore>(),
+                options,
+                sp.GetServices<IChunkSanitiser>()));
     }
 
     /// <summary>Registers the retrieval-side behaviours and the ingest-side chunk router.</summary>
@@ -188,7 +203,11 @@ public static class RagBuilderExtensions
                 retrievalOptions.GlobalChatClient ?? sp.GetRequiredService<IChatClient>(),
                 retrievalOptions,
                 sp.GetRequiredService<GraphChunkStore>(),
-                sp.GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>()));
+                sp.GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>(),
+                sp.GetRequiredService<IGraphStore>(),
+                sp.GetRequiredService<IVectorStore>(),
+                sp.GetServices<IRetrievalGuard>(),
+                sp.GetService<ILogger<GraphGlobalSearchBehavior>>()));
 
         services.AddSingleton<GraphChunkRoutingBehavior>(sp =>
             new GraphChunkRoutingBehavior(sp.GetRequiredService<GraphChunkStore>()));
@@ -262,6 +281,7 @@ public static class RagBuilderExtensions
                 options.ChatClient ?? sp.GetRequiredService<IChatClient>(),
                 sp.GetService<IGraphStore>(),
                 options,
+                sp.GetServices<IChunkSanitiser>(),
                 sp.GetService<ILogger<MindMapExtractor>>()));
 
         builder.Services.AddSingleton<MindMapExtractionBehavior>(sp =>

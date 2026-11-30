@@ -456,6 +456,73 @@ graph. `docs/plans/2026-08-15-graphrag-answer-level-evaluation.md` has the desig
 
 Not implemented, and not declared. Routing a query to Local or Global by classifying it as specific/factual versus broad/thematic is a real feature and a real cost — an extra LLM call per query — so it will arrive as one, with a benchmark behind it, rather than as an enum member that does nothing. Register the behaviors you want in the meantime.
 
+## Access control and sanitising
+
+Graph context does not pass through the retrieval pipeline, so `RetrievalGuardBehavior` never sees
+it. Graph items carry no `allowed_roles` or `trust_level` of their own either. Since #1111, both
+searches check graph context against the registered `IRetrievalGuard`s themselves, and ingestion
+runs the registered `IChunkSanitiser`s over the text the model writes into the graph.
+
+**Access is decided by provenance.** Every entity records the document chunks it was extracted
+from, and local and global search read those chunks by key and run the guard chain over them:
+
+- an entity is shown only if every one of its source chunks survives the guards;
+- a relationship is judged by its own source chunks, or by both endpoints when it recorded none;
+- a community report is shown only if every member entity is, and every relationship between two
+  members, because the report was written from both.
+
+So the RBAC, trust-level and custom guards that filter retrieved chunks also filter graph context.
+Roles are stamped on a document's chunks when it is ingested, so changing them means re-ingesting
+the document with `IngestionOptions.Overwrite = true`. The graph items derived from it then follow
+the new roles at the next query, without rebuilding communities. A graph item that still names a chunk the
+re-ingest removed can no longer be checked, so it is left out; #1112 covers that leftover graph data.
+
+**Unsourced text hides an entity.** Mind-map nodes written during ingestion record the document's
+chunks. A node written by calling `MindMapExtractor.ExtractAsync` without source chunks has none, and
+when its title matches an existing entity, the merge marks that entity `unsourced`
+(`SqliteGraphStore.UnsourcedChunkId`). With a guard registered, such an entity is left out, because
+part of its description cannot be checked.
+
+**Graphs built before this fix need rebuilding.** Until #1111 a merged entity kept only the source
+chunks of its latest extraction, while its description kept the text of every one. Such a row can
+be judged by a permitted chunk while holding text from a restricted one. Re-ingest the corpus into
+an empty graph store before relying on the check for an existing graph. Those graphs also stored source
+chunk ids comma-joined, so a document id containing a comma cannot be recovered from them; rows
+written since are stored as a JSON array.
+
+**The most restrictive source wins.** A merged entity description and a community report hold text
+from every source, so one source the caller may not see hides the whole item. In a corpus that
+mixes restricted and public documents, unprivileged callers therefore see less graph context.
+Splitting graph data per source is #1108.
+
+**It fails closed.** With a guard registered, an item whose access cannot be checked is left out and
+a warning is logged: the document store has no `IChunkLookup`, an item recorded no sources, or a
+community no longer exists.
+
+**Global search maps the community's current report.** Detection renumbers communities on every
+run and old report chunks stay in the chunk store (#1112), and a guard further down the pipeline may
+already have redacted a report. So the text global search maps is the report the graph store holds
+for the community a chunk names, once per community, and that is the text the community is judged
+for.
+
+**Redaction reaches graph text.** A guard that redacts rather than drops, such as the regex guard,
+runs over entity and relationship descriptions, community reports and source chunks, and the
+redacted copy is what the prompt holds. Text written from several sources is inspected under each
+source in turn, presented as that source's own chunk, so a guard keyed on its document, index or
+metadata applies. Whether the text is dropped is decided on the original text under every source,
+so it does not depend on source order. A community report is also inspected as the report chunk it
+is stored as, so a guard keyed on its `graph_type` still applies to it.
+
+**Sanitising at ingestion.** Entity and relationship descriptions are sanitised straight after
+extraction, with their source chunk's metadata. Community reports are sanitised straight after they
+are written, with the report chunk's metadata. Both happen before anything is stored or embedded.
+Mind-map node summaries are sanitised before they are written, with the document's id as context.
+Entity names are not sanitised, because they are the keys entities merge on.
+
+With no guard and no sanitiser registered, none of this runs and no extra reads happen. The
+constructors that take no guards or sanitisers remain for hand-built instances, and run none.
+`UseGraphRag` always passes the registered ones.
+
 ## Cost and Performance
 
 ### Ingestion Cost

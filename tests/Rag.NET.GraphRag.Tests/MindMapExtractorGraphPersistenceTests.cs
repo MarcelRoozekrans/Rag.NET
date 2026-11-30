@@ -122,4 +122,23 @@ public class MindMapExtractorGraphPersistenceTests : IAsyncDisposable
         Assert.Empty(mindMapEntities);
         Assert.Empty(hasSubtopicEdges);
     }
+
+    /// <remarks>
+    /// #1111: summaries are model output, and written to the graph they reach answer prompts, so
+    /// they go through the registered sanitisers before they are stored.
+    /// </remarks>
+    [Fact]
+    public async Task NodeSummariesAreSanitisedBeforeTheyAreStored()
+    {
+        SetupChatClient(NestedJson);
+        var sanitiser = new RedactingSanitiser("summary");
+        var sut = new MindMapExtractor(_chatClient, _graphStore, new MindMapOptions(), [sanitiser], null);
+
+        await sut.ExtractAsync("text", "doc-1", TestContext.Current.CancellationToken);
+
+        var snapshot = await _graphStore.GetFullGraphAsync(TestContext.Current.CancellationToken);
+        Assert.NotEmpty(snapshot.Entities);
+        Assert.All(snapshot.Entities, e => Assert.DoesNotContain("summary", e.Description, StringComparison.Ordinal));
+        Assert.All(sanitiser.Seen, seen => Assert.Equal("doc-1", seen.Metadata["document_id"].ToString()));
+    }
 }

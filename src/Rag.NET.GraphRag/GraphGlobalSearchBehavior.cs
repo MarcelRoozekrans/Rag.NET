@@ -1,4 +1,8 @@
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Rag.NET.Abstractions;
+using Rag.NET.Graph;
 using Rag.NET.Models;
 using Rag.NET.Retrieval;
 using Rag.NET.Telemetry;
@@ -9,12 +13,78 @@ namespace Rag.NET.GraphRag;
 /// Global search behavior that performs map-reduce over community reports using an LLM.
 /// Position: before RerankingBehavior in the retrieval pipeline.
 /// </summary>
-public sealed class GraphGlobalSearchBehavior(
-    IChatClient chatClient,
-    GraphRagGlobalSearchOptions options,
-    GraphChunkStore chunkStore,
-    IEmbeddingGenerator<string, Embedding<float>> embedder) : IRetrievalBehavior
+public sealed class GraphGlobalSearchBehavior : IRetrievalBehavior
 {
+    private readonly IChatClient chatClient;
+    private readonly GraphRagGlobalSearchOptions options;
+    private readonly GraphChunkStore chunkStore;
+    private readonly IEmbeddingGenerator<string, Embedding<float>> embedder;
+    private readonly IGraphStore? graphStore;
+    private readonly GraphContextGuard guard;
+
+    /// <summary>Creates the behaviour, running no retrieval guards over community reports.</summary>
+    /// <remarks>
+    /// Kept for callers that construct the behaviour by hand. <c>UseGraphRag</c> registers it
+    /// through the overload that takes the registered guards; an instance built with this one sends
+    /// every report to the model, whatever guards the container holds.
+    /// </remarks>
+    /// <param name="chatClient">Writes the map and reduce answers.</param>
+    /// <param name="options">Batch size, candidate count and the optional chat client override.</param>
+    /// <param name="chunkStore">The graph's own vector store, holding community reports (#247).</param>
+    /// <param name="embedder">Embeds the query for the report fetch.</param>
+    public GraphGlobalSearchBehavior(
+        IChatClient chatClient,
+        GraphRagGlobalSearchOptions options,
+        GraphChunkStore chunkStore,
+        IEmbeddingGenerator<string, Embedding<float>> embedder)
+    {
+        this.chatClient = chatClient;
+        this.options = options;
+        this.chunkStore = chunkStore;
+        this.embedder = embedder;
+        guard = new GraphContextGuard([], null, NullLogger.Instance);
+    }
+
+    /// <summary>Creates the behaviour, checking each community report against the given retrieval guards.</summary>
+    /// <remarks>
+    /// With at least one guard, a report reaches the map phase only if its community still holds
+    /// that report and every document chunk its members were extracted from survives the guards
+    /// (#1111). The report's text is what the guards left of it. A report that cannot be checked is
+    /// left out, and a denied report is removed from the results as well.
+    /// </remarks>
+    /// <param name="chatClient">Writes the map and reduce answers.</param>
+    /// <param name="options">Batch size, candidate count and the optional chat client override.</param>
+    /// <param name="chunkStore">The graph's own vector store, holding community reports (#247).</param>
+    /// <param name="embedder">Embeds the query for the report fetch.</param>
+    /// <param name="graphStore">Where communities and their members live.</param>
+    /// <param name="documentStore">The document store, read by key for the members' source chunks.</param>
+    /// <param name="guards">The retrieval guards reports have to pass, in the order they run.</param>
+    /// <param name="logger">Optional; absent means no diagnostics, not a failure.</param>
+    public GraphGlobalSearchBehavior(
+        IChatClient chatClient,
+        GraphRagGlobalSearchOptions options,
+        GraphChunkStore chunkStore,
+        IEmbeddingGenerator<string, Embedding<float>> embedder,
+        IGraphStore graphStore,
+        IVectorStore documentStore,
+        IEnumerable<IRetrievalGuard> guards,
+        ILogger<GraphGlobalSearchBehavior>? logger = null)
+    {
+        ArgumentNullException.ThrowIfNull(graphStore);
+        ArgumentNullException.ThrowIfNull(documentStore);
+        ArgumentNullException.ThrowIfNull(guards);
+
+        this.chatClient = chatClient;
+        this.options = options;
+        this.chunkStore = chunkStore;
+        this.embedder = embedder;
+        this.graphStore = graphStore;
+        guard = new GraphContextGuard(guards, documentStore, (ILogger?)logger ?? NullLogger.Instance);
+    }
+
+    /// <summary>The retrieval guards community reports are checked against; empty when none.</summary>
+    internal IReadOnlyList<IRetrievalGuard> Guards => guard.Guards;
+
     private const int DefaultBatchSize = 5;
 
     /// <summary>Community reports fetched when the handed-down candidate set holds none.</summary>
@@ -40,6 +110,13 @@ public sealed class GraphGlobalSearchBehavior(
 
         if (communityReports.Count == 0)
             return results;
+
+        if (guard.IsActive)
+        {
+            communityReports = await GuardReportsAsync(communityReports, ct).ConfigureAwait(false);
+            if (communityReports.Count == 0)
+                return otherResults.AsReadOnly();
+        }
 
         using var activity = RagTelemetrySource.ActivitySource.StartActivity("ragnet.graphrag.search");
         activity?.SetTag("graphrag.search.mode", "global");
@@ -101,6 +178,110 @@ public sealed class GraphGlobalSearchBehavior(
         _ = next;
         return [.. reports];
     }
+
+    /// <summary>Keeps only the reports the caller's retrieval guards permit (#1111).</summary>
+    /// <remarks>
+    /// <para>
+    /// A report chunk names its community by id. The community's members and the relationships
+    /// between them lead back to the document chunks the report was written from, and the report
+    /// is kept only if every one of them survives the guards: one denied source hides the whole
+    /// report.
+    /// </para>
+    /// <para>
+    /// <b>The text mapped is the community's current report</b>, taken once per community, not the
+    /// chunk's text; see the comment in the body. A chunk naming no community the store holds is
+    /// left out, because nothing can be checked for it.
+    /// </para>
+    /// </remarks>
+    /// <param name="reports">Candidate report chunks.</param>
+    /// <param name="ct">Cancels the reads.</param>
+    /// <returns>The permitted reports, with their text as the guards left it.</returns>
+    private async Task<List<SearchResult>> GuardReportsAsync(List<SearchResult> reports, CancellationToken ct)
+    {
+        var ids = new HashSet<int>();
+        foreach (var report in reports)
+        {
+            if (CommunityIdOf(report) is { } id)
+            {
+                _ = ids.Add(id);
+            }
+        }
+
+        var communities = new Dictionary<int, Community>();
+        if (ids.Count > 0 && graphStore is not null)
+        {
+            foreach (var community in await graphStore.GetCommunitiesAsync(ids, ct).ConfigureAwait(false))
+            {
+                communities[community.Id] = community;
+            }
+        }
+
+        if (communities.Count == 0 || graphStore is null)
+        {
+            guard.ReportUncheckable("global", reports.Count);
+            return [];
+        }
+
+        var candidates = SelectCurrentReports(reports, communities, out var unknown);
+        var chosen = candidates.ConvertAll(c => c.Community);
+        var provenance = await GraphProvenance.LoadAsync(guard, graphStore, [], [], chosen, ct).ConfigureAwait(false);
+
+        var kept = guard.Admit(
+            candidates,
+            c => provenance.JudgeCommunity(c.Community),
+            c => c.Community.ReportSummary!,
+            (c, text) => (c.Report with { Chunk = c.Report.Chunk with { Text = text } }, c.Community),
+            out var uncheckable);
+
+        guard.ReportUncheckable("global", uncheckable + unknown);
+        return kept.ConvertAll(k => k.Report);
+    }
+
+    /// <summary>Pairs each report chunk with the community it names, once per community.</summary>
+    /// <remarks>
+    /// The report text comes from the community as it stands, not from the chunk. A chunk can be
+    /// stale: detection renumbers communities on every run and old report chunks stay in the chunk
+    /// store (#1112). It can also have been redacted already by a guard further down the pipeline.
+    /// Taking the current report, once per community, means the text sent to the model is exactly
+    /// the text the members and their relationships are judged for.
+    /// </remarks>
+    /// <param name="reports">Candidate report chunks, in order.</param>
+    /// <param name="communities">The communities the chunks name, by id.</param>
+    /// <param name="unknown">How many chunks named no community holding a report.</param>
+    /// <returns>Each named community once, with the first chunk that named it.</returns>
+    private static List<(SearchResult Report, Community Community)> SelectCurrentReports(
+        List<SearchResult> reports, Dictionary<int, Community> communities, out int unknown)
+    {
+        var candidates = new List<(SearchResult Report, Community Community)>();
+        var taken = new HashSet<int>();
+        unknown = 0;
+        foreach (var report in reports)
+        {
+            if (CommunityIdOf(report) is { } id && communities.TryGetValue(id, out var community)
+                && !string.IsNullOrEmpty(community.ReportSummary))
+            {
+                if (taken.Add(id))
+                {
+                    candidates.Add((report, community));
+                }
+            }
+            else
+            {
+                unknown++;
+            }
+        }
+
+        return candidates;
+    }
+
+    /// <summary>Reads the community id a report chunk was tagged with at ingestion.</summary>
+    /// <param name="report">A report chunk.</param>
+    /// <returns>The id, or <see langword="null"/> when the chunk carries none.</returns>
+    private static int? CommunityIdOf(SearchResult report) =>
+        report.Chunk.Metadata.TryGetValue("community_id", out var raw)
+        && int.TryParse(raw.ToString(), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var id)
+            ? id
+            : null;
 
     private static (List<SearchResult> Communities, List<SearchResult> Others) PartitionResults(
         IReadOnlyList<SearchResult> results)
