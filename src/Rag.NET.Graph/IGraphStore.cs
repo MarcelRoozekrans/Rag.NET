@@ -213,4 +213,83 @@ public interface IGraphStore : IAsyncDisposable
 
     /// <summary>Delete all entities and relationships originating from the given document.</summary>
     Task DeleteByDocumentIdAsync(string documentId, CancellationToken ct = default);
+
+    /// <summary>
+    /// Removes what one document contributed to the graph, and drops the report of every community
+    /// that held any of it.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// GraphRAG calls this before it extracts a document, so a re-ingest replaces the document's
+    /// graph data instead of adding to it, and when a document is deleted (#1112). An entity other
+    /// documents also mention stays, with only their text and source chunks; an entity only this
+    /// document mentioned goes. The document's relationships go.
+    /// </para>
+    /// <para>
+    /// A community report was written from its members' descriptions, so once one of them changes
+    /// the report may quote text that is gone. Its report is set to <see langword="null"/> without
+    /// a model call, and GraphRAG's community detection writes a new one on the next ingest.
+    /// </para>
+    /// <para>
+    /// <b>The default implementation is coarse.</b> It reads the whole graph, delegates to
+    /// <see cref="DeleteByDocumentIdAsync"/>, whose meaning for a merged entity is up to the store,
+    /// and rewrites the communities. <see cref="SqliteGraphStore"/> overrides it with removal that
+    /// keeps every other document's part of a merged entity. It is a default rather than a
+    /// required member so that implementations outside this repository keep compiling.
+    /// </para>
+    /// <para>Idempotent: a document the store never held removes nothing.</para>
+    /// </remarks>
+    /// <param name="documentId">The document being deleted or re-ingested.</param>
+    /// <param name="ct">Cancels the removal.</param>
+    /// <returns>The ids of the communities whose report was dropped.</returns>
+    async Task<IReadOnlyList<int>> RemoveDocumentAsync(string documentId, CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(documentId);
+
+        var graph = await GetFullGraphAsync(ct).ConfigureAwait(false);
+        var touched = new HashSet<string>(GraphNames.Comparer);
+
+        for (var i = 0; i < graph.Entities.Count; i++)
+        {
+            if (string.Equals(graph.Entities[i].SourceDocumentId, documentId, StringComparison.Ordinal))
+            {
+                _ = touched.Add(graph.Entities[i].Name);
+            }
+        }
+
+        for (var i = 0; i < graph.Relationships.Count; i++)
+        {
+            var relationship = graph.Relationships[i];
+            if (string.Equals(relationship.SourceDocumentId, documentId, StringComparison.Ordinal))
+            {
+                _ = touched.Add(relationship.SourceEntity);
+                _ = touched.Add(relationship.TargetEntity);
+            }
+        }
+
+        var dropped = new List<int>();
+        var communities = new List<Community>(graph.Communities.Count);
+        for (var i = 0; i < graph.Communities.Count; i++)
+        {
+            var community = graph.Communities[i];
+            if (community.ReportSummary is not null && touched.Overlaps(community.MemberEntities))
+            {
+                dropped.Add(community.Id);
+                community = community with { ReportSummary = null };
+            }
+
+            communities.Add(community);
+        }
+
+        // Reports first: if this write fails the document is still there, so a retry finds what it
+        // touched and clears them again. Deleting first would leave a retry nothing to find.
+        if (dropped.Count > 0)
+        {
+            await SetCommunitiesAsync(communities, ct).ConfigureAwait(false);
+        }
+
+        await DeleteByDocumentIdAsync(documentId, ct).ConfigureAwait(false);
+
+        return dropped;
+    }
 }

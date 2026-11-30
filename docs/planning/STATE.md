@@ -1,10 +1,43 @@
 # Session State
 
-**Last updated:** 2026-11-30. **Next:** #1112, graph data left behind after delete or re-ingest.
-Start with a design pass and put it to the operator before building. #1112 carries two comments
-from the #1123 review: a community report outlives a deleted relationship and still holds its text,
-and graph text from an old version survives an Overwrite re-ingest that reuses a chunk key, so the
-guards judge it by the new chunk's metadata.
+**Last updated:** 2026-11-30, 17:00 UTC. **Next:** fix round 3 on PR **#1127**, branch
+`fix/graph-document-removal`, then merge once CodeRabbit approves the head and CI is green.
+
+**Where #1127 stands.** Two fix rounds are pushed; head a17f3f5e plus this STATE commit.
+- CodeRabbit's review of a17f3f5e requested changes: seven findings, six inline plus one
+  outside-diff item in the review body. Read them with
+  `gh api graphql` over reviewThreads, and read the review body as well. In short:
+  publication-due flag must survive a failed retry, which needs a separate pending flag rather
+  than the growth baseline; the empty-graph rebuild must recheck emptiness inside its commit;
+  reserve `graphrag://communities` so a document with that id cannot delete the report set;
+  global search should fetch from GraphChunkStore when no handed-down report survives; guarded
+  global search should load provenance before reading the reports it admits; GraphSnapshotCheck
+  should compare entity Type; the out-of-order test must assert the published list is non-empty.
+- This is the third and last fix round the coderabbit-merge loop allows. Anything CodeRabbit
+  raises after it goes to the operator, not into a fourth round.
+- CI on a17f3f5e: `build-test (ubuntu-latest)` failed only because the Docker-tier
+  `Rag.NET.VectorStores.AzureAISearch.Tests` hung on net10.0, filed as **#1128**, unrelated to
+  this PR. Never re-run it; the next push runs CI afresh.
+- CodeRabbit rate-limits about hourly. After a push, wait 5 minutes, post
+  `@coderabbitai full review`, and on a rate-limit reply wait the minutes it names, then post again.
+  Its empty thread replies make the gather script read `not-approved`; that is not a review.
+- The operator chose on 2026-11-30: global search always checks the current report; breaking
+  constructors ship as 3.0.0; concurrency handled by the internal guard, which is
+  GraphStoreGate plus GraphSnapshotCheck plus tickets. See the design doc's build notes.
+
+**#1112 built** on `fix/graph-document-removal`, as designed in
+`docs/plans/2026-11-30-graph-document-removal-design.md`, plus the "Decided during the build" notes:
+- `entity_contributions` in `SqliteGraphStore`, `IGraphStore.RemoveDocumentAsync` with a default,
+  and `DeleteByDocumentIdAsync` doing the same contribution-aware removal.
+- The first graph writer in an ingest, mind map or GraphRAG extraction, removes the document's
+  earlier graph once. The router replaces its graph chunks and the report set.
+- `IDocumentDeletionHook` in Abstractions, called by `PipelineIngestor.DeleteAsync` only, and
+  registered once by `UseGraphRag` and `UseMindMapExtraction`.
+- Global search always sends each community's current report. The rebuilder writes to
+  `GraphChunkStore`. `CompatibilitySuppressions.2.x.xml` in GraphRag lists the two removed
+  constructors.
+- Release PR **#1125** (2.0.4) is still the operator's call; after this merges, release-please will
+  turn it into 3.0.0.
 
 **#1111 merged** on 2026-11-30 as ae01997e (#1123), after CodeRabbit approved and CI went green.
 The design below is what was built, plus the review rounds:

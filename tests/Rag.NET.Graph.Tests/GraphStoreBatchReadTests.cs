@@ -371,7 +371,7 @@ public sealed class GraphStoreBatchReadTests
     /// type that does not override them. This is that type and nothing more.
     /// </remarks>
     /// <param name="inner">The real store.</param>
-    private sealed class DefaultShim(SqliteGraphStore inner) : IGraphStore
+    internal sealed class DefaultShim(SqliteGraphStore inner) : IGraphStore
     {
         public Task AddEntitiesAsync(IReadOnlyList<GraphEntity> entities, CancellationToken ct = default) =>
             inner.AddEntitiesAsync(entities, ct);
@@ -402,8 +402,18 @@ public sealed class GraphStoreBatchReadTests
         public Task<GraphSnapshot> GetFullGraphAsync(CancellationToken ct = default) =>
             inner.GetFullGraphAsync(ct);
 
-        public Task DeleteByDocumentIdAsync(string documentId, CancellationToken ct = default) =>
-            inner.DeleteByDocumentIdAsync(documentId, ct);
+        /// <summary>Awaited before a delete is forwarded, to observe the state it starts from.</summary>
+        public Func<Task>? BeforeDelete { get; init; }
+
+        public async Task DeleteByDocumentIdAsync(string documentId, CancellationToken ct = default)
+        {
+            if (BeforeDelete is not null)
+            {
+                await BeforeDelete();
+            }
+
+            await inner.DeleteByDocumentIdAsync(documentId, ct);
+        }
 
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }

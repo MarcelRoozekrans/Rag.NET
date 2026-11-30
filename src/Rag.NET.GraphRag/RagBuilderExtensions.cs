@@ -1,5 +1,6 @@
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Rag.NET.Abstractions;
 using Rag.NET.DependencyInjection;
@@ -99,6 +100,11 @@ public static class RagBuilderExtensions
 
         RegisterIngestionBehaviors(builder.Services, options);
 
+        // A delete has to reach the graph and its chunks (#1112). A deletion hook, not a
+        // document-scoped store: StorageBehavior purges those on every ingest, after extraction
+        // has written the graph.
+        AddDeletionHook(builder.Services, nameof(UseGraphRag));
+
         // The on-demand counterpart to the ingest-time growth threshold (#300). Registered rather
         // than left for callers to construct, because it must share the ONE CommunityDetectionBehavior
         // singleton: that instance holds the debounce baseline, and a rebuild resets it so ingestion
@@ -106,6 +112,7 @@ public static class RagBuilderExtensions
         builder.Services.AddSingleton<GraphProjectionRebuilder>(sp =>
             new GraphProjectionRebuilder(
                 sp.GetRequiredService<CommunityDetectionBehavior>(),
+                sp.GetRequiredService<GraphChunkStore>(),
                 sp.GetRequiredService<IVectorStore>(),
                 sp.GetRequiredService<IBm25Index>()));
 
@@ -184,7 +191,8 @@ public static class RagBuilderExtensions
                 sp.GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>(),
                 sp.GetRequiredService<IGraphStore>(),
                 options,
-                sp.GetServices<IChunkSanitiser>()));
+                sp.GetServices<IChunkSanitiser>(),
+                sp.GetRequiredService<GraphChunkStore>()));
     }
 
     /// <summary>Registers the retrieval-side behaviours and the ingest-side chunk router.</summary>
@@ -292,6 +300,9 @@ public static class RagBuilderExtensions
         builder.Services.RagIngestionPipeline(nameof(UseMindMapExtraction))
             .Add<MindMapExtractionBehavior>(after: typeof(ChunkSanitiserBehavior));
 
+        // The map is graph data too, so a delete has to reach it without UseGraphRag (#1112).
+        AddDeletionHook(builder.Services, nameof(UseMindMapExtraction));
+
         return builder;
     }
 
@@ -305,6 +316,28 @@ public static class RagBuilderExtensions
     /// <param name="paramName">The caller's configuring delegate, for <see cref="ArgumentException.ParamName"/>.</param>
     /// <param name="description">What was being configured, for the failure message.</param>
     /// <exception cref="ArgumentException">The options violate a declared constraint.</exception>
+    /// <summary>
+    /// Registers the graph's deletion hook and its Overwrite purge, once whichever Use method calls it.
+    /// </summary>
+    /// <remarks>
+    /// By type, so <c>TryAddEnumerable</c> can tell a second call from a different hook. The
+    /// container passes whichever of the graph store and <see cref="GraphChunkStore"/> is
+    /// registered: a mind map can run with neither.
+    /// </remarks>
+    /// <param name="services">The container.</param>
+    /// <param name="calledBy">The Use method registering it, for the missing-AddRagNet message.</param>
+    private static void AddDeletionHook(IServiceCollection services, string calledBy)
+    {
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IDocumentDeletionHook, GraphDocumentDeletionHook>());
+
+        // Overwrite promises the old document is gone whatever happens next; a replacement that
+        // yields no chunks never reaches the graph writers, so the graph is purged up front too.
+        // Before OverwriteBehavior, so the report set's id is refused before anything is deleted.
+        services.TryAddSingleton<GraphOverwriteBehavior>();
+        services.RagIngestionPipeline(calledBy)
+            .Add<GraphOverwriteBehavior>(before: typeof(OverwriteBehavior));
+    }
+
     private static void ThrowIfInvalid(
         ZeroAlloc.Validation.ValidationResult result, string paramName, string description)
     {

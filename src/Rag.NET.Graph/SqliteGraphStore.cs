@@ -17,8 +17,79 @@ public sealed class SqliteGraphStore : IGraphStore
 
         _connection = new SqliteConnection(connectionString);
         _connection.Open();
+        var contributionsExisted = TableExists("entity_contributions");
+        _contributionsReady = contributionsExisted;
         CreateTables();
         Migrate();
+        UpgradeProvenance(contributionsExisted);
+    }
+
+    /// <summary>
+    /// Whether <c>entity_contributions</c> exists and holds every entity, so writes keep it current.
+    /// </summary>
+    /// <remarks>
+    /// False only while a file written before #1112 is opened: <see cref="FoldExistingKeys"/> then
+    /// rewrites entities before the table exists, and <see cref="UpgradeProvenance"/> seeds it from
+    /// the result.
+    /// </remarks>
+    private bool _contributionsReady;
+
+    /// <summary>Creates what removing one document reads (#1112), seeding it on a file from before.</summary>
+    /// <remarks>
+    /// One transaction, so a process stopped part way leaves a file without the table, and the next
+    /// open seeds it again. Committing the table first and seeding it after would leave legacy
+    /// entities with no contribution on the next open, where removal would never find them.
+    /// </remarks>
+    /// <param name="contributionsExisted">Whether the table existed before this store opened the file.</param>
+    private void UpgradeProvenance(bool contributionsExisted)
+    {
+        using var transaction = _connection.BeginTransaction();
+        CreateProvenanceTables();
+        if (!contributionsExisted)
+        {
+            SeedContributions();
+        }
+
+        transaction.Commit();
+        _contributionsReady = true;
+    }
+
+    /// <summary>Creates what removing one document from the graph reads (#1112).</summary>
+    private void CreateProvenanceTables()
+    {
+        using var cmd = _connection.CreateCommand();
+        cmd.CommandText = """
+                -- #1112. One row per entity and document: the text and source chunks that document
+                -- contributed to the entity. The entities row holds their union, so removing a document
+                -- removes its part of a merged entity and keeps every other document's part. A
+                -- document_id of '' holds text written with no source document.
+                CREATE TABLE IF NOT EXISTS entity_contributions (
+                    entity_name TEXT NOT NULL,
+                    document_id TEXT NOT NULL,
+                    description TEXT NOT NULL,
+                    source_chunk_ids TEXT,
+                    type TEXT,
+                    PRIMARY KEY (entity_name, document_id)
+                );
+
+                CREATE INDEX IF NOT EXISTS ix_entity_contributions_document ON entity_contributions(document_id);
+                CREATE INDEX IF NOT EXISTS ix_relationships_document ON relationships(source_document_id);
+                """;
+        cmd.ExecuteNonQuery();
+
+        // Each contribution's type, so removing a document restores the type the others gave.
+        EnsureColumn("entity_contributions", "type");
+    }
+
+    /// <summary>Reports whether the database already holds a table.</summary>
+    /// <param name="table">Table name.</param>
+    /// <returns><see langword="true"/> when the table exists.</returns>
+    private bool TableExists(string table)
+    {
+        using var cmd = _connection.CreateCommand();
+        cmd.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = $table";
+        cmd.Parameters.Add(new SqliteParameter("$table", table));
+        return Convert.ToInt64(cmd.ExecuteScalar(), CultureInfo.InvariantCulture) > 0;
     }
 
     private void CreateTables()
@@ -132,6 +203,30 @@ public sealed class SqliteGraphStore : IGraphStore
         EnsureColumn("relationships", "target_display");
         EnsureColumn("relationships", "source_chunk_ids");
         FoldExistingKeys();
+    }
+
+    /// <summary>Gives every entity written before #1112 one contribution.</summary>
+    /// <remarks>
+    /// <para>
+    /// A row written before #1112 does not record which document wrote which part of its
+    /// description, so the whole row becomes one contribution under its
+    /// <c>source_document_id</c>, the last document that wrote it. Removing that document removes
+    /// the row's old text; text other documents add afterwards is kept. Re-ingesting into an empty
+    /// graph store gives exact per-document provenance.
+    /// </para>
+    /// <para>
+    /// Runs inside <see cref="UpgradeProvenance"/>'s transaction, after <see cref="FoldExistingKeys"/>
+    /// has merged the keys, so each folded entity gets one contribution.
+    /// </para>
+    /// </remarks>
+    private void SeedContributions()
+    {
+        using var cmd = _connection.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO entity_contributions (entity_name, document_id, description, source_chunk_ids, type)
+            SELECT name, COALESCE(source_document_id, ''), description, source_chunk_ids, type FROM entities;
+            """;
+        cmd.ExecuteNonQuery();
     }
 
     /// <summary>Adds a nullable TEXT column when the table does not already have it.</summary>
@@ -313,19 +408,87 @@ public sealed class SqliteGraphStore : IGraphStore
             ? FormatChunkIds(entity.SourceChunkIds)
             : (object)DBNull.Value));
 
-        var stored = ReadChunkIds(Fold(entity.Name));
-        var unsourcedMerge = stored is not null && (stored.Count == 0 || entity.SourceChunkIds.Count == 0);
-        var merged = MergeChunkIds(stored ?? [], entity.SourceChunkIds);
+        var merged = MergeProvenance(ReadChunkIds(Fold(entity.Name)), entity.SourceChunkIds);
+        cmd.Parameters.Add(new SqliteParameter("$mergedChunkIds", merged.Count > 0
+            ? FormatChunkIds(merged)
+            : (object)DBNull.Value));
+        cmd.ExecuteNonQuery();
+
+        UpsertContribution(entity);
+    }
+
+    /// <summary>Records the text and chunks one document added to an entity.</summary>
+    /// <remarks>
+    /// Merged by the same rule as the entities row, so the row is always the union of its
+    /// contributions, and <see cref="RebuildEntity"/> can derive it again once one is removed.
+    /// </remarks>
+    /// <param name="entity">The entity being written.</param>
+    private void UpsertContribution(GraphEntity entity)
+    {
+        if (!_contributionsReady)
+        {
+            return;
+        }
+
+        var name = Fold(entity.Name);
+        var document = entity.SourceDocumentId ?? string.Empty;
+
+        List<string>? stored;
+        using (var read = _connection.CreateCommand())
+        {
+            read.CommandText =
+                "SELECT COALESCE(source_chunk_ids, '') FROM entity_contributions WHERE entity_name = $name AND document_id = $document";
+            read.Parameters.Add(new SqliteParameter("$name", name));
+            read.Parameters.Add(new SqliteParameter("$document", document));
+            stored = read.ExecuteScalar() is string ids ? [.. ParseStoredChunkIds(ids)] : null;
+        }
+
+        var merged = MergeProvenance(stored, entity.SourceChunkIds);
+
+        using var cmd = _connection.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO entity_contributions (entity_name, document_id, description, source_chunk_ids, type)
+            VALUES ($name, $document, $description, $chunkIds, $type)
+            ON CONFLICT(entity_name, document_id) DO UPDATE SET
+                description = entity_contributions.description || char(10) || $description,
+                source_chunk_ids = $chunkIds,
+                type = $type
+            """;
+        cmd.Parameters.Add(new SqliteParameter("$name", name));
+        cmd.Parameters.Add(new SqliteParameter("$document", document));
+        cmd.Parameters.Add(new SqliteParameter("$description", entity.Description));
+        cmd.Parameters.Add(new SqliteParameter("$type", entity.Type));
+        cmd.Parameters.Add(new SqliteParameter("$chunkIds", merged.Count > 0
+            ? FormatChunkIds(merged)
+            : (object)DBNull.Value));
+        cmd.ExecuteNonQuery();
+    }
+
+    /// <summary>Merges the source chunk ids of text being appended to text already stored.</summary>
+    /// <remarks>
+    /// The union of both, plus <see cref="UnsourcedChunkId"/> when one side has text but no source
+    /// chunks: the merged text then holds a part no listed chunk accounts for.
+    /// </remarks>
+    /// <param name="stored">Ids already stored; <see langword="null"/> when nothing is stored yet.</param>
+    /// <param name="added">Ids of the text being added.</param>
+    /// <returns>The ids to store.</returns>
+    private static List<string> MergeProvenance(List<string>? stored, IReadOnlyList<string> added)
+    {
+        var unsourcedMerge = stored is not null && (stored.Count == 0 || added.Count == 0);
+        var merged = MergeChunkIds(stored ?? [], added);
         if (unsourcedMerge && !merged.Contains(UnsourcedChunkId, StringComparer.Ordinal))
         {
             merged.Add(UnsourcedChunkId);
         }
 
-        cmd.Parameters.Add(new SqliteParameter("$mergedChunkIds", merged.Count > 0
-            ? FormatChunkIds(merged)
-            : (object)DBNull.Value));
-        cmd.ExecuteNonQuery();
+        return merged;
     }
+
+    /// <summary>Reads stored source chunk ids, where an empty value means none.</summary>
+    /// <param name="stored">The stored value.</param>
+    /// <returns>The ids.</returns>
+    private static string[] ParseStoredChunkIds(string stored) =>
+        string.IsNullOrEmpty(stored) ? [] : ParseChunkIds(stored);
 
     /// <summary>
     /// Marks a merged entity whose description holds text that no source chunk accounts for.
@@ -716,26 +879,175 @@ public sealed class SqliteGraphStore : IGraphStore
         return Task.FromResult(new GraphSnapshot(entities, relationships, communities));
     }
 
-    public Task DeleteByDocumentIdAsync(string documentId, CancellationToken ct = default)
+    /// <remarks>
+    /// The same removal as <see cref="RemoveDocumentAsync"/>. It deleted every entity whose last
+    /// writer was the document until #1112, which took other documents' text with it and left the
+    /// document's text in every entity another document wrote last.
+    /// </remarks>
+    public Task DeleteByDocumentIdAsync(string documentId, CancellationToken ct = default) =>
+        RemoveDocumentAsync(documentId, ct);
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Removes the document's contributions and relationships in one transaction. Each entity it
+    /// contributed to is derived again from the contributions left, and goes, with its community
+    /// memberships, when none are left.
+    /// </remarks>
+    public Task<IReadOnlyList<int>> RemoveDocumentAsync(string documentId, CancellationToken ct = default)
     {
+        ArgumentException.ThrowIfNullOrEmpty(documentId);
+
         using var transaction = _connection.BeginTransaction();
 
-        using (var cmd = _connection.CreateCommand())
+        var dropped = DropTouchedReports(documentId);
+
+        var entities = new List<string>();
+        using (var read = _connection.CreateCommand())
         {
-            cmd.CommandText = "DELETE FROM entities WHERE source_document_id = $docId";
-            cmd.Parameters.Add(new SqliteParameter("$docId", documentId));
-            cmd.ExecuteNonQuery();
+            read.CommandText = "SELECT entity_name FROM entity_contributions WHERE document_id = $document";
+            read.Parameters.Add(new SqliteParameter("$document", documentId));
+            using var reader = read.ExecuteReader();
+            while (reader.Read())
+            {
+                entities.Add(reader.GetString(0));
+            }
         }
 
-        using (var cmd = _connection.CreateCommand())
+        using (var delete = _connection.CreateCommand())
         {
-            cmd.CommandText = "DELETE FROM relationships WHERE source_document_id = $docId";
-            cmd.Parameters.Add(new SqliteParameter("$docId", documentId));
-            cmd.ExecuteNonQuery();
+            delete.CommandText = """
+                DELETE FROM entity_contributions WHERE document_id = $document;
+                DELETE FROM relationships WHERE source_document_id = $document;
+                """;
+            delete.Parameters.Add(new SqliteParameter("$document", documentId));
+            delete.ExecuteNonQuery();
+        }
+
+        foreach (var entity in entities)
+        {
+            ct.ThrowIfCancellationRequested();
+            RebuildEntity(entity);
         }
 
         transaction.Commit();
-        return Task.CompletedTask;
+        return Task.FromResult<IReadOnlyList<int>>(dropped);
+    }
+
+    /// <summary>Clears the report of every community holding an entity or edge the document wrote.</summary>
+    /// <param name="documentId">The document being removed.</param>
+    /// <returns>The ids of the communities whose report was cleared.</returns>
+    private List<int> DropTouchedReports(string documentId)
+    {
+        var dropped = new List<int>();
+        using (var read = _connection.CreateCommand())
+        {
+            read.CommandText = """
+                SELECT DISTINCT c.id
+                FROM communities c
+                INNER JOIN community_members cm ON cm.community_id = c.id
+                WHERE c.report_summary IS NOT NULL AND cm.entity_name IN (
+                    SELECT entity_name FROM entity_contributions WHERE document_id = $document
+                    UNION SELECT source_entity FROM relationships WHERE source_document_id = $document
+                    UNION SELECT target_entity FROM relationships WHERE source_document_id = $document)
+                """;
+            read.Parameters.Add(new SqliteParameter("$document", documentId));
+            using var reader = read.ExecuteReader();
+            while (reader.Read())
+            {
+                dropped.Add(reader.GetInt32(0));
+            }
+        }
+
+        foreach (var id in dropped)
+        {
+            using var clear = _connection.CreateCommand();
+            clear.CommandText = "UPDATE communities SET report_summary = NULL WHERE id = $id";
+            clear.Parameters.Add(new SqliteParameter("$id", SqliteType.Integer) { Value = id });
+            clear.ExecuteNonQuery();
+        }
+
+        return dropped;
+    }
+
+    /// <summary>Deletes an entity no contribution is left for, with its community memberships.</summary>
+    /// <param name="name">The entity's key.</param>
+    private void DeleteEntity(string name)
+    {
+        using var delete = _connection.CreateCommand();
+        delete.CommandText = """
+            DELETE FROM entities WHERE name = $name;
+            DELETE FROM community_members WHERE entity_name = $name;
+            """;
+        delete.Parameters.Add(new SqliteParameter("$name", name));
+        delete.ExecuteNonQuery();
+    }
+
+    /// <summary>Derives an entity row again from the contributions it has left.</summary>
+    /// <remarks>
+    /// Contributions are read in the order they were first written, and their source chunk ids are
+    /// merged by the rule <see cref="UpsertEntity"/> uses, so the row reads as if the removed
+    /// document had never been ingested.
+    /// </remarks>
+    /// <param name="name">The entity's key.</param>
+    private void RebuildEntity(string name)
+    {
+        var descriptions = new List<string>();
+        List<string>? chunkIds = null;
+        string? lastDocument = null;
+        string? lastType = null;
+
+        using (var read = _connection.CreateCommand())
+        {
+            read.CommandText = """
+                SELECT document_id, description, COALESCE(source_chunk_ids, ''), type
+                FROM entity_contributions
+                WHERE entity_name = $name
+                ORDER BY rowid
+                """;
+            read.Parameters.Add(new SqliteParameter("$name", name));
+            using var reader = read.ExecuteReader();
+            while (reader.Read())
+            {
+                var document = reader.GetString(0);
+                if (document.Length > 0)
+                {
+                    lastDocument = document;
+                }
+
+                descriptions.Add(reader.GetString(1));
+                if (!reader.IsDBNull(3))
+                {
+                    lastType = reader.GetString(3);
+                }
+
+                chunkIds = MergeProvenance(chunkIds, ParseStoredChunkIds(reader.GetString(2)));
+            }
+        }
+
+        if (chunkIds is null)
+        {
+            DeleteEntity(name);
+            return;
+        }
+
+        using var write = _connection.CreateCommand();
+        write.Parameters.Add(new SqliteParameter("$name", name));
+
+        write.CommandText = """
+            UPDATE entities
+            SET description = $description,
+                source_chunk_ids = $chunkIds,
+                source_document_id = $document,
+                type = COALESCE($type, type)
+            WHERE name = $name
+            """;
+        write.Parameters.Add(new SqliteParameter("$description", string.Join('\n', descriptions)));
+        write.Parameters.Add(new SqliteParameter("$chunkIds", chunkIds.Count > 0
+            ? FormatChunkIds(chunkIds)
+            : (object)DBNull.Value));
+        write.Parameters.Add(new SqliteParameter("$document", lastDocument ?? (object)DBNull.Value));
+        write.Parameters.Add(new SqliteParameter("$type", lastType ?? (object)DBNull.Value));
+        write.ExecuteNonQuery();
     }
 
     public ValueTask DisposeAsync()

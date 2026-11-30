@@ -1,5 +1,6 @@
 using Microsoft.Extensions.AI;
 using NSubstitute;
+using Rag.NET.Graph;
 using Rag.NET.Storage;
 using Rag.NET.Models;
 using Rag.NET.Models.Options;
@@ -8,9 +9,39 @@ using Xunit;
 
 namespace Rag.NET.GraphRag.Tests;
 
-public class GraphGlobalSearchBehaviorTests
+public class GraphGlobalSearchBehaviorTests : IAsyncLifetime
 {
     private readonly IChatClient _chatClient = Substitute.For<IChatClient>();
+
+    /// <summary>
+    /// Holds the communities the report chunks name. Global search sends each community's current
+    /// report, and leaves out a chunk whose community holds none (#1112).
+    /// </summary>
+    private readonly SqliteGraphStore _graph = new(":memory:");
+
+    private readonly List<Community> _communities = [];
+
+    /// <summary>Communities 0 to 9, whose reports match <see cref="CreateCommunityResults"/>.</summary>
+    public async ValueTask InitializeAsync()
+    {
+        for (var i = 0; i < 10; i++)
+        {
+            _communities.Add(new Community(i, 0, [], $"Community report {i} about various topics"));
+        }
+
+        await _graph.SetCommunitiesAsync(_communities, TestContext.Current.CancellationToken);
+    }
+
+    public ValueTask DisposeAsync() => _graph.DisposeAsync();
+
+    /// <summary>Adds a community with the given report and returns its id.</summary>
+    private async Task<int> AddCommunityAsync(string? report)
+    {
+        var id = 100 + _communities.Count;
+        _communities.Add(new Community(id, 0, [], report));
+        await _graph.SetCommunitiesAsync(_communities, TestContext.Current.CancellationToken);
+        return id;
+    }
 
     /// <summary>
     /// The store global search now reads community reports from (#247).
@@ -33,7 +64,10 @@ public class GraphGlobalSearchBehaviorTests
                 new([new Embedding<float>(new float[] { 0.1f, 0.2f, 0.3f })])));
 
     /// <summary>Puts a community report in the graph chunk store, where the behaviour looks.</summary>
-    private async Task SeedReportAsync(string text) =>
+    private async Task SeedReportAsync(string text) => await SeedReportAsync(text, await AddCommunityAsync(text));
+
+    /// <summary>Puts a report chunk naming the given community in the graph chunk store.</summary>
+    private async Task SeedReportAsync(string text, int communityId) =>
         await _chunkStore.Store.StoreAsync(
         [
             new EmbeddedChunk
@@ -42,10 +76,11 @@ public class GraphGlobalSearchBehaviorTests
                 {
                     Text = text,
                     DocumentId = new DocumentId("graphrag://communities"),
-                    ChunkIndex = -1,
+                    ChunkIndex = -(communityId + 1),
                     Metadata = new Dictionary<string, MetadataValue>(StringComparer.Ordinal)
                     {
                         ["graph_type"] = "community_report",
+                        ["community_id"] = communityId.ToString(System.Globalization.CultureInfo.InvariantCulture),
                     },
                 },
                 Embedding = new float[] { 0.1f, 0.2f, 0.3f },
@@ -78,7 +113,7 @@ public class GraphGlobalSearchBehaviorTests
     public async Task HandleAsync_CollectsCommunityReportsAndMapReduces()
     {
         var options = new GraphRagGlobalSearchOptions { GlobalBatchSize = 5 };
-        var sut = new GraphGlobalSearchBehavior(_chatClient, options, _chunkStore, _embedder);
+        var sut = new GraphGlobalSearchBehavior(_chatClient, options, _chunkStore, _embedder, _graph);
         var ctx = CreateContext();
         var results = CreateCommunityResults(3);
 
@@ -101,7 +136,7 @@ public class GraphGlobalSearchBehaviorTests
     public async Task HandleAsync_RespectsGlobalBatchSize()
     {
         var options = new GraphRagGlobalSearchOptions { GlobalBatchSize = 2 };
-        var sut = new GraphGlobalSearchBehavior(_chatClient, options, _chunkStore, _embedder);
+        var sut = new GraphGlobalSearchBehavior(_chatClient, options, _chunkStore, _embedder, _graph);
         var ctx = CreateContext();
         var results = CreateCommunityResults(4);
 
@@ -124,7 +159,7 @@ public class GraphGlobalSearchBehaviorTests
     public async Task HandleAsync_NoCommunityReports_ReturnsStandardResults()
     {
         var options = new GraphRagGlobalSearchOptions();
-        var sut = new GraphGlobalSearchBehavior(_chatClient, options, _chunkStore, _embedder);
+        var sut = new GraphGlobalSearchBehavior(_chatClient, options, _chunkStore, _embedder, _graph);
         var ctx = CreateContext();
 
         var results = (IReadOnlyList<SearchResult>)new List<SearchResult>
@@ -160,7 +195,7 @@ public class GraphGlobalSearchBehaviorTests
             GlobalBatchSize = 5,
             GlobalChatClient = globalClient,
         };
-        var sut = new GraphGlobalSearchBehavior(_chatClient, options, _chunkStore, _embedder);
+        var sut = new GraphGlobalSearchBehavior(_chatClient, options, _chunkStore, _embedder, _graph);
         var ctx = CreateContext();
         var results = CreateCommunityResults(2);
 
@@ -188,7 +223,7 @@ public class GraphGlobalSearchBehaviorTests
     public async Task HandleAsync_ReducesToSingleResult()
     {
         var options = new GraphRagGlobalSearchOptions { GlobalBatchSize = 5 };
-        var sut = new GraphGlobalSearchBehavior(_chatClient, options, _chunkStore, _embedder);
+        var sut = new GraphGlobalSearchBehavior(_chatClient, options, _chunkStore, _embedder, _graph);
         var ctx = CreateContext();
 
         // Mix community reports with a regular result
@@ -227,7 +262,7 @@ public class GraphGlobalSearchBehaviorTests
     public async Task HandleAsync_SingleCommunityReport_StillProcesses()
     {
         var options = new GraphRagGlobalSearchOptions { GlobalBatchSize = 5 };
-        var sut = new GraphGlobalSearchBehavior(_chatClient, options, _chunkStore, _embedder);
+        var sut = new GraphGlobalSearchBehavior(_chatClient, options, _chunkStore, _embedder, _graph);
         var ctx = CreateContext();
         var results = CreateCommunityResults(1);
 
@@ -266,7 +301,7 @@ public class GraphGlobalSearchBehaviorTests
     {
         await SeedReportAsync("a community report");
         var sut = new GraphGlobalSearchBehavior(
-            _chatClient, new GraphRagGlobalSearchOptions(), _chunkStore, _embedder);
+            _chatClient, new GraphRagGlobalSearchOptions(), _chunkStore, _embedder, _graph);
         SetupChatClient("global answer");
 
         var calls = 0;
@@ -293,7 +328,7 @@ public class GraphGlobalSearchBehaviorTests
     public async Task HandleAsync_CandidateSetAlreadyHasReports_UsesThemWithoutFetching()
     {
         var sut = new GraphGlobalSearchBehavior(
-            _chatClient, new GraphRagGlobalSearchOptions(), _chunkStore, _embedder);
+            _chatClient, new GraphRagGlobalSearchOptions(), _chunkStore, _embedder, _graph);
         SetupChatClient("global answer");
 
         // Nothing seeded into the chunk store: if the behaviour went there anyway it would find no
@@ -321,7 +356,7 @@ public class GraphGlobalSearchBehaviorTests
     {
         await SeedReportAsync("acme report");
         var sut = new GraphGlobalSearchBehavior(
-            _chatClient, new GraphRagGlobalSearchOptions(), _chunkStore, _embedder);
+            _chatClient, new GraphRagGlobalSearchOptions(), _chunkStore, _embedder, _graph);
         SetupChatClient("global answer");
 
         var ctx = new RetrievalContext
@@ -373,6 +408,114 @@ public class GraphGlobalSearchBehaviorTests
                 Arg.Any<IEnumerable<ChatMessage>>(), Arg.Any<ChatOptions?>(), Arg.Any<CancellationToken>())
             .Returns(new ChatResponse([new ChatMessage(ChatRole.Assistant, response)]));
 
+    /// <remarks>
+    /// Removing a document drops its communities' reports, but their chunks stay in the chunk store
+    /// until the next detection run (#1112). Global search must not quote a dropped report, with or
+    /// without a retrieval guard.
+    /// </remarks>
+    [Fact]
+    public async Task AReportChunkWhoseCommunityLostItsReportIsLeftOut()
+    {
+        var dropped = await AddCommunityAsync(null);
+        await SeedReportAsync("STALE report about a deleted document", dropped);
+        await SeedReportAsync("current report");
+        var sut = new GraphGlobalSearchBehavior(
+            _chatClient, new GraphRagGlobalSearchOptions(), _chunkStore, _embedder, _graph);
+        SetupChatClient("global answer");
+
+        _ = await sut.HandleAsync(CreateContext(), CancellationToken.None,
+            (c, _) => ValueTask.FromResult(PlainResults()));
+
+        var prompts = PromptsSent();
+        Assert.Contains(prompts, p => p.Contains("current report", StringComparison.Ordinal));
+        Assert.DoesNotContain(prompts, p => p.Contains("STALE", StringComparison.Ordinal));
+    }
+
+    /// <remarks>
+    /// The text sent is the community's current report, not the chunk's, so a chunk written by an
+    /// earlier detection run cannot put old text in front of the model.
+    /// </remarks>
+    [Fact]
+    public async Task TheCurrentReportIsSentRatherThanTheChunksText()
+    {
+        var id = await AddCommunityAsync("the current report");
+        await SeedReportAsync("an OLD report", id);
+        var sut = new GraphGlobalSearchBehavior(
+            _chatClient, new GraphRagGlobalSearchOptions(), _chunkStore, _embedder, _graph);
+        SetupChatClient("global answer");
+
+        _ = await sut.HandleAsync(CreateContext(), CancellationToken.None,
+            (c, _) => ValueTask.FromResult(PlainResults()));
+
+        var prompts = PromptsSent();
+        Assert.Contains(prompts, p => p.Contains("the current report", StringComparison.Ordinal));
+        Assert.DoesNotContain(prompts, p => p.Contains("OLD", StringComparison.Ordinal));
+    }
+
+    /// <remarks>
+    /// The fetch is bounded by <c>GlobalReportCandidates</c>, and a stale chunk can rank above every
+    /// current report. With a bound of one it takes the only slot, so the fetch has to look further
+    /// when nothing it returned survives the check.
+    /// </remarks>
+    [Fact]
+    public async Task AStaleReportTakingEveryFetchSlotDoesNotHideACurrentOne()
+    {
+        await SeedReportAsync("STALE report about a deleted document", await AddCommunityAsync(null));
+        var current = await AddCommunityAsync("current report");
+        await _chunkStore.Store.StoreAsync(
+        [
+            new EmbeddedChunk
+            {
+                Chunk = new TextChunk
+                {
+                    Text = "current report",
+                    DocumentId = new DocumentId("graphrag://communities"),
+                    ChunkIndex = -(current + 1),
+                    Metadata = new Dictionary<string, MetadataValue>(StringComparer.Ordinal)
+                    {
+                        ["graph_type"] = "community_report",
+                        ["community_id"] = current.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    },
+                },
+                Embedding = new float[] { 0.3f, 0.2f, 0.1f },
+            },
+        ], TestContext.Current.CancellationToken);
+        var sut = new GraphGlobalSearchBehavior(
+            _chatClient, new GraphRagGlobalSearchOptions { GlobalReportCandidates = 1 }, _chunkStore, _embedder, _graph);
+        SetupChatClient("global answer");
+
+        _ = await sut.HandleAsync(CreateContext(), CancellationToken.None,
+            (c, _) => ValueTask.FromResult(PlainResults()));
+
+        var prompts = PromptsSent();
+        Assert.Contains(prompts, p => p.Contains("current report", StringComparison.Ordinal));
+        Assert.DoesNotContain(prompts, p => p.Contains("STALE", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task WithNoCurrentReportGlobalSearchCallsNoModel()
+    {
+        await SeedReportAsync("STALE report", await AddCommunityAsync(null));
+        var sut = new GraphGlobalSearchBehavior(
+            _chatClient, new GraphRagGlobalSearchOptions(), _chunkStore, _embedder, _graph);
+
+        var articles = PlainResults();
+
+        var actual = await sut.HandleAsync(CreateContext(), CancellationToken.None,
+            (c, _) => ValueTask.FromResult(articles));
+
+        Assert.Equal(articles, actual);
+        await _chatClient.DidNotReceiveWithAnyArgs().GetResponseAsync(
+            Arg.Any<IEnumerable<ChatMessage>>(), Arg.Any<ChatOptions?>(), Arg.Any<CancellationToken>());
+    }
+
+    /// <summary>The text of every prompt the chat client was sent.</summary>
+    private List<string> PromptsSent() =>
+        _chatClient.ReceivedCalls()
+            .Where(c => string.Equals(c.GetMethodInfo().Name, nameof(IChatClient.GetResponseAsync), StringComparison.Ordinal))
+            .Select(c => string.Join("\n", ((IEnumerable<ChatMessage>)c.GetArguments()[0]!).Select(m => m.Text)))
+            .ToList();
+
     private static IReadOnlyList<SearchResult> CreateCommunityResults(int count)
     {
         var results = new List<SearchResult>();
@@ -388,6 +531,7 @@ public class GraphGlobalSearchBehaviorTests
                     Metadata = new Dictionary<string, MetadataValue>(StringComparer.Ordinal)
                     {
                         ["graph_type"] = "community_report",
+                        ["community_id"] = i.ToString(System.Globalization.CultureInfo.InvariantCulture),
                     },
                 },
                 Score = 0.7 - i * 0.1,

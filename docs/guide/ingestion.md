@@ -113,7 +113,7 @@ public sealed class IngestionOptions
 }
 ```
 
-When `Overwrite = true`, the pipeline calls `IVectorStore.DeleteByDocumentIdAsync` before the document is parsed, purging the previous version's vectors outright. That vector-store delete is now **the only thing `Overwrite` exclusively buys**:
+When `Overwrite = true`, the pipeline calls `IVectorStore.DeleteByDocumentIdAsync` before the document is parsed, purging the previous version's vectors outright. That up-front vector-store delete is what `Overwrite` exclusively buys, together with one GraphRAG equivalent: with `UseGraphRag` or `UseMindMapExtraction`, it also removes the document's graph data and graph chunks before parsing, so they are gone even when the new version fails to parse or yields no chunks. Without `Overwrite`, the graph is replaced only when the new version is written. See [GraphRAG](graphrag.md).
 
 ```csharp
 await pipeline.IngestAsync(stream, metadata,
@@ -130,6 +130,7 @@ So the old advice — *"without `Overwrite`, re-ingesting the same `DocumentId` 
 | `IRagDataManager` | Clean replace | Clean replace (purged earlier, before parsing) |
 | Vector store | **Partial** — upserted on `(documentId, chunkIndex)`, so a *shorter* replacement strands the tail | Clean replace |
 | Parent chunk store | **Partial** — upserted on `(documentId, parentChunkIndex)` | **Partial** — `Overwrite` does not purge parent chunks either; only `IIngestor.DeleteAsync` does |
+| GraphRAG graph and graph chunks | Clean replace | Clean replace |
 
 A 9-chunk document re-ingested as 5 chunks therefore leaves chunks 5–8 in the vector store and retrievable unless `Overwrite` is set. **Set `Overwrite` on refresh operations where the document may have shrunk.** You no longer need it to avoid duplicate BM25 postings.
 

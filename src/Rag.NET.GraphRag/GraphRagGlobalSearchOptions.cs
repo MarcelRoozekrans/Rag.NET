@@ -44,6 +44,11 @@ public sealed class GraphRagGlobalSearchOptions
     /// silently restore the old do-nothing behaviour. The second retrieval only happens when the
     /// first found no reports, so a pipeline already surfacing them pays nothing.
     /// </para>
+    /// <para>
+    /// If none of the reports fetched is still its community's current report, and the store
+    /// returned as many as asked for, the fetch is repeated with twice the bound until one
+    /// survives or the store runs out, so stale chunks ranking first cannot hide a current one.
+    /// </para>
     /// </summary>
     [GreaterThan(0, When = nameof(GlobalReportCandidatesIsSet))]
     public int? GlobalReportCandidates { get; set; }

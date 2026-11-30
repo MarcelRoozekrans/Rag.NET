@@ -38,17 +38,31 @@ public class GraphRagBenchmarks
     private GraphGlobalSearchBehavior _globalSearchBehavior = null!;
     private IReadOnlyList<SearchResult> _globalSearchResults = null!;
 
+    /// <summary>Holds the communities the report fixtures name, with their current reports.</summary>
+    /// <remarks>
+    /// Global search sends each community's current report and leaves out a chunk whose
+    /// community holds none (#1112), so the fixtures need a real store behind them.
+    /// </remarks>
+    private SqliteGraphStore _communityStore = null!;
+
     [GlobalSetup]
     public void Setup()
     {
         _graph = BuildRandomGraph(NodeCount);
         _chunks = BuildChunks(Math.Min(NodeCount, 20));
         _globalSearchResults = BuildCommunitySearchResults(Math.Max(NodeCount / 10, 3));
+        _communityStore = new SqliteGraphStore(":memory:");
+        _communityStore.SetCommunitiesAsync(
+                _globalSearchResults
+                    .Select((r, i) => new Community(i, 0, [], r.Chunk.Text))
+                    .ToList())
+            .GetAwaiter().GetResult();
         _globalSearchBehavior = new GraphGlobalSearchBehavior(
             new FakeChatClient(),
             new GraphRagGlobalSearchOptions(),
             BuildChunkStore(),
-            new FakeEmbeddingGenerator(EmbeddingDimensions));
+            new FakeEmbeddingGenerator(EmbeddingDimensions),
+            _communityStore);
         // Behaviors that use the NSubstitute IGraphStore mock are rebuilt each
         // iteration to prevent call-record accumulation from inflating timings.
         RebuildMockDependentBehaviors();
@@ -56,6 +70,9 @@ public class GraphRagBenchmarks
 
     [IterationSetup]
     public void IterationSetup() => RebuildMockDependentBehaviors();
+
+    [GlobalCleanup]
+    public void Cleanup() => _communityStore?.DisposeAsync().AsTask().GetAwaiter().GetResult();
 
     /// <summary>An empty graph chunk store — the searches this benchmark times do not read it.</summary>
     /// <remarks>
@@ -191,7 +208,7 @@ public class GraphRagBenchmarks
             var metadata = new Dictionary<string, MetadataValue>(StringComparer.Ordinal)
             {
                 ["graph_type"] = "community_report",
-                ["graph_community_id"] = i.ToString(CultureInfo.InvariantCulture),
+                ["community_id"] = i.ToString(CultureInfo.InvariantCulture),
             };
 
             results.Add(new SearchResult

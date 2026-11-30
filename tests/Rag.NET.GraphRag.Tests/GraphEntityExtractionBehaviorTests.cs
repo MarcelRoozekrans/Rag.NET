@@ -448,6 +448,117 @@ public class GraphEntityExtractionBehaviorTests : IAsyncDisposable
         Assert.DoesNotContain(ctx.EmbeddedChunks, c => c.Chunk.Text.Contains("[REDACTED]", StringComparison.Ordinal));
     }
 
+    private static ValueTask<IngestionResult> Next(IngestionContext c, CancellationToken ct) =>
+        ValueTask.FromResult(new IngestionResult { DocumentId = c.Metadata.DocumentId, ChunksStored = 0 });
+
+    /// <remarks>
+    /// Before #1112 a re-ingest appended: the description doubled and every edge was stored twice.
+    /// </remarks>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReIngestingADocumentLeavesItsGraphAsOneIngestWrote(bool overwrite)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var sut = new GraphEntityExtractionBehavior(
+            _chatClient, _embedder, _graphStore, new GraphRagOptions { GleaningPasses = 0 });
+        SetupChatClient(ValidJson);
+        SetupEmbedder(4);
+
+        await sut.HandleAsync(CreateContext(overwrite), ct, Next);
+        await sut.HandleAsync(CreateContext(overwrite), ct, Next);
+
+        var snapshot = await _graphStore.GetFullGraphAsync(ct);
+        Assert.Equal("Tech company", Assert.Single(snapshot.Entities).Description);
+        Assert.Single(snapshot.Relationships);
+    }
+
+    /// <remarks>
+    /// The case from the #1123 review: a new version of the document reuses chunk key
+    /// <c>test-doc_0</c>, so text from the old version would be judged by the new chunk's metadata.
+    /// It must be gone before anything reads the graph again.
+    /// </remarks>
+    [Fact]
+    public async Task ANewVersionReusingAChunkKeyLeavesNoTextFromTheOldVersion()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var sut = new GraphEntityExtractionBehavior(
+            _chatClient, _embedder, _graphStore, new GraphRagOptions { GleaningPasses = 0 });
+        SetupEmbedder(4);
+
+        SetupChatClient(ValidJson);
+        await sut.HandleAsync(CreateContext(), ct, Next);
+
+        SetupChatClient("""
+            {"entities":[{"name":"Contoso","type":"Organization","description":"Retailer"}],"relationships":[]}
+            """);
+        await sut.HandleAsync(CreateContext(), ct, Next);
+
+        var snapshot = await _graphStore.GetFullGraphAsync(ct);
+        var entity = Assert.Single(snapshot.Entities);
+        Assert.Equal("Contoso", entity.Name);
+        Assert.Equal(["test-doc_0"], entity.SourceChunkIds);
+        Assert.Empty(snapshot.Relationships);
+    }
+
+    [Fact]
+    public async Task ReIngestingKeepsWhatOtherDocumentsWrote()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await _graphStore.AddEntitiesAsync(
+            [new GraphEntity("Microsoft", "Organization", "From another document")
+            {
+                SourceDocumentId = "other-doc",
+                SourceChunkIds = ["other-doc_0"],
+            }], ct);
+        var sut = new GraphEntityExtractionBehavior(
+            _chatClient, _embedder, _graphStore, new GraphRagOptions { GleaningPasses = 0 });
+        SetupChatClient(ValidJson);
+        SetupEmbedder(4);
+
+        await sut.HandleAsync(CreateContext(), ct, Next);
+        await sut.HandleAsync(CreateContext(), ct, Next);
+
+        var microsoft = Assert.Single(await _graphStore.GetEntitiesAsync(["Microsoft"], ct));
+        Assert.Equal("From another document\nTech company", microsoft.Description);
+        Assert.Equal(["other-doc_0", "test-doc_0"], microsoft.SourceChunkIds);
+    }
+
+    /// <remarks>
+    /// Disabled extraction still removes the document's earlier graph, so a re-ingest never leaves
+    /// an older version's graph data behind.
+    /// </remarks>
+    [Fact]
+    public async Task ReIngestingWithExtractionDisabledStillRemovesTheOldGraph()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        SetupChatClient(ValidJson);
+        SetupEmbedder(4);
+        await new GraphEntityExtractionBehavior(
+                _chatClient, _embedder, _graphStore, new GraphRagOptions { GleaningPasses = 0 })
+            .HandleAsync(CreateContext(), ct, Next);
+
+        await new GraphEntityExtractionBehavior(
+                _chatClient, _embedder, _graphStore, new GraphRagOptions { Enabled = false })
+            .HandleAsync(CreateContext(), ct, Next);
+
+        var snapshot = await _graphStore.GetFullGraphAsync(ct);
+        Assert.Empty(snapshot.Entities);
+        Assert.Empty(snapshot.Relationships);
+    }
+
+    private static IngestionContext CreateContext(bool overwrite)
+    {
+        var ctx = CreateContext();
+        return new IngestionContext
+        {
+            Stream = ctx.Stream,
+            Metadata = ctx.Metadata,
+            Options = new Rag.NET.Models.Options.IngestionOptions { Overwrite = overwrite },
+            Chunks = { ctx.Chunks[0] },
+        };
+    }
+
     private static IngestionContext CreateContext()
     {
         var ctx = new IngestionContext
