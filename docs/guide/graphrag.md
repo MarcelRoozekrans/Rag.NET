@@ -258,7 +258,11 @@ What a document contributed to the graph leaves with it (#1112):
   A re-ingest used to append: each one added another copy of the description and stored every edge
   again.
 - **`IIngestor.DeleteAsync` reaches the graph.** It removes the document's graph data and its chunks
-  in the graph chunk store. `UseGraphRag` registers an `IDocumentDeletionHook` for this.
+  in the graph chunk store. `UseGraphRag` and `UseMindMapExtraction` register one
+  `IDocumentDeletionHook` for this between them.
+- **Mind maps follow the same rule.** With `ExtractAtIngestion`, a re-ingest replaces the document's
+  mind map. With GraphRAG extraction in the same pipeline, the earlier graph is removed once, before
+  the map is written, so extraction keeps the new map.
 - **Shared entities keep the other documents' parts.** `SqliteGraphStore` records each document's
   contribution to an entity, its text and source chunks, so removing one document keeps what the
   others wrote. An entity no other document mentions is removed, and the document's relationships

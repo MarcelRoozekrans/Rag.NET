@@ -86,3 +86,8 @@ Where the build placed what the design describes:
 - Detection is due when a community has no report. That is read from the graph on each ingest, so
   no flag is shared between behaviours and a delete in another process is picked up as well.
 - An entity whose last contribution goes is removed with its community memberships.
+- Mind-map extraction writes a document's nodes before GraphRAG extraction, so the first graph
+  writer in an ingest removes the document's earlier graph, once per store, and the second leaves
+  it. Removing at the start of GraphRAG extraction alone deleted the map the same ingest wrote. Mind
+  maps are replaced on re-ingest too, and `UseMindMapExtraction` registers the deletion hook, once
+  alongside `UseGraphRag`.
