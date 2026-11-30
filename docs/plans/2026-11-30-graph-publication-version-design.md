@@ -35,14 +35,17 @@ Checked against main at 0b2ef0fd.
    ingest of the document runs. The ingestion guide drops "not supported" for one ingestor and
    keeps it for several.
 2. **A store-held graph version.** `SqliteGraphStore` keeps a persisted version and bumps it on
-   every write to entities, relationships or contributions. `GraphSnapshot` carries the version it
-   was read at. Each publication also gets its own id from a second persisted counter, bumped on
+   every write to entities, relationships or contributions, in the same transaction as the write.
+   `GraphSnapshot` carries the version it was read at: the rows and the version come from one read
+   transaction, so a snapshot never pairs older rows with a newer version. Each publication also gets its own id from a second persisted counter, bumped on
    every commit, so two runs built from one snapshot still publish under different ids.
    `Community` gets a `Generation`: that publication id. The store records the snapshot version
    each publication was built from. The new members are init properties, and `IGraphStore` gets
    default members, so the change is additive.
 3. **Commits are ordered by snapshot version.** A run is refused at commit when the published set
-   was built from a newer snapshot than its own. This replaces start tickets and closes items 3
+   was built from a newer snapshot than its own. A run built from the same version may replace it:
+   both read the same rows, and the replacement publishes under its own id, so readers can still
+   tell the two apart. This replaces start tickets and closes items 3
    and 6. The content check from #1127 stays beside it: a removal since the snapshot that changes
    text the run read gets the run refused, and additions pass. The check compares current text,
    so a removal followed by a re-ingest that restores the same text passes it; the reports then
@@ -76,3 +79,4 @@ Checked against main at 0b2ef0fd.
 - A report chunk from an earlier generation is not mapped, even with the same community id.
 - A report republished with identical text between the two guarded reads is not mapped.
 - The version survives reopening the SQLite store.
+- A write committed during a snapshot read appears in both the rows and the version, or in neither.
