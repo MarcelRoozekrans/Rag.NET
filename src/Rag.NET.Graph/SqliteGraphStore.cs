@@ -18,9 +18,40 @@ public sealed class SqliteGraphStore : IGraphStore
         _connection = new SqliteConnection(connectionString);
         _connection.Open();
         var contributionsExisted = TableExists("entity_contributions");
+        _contributionsReady = contributionsExisted;
         CreateTables();
+        Migrate();
+        UpgradeProvenance(contributionsExisted);
+    }
+
+    /// <summary>
+    /// Whether <c>entity_contributions</c> exists and holds every entity, so writes keep it current.
+    /// </summary>
+    /// <remarks>
+    /// False only while a file written before #1112 is opened: <see cref="FoldExistingKeys"/> then
+    /// rewrites entities before the table exists, and <see cref="UpgradeProvenance"/> seeds it from
+    /// the result.
+    /// </remarks>
+    private bool _contributionsReady;
+
+    /// <summary>Creates what removing one document reads (#1112), seeding it on a file from before.</summary>
+    /// <remarks>
+    /// One transaction, so a process stopped part way leaves a file without the table, and the next
+    /// open seeds it again. Committing the table first and seeding it after would leave legacy
+    /// entities with no contribution on the next open, where removal would never find them.
+    /// </remarks>
+    /// <param name="contributionsExisted">Whether the table existed before this store opened the file.</param>
+    private void UpgradeProvenance(bool contributionsExisted)
+    {
+        using var transaction = _connection.BeginTransaction();
         CreateProvenanceTables();
-        Migrate(contributionsExisted);
+        if (!contributionsExisted)
+        {
+            SeedContributions();
+        }
+
+        transaction.Commit();
+        _contributionsReady = true;
     }
 
     /// <summary>Creates what removing one document from the graph reads (#1112).</summary>
@@ -161,21 +192,13 @@ public sealed class SqliteGraphStore : IGraphStore
     /// need no row rewriting, and the check is one pass over the names.
     /// </para>
     /// </remarks>
-    /// <param name="contributionsExisted">
-    /// Whether <c>entity_contributions</c> existed before this store opened the file.
-    /// </param>
-    private void Migrate(bool contributionsExisted)
+    private void Migrate()
     {
         EnsureColumn("entities", "display_name");
         EnsureColumn("relationships", "source_display");
         EnsureColumn("relationships", "target_display");
         EnsureColumn("relationships", "source_chunk_ids");
         FoldExistingKeys();
-
-        if (!contributionsExisted)
-        {
-            SeedContributions();
-        }
     }
 
     /// <summary>Gives every entity written before #1112 one contribution.</summary>
@@ -188,21 +211,18 @@ public sealed class SqliteGraphStore : IGraphStore
     /// graph store gives exact per-document provenance.
     /// </para>
     /// <para>
-    /// Runs after <see cref="FoldExistingKeys"/> and clears the table first: the fold re-inserts
-    /// entities through <see cref="UpsertEntity"/>, which writes contributions of its own.
+    /// Runs inside <see cref="UpgradeProvenance"/>'s transaction, after <see cref="FoldExistingKeys"/>
+    /// has merged the keys, so each folded entity gets one contribution.
     /// </para>
     /// </remarks>
     private void SeedContributions()
     {
-        using var transaction = _connection.BeginTransaction();
         using var cmd = _connection.CreateCommand();
         cmd.CommandText = """
-            DELETE FROM entity_contributions;
             INSERT INTO entity_contributions (entity_name, document_id, description, source_chunk_ids)
             SELECT name, COALESCE(source_document_id, ''), description, source_chunk_ids FROM entities;
             """;
         cmd.ExecuteNonQuery();
-        transaction.Commit();
     }
 
     /// <summary>Adds a nullable TEXT column when the table does not already have it.</summary>
@@ -401,6 +421,11 @@ public sealed class SqliteGraphStore : IGraphStore
     /// <param name="entity">The entity being written.</param>
     private void UpsertContribution(GraphEntity entity)
     {
+        if (!_contributionsReady)
+        {
+            return;
+        }
+
         var name = Fold(entity.Name);
         var document = entity.SourceDocumentId ?? string.Empty;
 

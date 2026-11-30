@@ -141,6 +141,54 @@ public sealed class GraphDocumentDeletionTests
         Assert.True(result.IsSuccess);
     }
 
+    /// <remarks>
+    /// <c>Overwrite</c> promises the old document is gone whatever happens next. A replacement
+    /// that yields no chunks never reaches graph extraction or the router, so the graph has to be
+    /// purged up front, the way <c>OverwriteBehavior</c> purges the document stores.
+    /// </remarks>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OverwriteRemovesTheGraphUpFront(bool overwrite)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var chunks = new InMemoryVectorStore();
+        await using var graph = new SqliteGraphStore(":memory:");
+        await graph.AddEntitiesAsync(
+            [new GraphEntity("Acme", "Organization", "from docA") { SourceDocumentId = "docA", SourceChunkIds = ["docA_0"] }], ct);
+        await chunks.StoreAsync([GraphChunk("docA", "Acme as docA tells it")], ct);
+        var sut = new GraphOverwriteBehavior(graph, new GraphChunkStore(chunks));
+        var ctx = new Rag.NET.Ingestion.IngestionContext
+        {
+            Stream = Stream.Null,
+            Metadata = new DocumentMetadata { DocumentId = new DocumentId("docA"), FileName = "docA.txt" },
+            Options = new IngestionOptions { Overwrite = overwrite },
+        };
+
+        _ = await sut.HandleAsync(ctx, ct, (c, _) => ValueTask.FromResult(
+            new IngestionResult { DocumentId = c.Metadata.DocumentId, ChunksStored = 0 }));
+
+        var entities = (await graph.GetFullGraphAsync(ct)).Entities;
+        var left = await chunks.SearchAsync(new float[] { 0.1f, 0.2f, 0.3f }, new SearchOptions { TopK = 10 }, ct);
+        Assert.Equal(overwrite ? 0 : 1, entities.Count);
+        Assert.Equal(overwrite ? 0 : 1, left.Count);
+    }
+
+    [Fact]
+    public void TheOverwritePurgeRunsRightAfterOverwriteBehavior()
+    {
+        var services = new ServiceCollection();
+        services.AddRagNet(rag => rag.UseGraphRag().UseMindMapExtraction());
+
+        using var provider = services.BuildServiceProvider();
+        var types = provider.GetRequiredService<IngestionPipelineBuilder>().GetBehaviorTypes().ToList();
+
+        Assert.Equal(
+            types.IndexOf(typeof(Rag.NET.Ingestion.Behaviors.OverwriteBehavior)) + 1,
+            types.IndexOf(typeof(GraphOverwriteBehavior)));
+        Assert.Single(types, t => t.Equals(typeof(GraphOverwriteBehavior)));
+    }
+
     private static EmbeddedChunk GraphChunk(string document, string text) => new()
     {
         Chunk = new TextChunk

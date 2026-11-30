@@ -257,6 +257,9 @@ What a document contributed to the graph leaves with it (#1112):
   wrote, with or without `IngestionOptions.Overwrite`, and the document's graph chunks are replaced.
   A re-ingest used to append: each one added another copy of the description and stored every edge
   again.
+  With `Overwrite` the graph is removed up front, so a replacement that fails to parse or yields no
+  chunks leaves nothing of the old one. Without it, such a re-ingest keeps the old graph, as it keeps
+  the old BM25 postings.
 - **`IIngestor.DeleteAsync` reaches the graph.** It removes the document's graph data and its chunks
   in the graph chunk store. `UseGraphRag` and `UseMindMapExtraction` register one
   `IDocumentDeletionHook` for this between them.

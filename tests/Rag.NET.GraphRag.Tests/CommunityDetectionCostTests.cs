@@ -240,6 +240,38 @@ public sealed class CommunityDetectionCostTests : IAsyncDisposable
     }
 
     /// <remarks>
+    /// Two ingests can load the same snapshot with a report missing. Only one may run detection:
+    /// the other would repeat Leiden, PageRank and every report call for the same graph.
+    /// </remarks>
+    [Fact]
+    public async Task AMissingReportStartsOneDetectionWhileAnotherRuns()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await SeedTwoCliquesAsync();
+        var sut = new CommunityDetectionBehavior(
+            _chatClient, _embedder, _inner, new GraphRagOptions { Enabled = true });
+        SetupModels();
+        await RunOnceAsync(sut, "doc-0");
+        var communities = (await _inner.GetFullGraphAsync(ct)).Communities;
+        await _inner.SetCommunitiesAsync([communities[0] with { ReportSummary = null }, .. communities.Skip(1)], ct);
+
+        var gate = new TaskCompletionSource<ChatResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _chatClient.ClearReceivedCalls();
+        _ = _chatClient.GetResponseAsync(
+                Arg.Any<IEnumerable<ChatMessage>>(), Arg.Any<ChatOptions?>(), Arg.Any<CancellationToken>())
+            .Returns(_ => gate.Task);
+
+        var first = RunOnceAsync(sut, "doc-1");
+        var second = RunOnceAsync(sut, "doc-2");
+        gate.SetResult(new ChatResponse([new ChatMessage(ChatRole.Assistant, "A summary of the community.")]));
+        await Task.WhenAll(first, second);
+
+        var reportCalls = _chatClient.ReceivedCalls().Count(c => string.Equals(
+            c.GetMethodInfo().Name, nameof(IChatClient.GetResponseAsync), StringComparison.Ordinal));
+        Assert.Equal((await _inner.GetFullGraphAsync(ct)).Communities.Count, reportCalls);
+    }
+
+    /// <remarks>
     /// One set under one id, with one index per report, so the router can replace the set and no
     /// two reports share a key. They went under the document that triggered detection before.
     /// </remarks>

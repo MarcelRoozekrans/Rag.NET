@@ -67,6 +67,10 @@ public sealed class CommunityDetectionBehavior(
 
     private readonly Lock _detectionGate = new();
 
+    /// <summary>Whether a detection is running, so a missing report starts only one (#1112).</summary>
+    /// <remarks>Guarded by <see cref="_detectionGate"/>.</remarks>
+    private bool _detecting;
+
     /// <summary>
     /// Decides whether the graph has grown enough since the last detection to justify another.
     /// </summary>
@@ -85,7 +89,12 @@ public sealed class CommunityDetectionBehavior(
     /// <para>
     /// <b>Also true when a community has no report.</b> Removing a document drops the reports of the
     /// communities it touched (#1112), and they are written again here, on the next ingest, whatever
-    /// the growth since the last detection.
+    /// the growth since the last detection. Not while another detection runs: two ingests loading
+    /// the same snapshot would otherwise both regenerate every report. A snapshot loaded just before
+    /// that run finishes can still start one more.
+    /// </para>
+    /// <para>
+    /// Marks a detection as running when it returns true; <see cref="EndDetection"/> clears it.
     /// </para>
     /// </remarks>
     /// <param name="entityCount">Entities currently in the graph.</param>
@@ -95,20 +104,29 @@ public sealed class CommunityDetectionBehavior(
     {
         lock (_detectionGate)
         {
-            if (reportMissing || _entitiesAtLastDetection < 0 || options.CommunityDetectionGrowthThreshold <= 0)
-            {
-                _entitiesAtLastDetection = entityCount;
-                return true;
-            }
-
-            var required = _entitiesAtLastDetection * (1 + options.CommunityDetectionGrowthThreshold);
-            if (entityCount < required)
+            var grown = _entitiesAtLastDetection < 0
+                || options.CommunityDetectionGrowthThreshold <= 0
+                || entityCount >= _entitiesAtLastDetection * (1 + options.CommunityDetectionGrowthThreshold);
+            if (!grown && !(reportMissing && !_detecting))
             {
                 return false;
             }
 
             _entitiesAtLastDetection = entityCount;
+            _detecting = true;
             return true;
+        }
+    }
+
+    /// <summary>Marks the running detection as finished, whether it succeeded or not.</summary>
+    /// <remarks>
+    /// A failed run leaves its reports missing, so the next ingest starts detection again.
+    /// </remarks>
+    private void EndDetection()
+    {
+        lock (_detectionGate)
+        {
+            _detecting = false;
         }
     }
 
@@ -149,9 +167,32 @@ public sealed class CommunityDetectionBehavior(
             return await next(ctx, ct).ConfigureAwait(false);
         }
 
-        await DetectAsync(ctx, snapshot, activity, ct).ConfigureAwait(false);
+        try
+        {
+            await DetectAsync(ctx, snapshot, activity, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            EndDetection();
+        }
 
         return await next(ctx, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Reports whether a community in the graph has no report.</summary>
+    /// <param name="snapshot">The graph.</param>
+    /// <returns><see langword="true"/> when one has none.</returns>
+    private static bool HasMissingReport(GraphSnapshot snapshot)
+    {
+        for (var i = 0; i < snapshot.Communities.Count; i++)
+        {
+            if (snapshot.Communities[i].ReportSummary is null)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -173,22 +214,6 @@ public sealed class CommunityDetectionBehavior(
     /// <param name="ctx">Receives the community-report chunks.</param>
     /// <param name="ct">Cancellation.</param>
     /// <returns>The number of communities detected; zero when the graph is empty.</returns>
-    /// <summary>Reports whether a community in the graph has no report.</summary>
-    /// <param name="snapshot">The graph.</param>
-    /// <returns><see langword="true"/> when one has none.</returns>
-    private static bool HasMissingReport(GraphSnapshot snapshot)
-    {
-        for (var i = 0; i < snapshot.Communities.Count; i++)
-        {
-            if (snapshot.Communities[i].ReportSummary is null)
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
     internal async Task<int> DetectNowAsync(IngestionContext ctx, CancellationToken ct)
     {
         using var activity = RagTelemetrySource.ActivitySource.StartActivity("ragnet.graphrag.communities.rebuild");
@@ -203,9 +228,17 @@ public sealed class CommunityDetectionBehavior(
         lock (_detectionGate)
         {
             _entitiesAtLastDetection = snapshot.Entities.Count;
+            _detecting = true;
         }
 
-        return await DetectAsync(ctx, snapshot, activity, ct).ConfigureAwait(false);
+        try
+        {
+            return await DetectAsync(ctx, snapshot, activity, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            EndDetection();
+        }
     }
 
     /// <summary>Leiden, PageRank, reports, and the chunks that carry them — the work itself.</summary>
@@ -353,14 +386,14 @@ public sealed class CommunityDetectionBehavior(
         return report;
     }
 
+    /// <summary>The document id every community report chunk is stored under.</summary>
+    private static readonly DocumentId ReportDocumentId = new(GraphProjectionRebuilder.ReportDocumentId);
+
     /// <summary>The metadata a community-report chunk is stored with.</summary>
     /// <remarks>
     /// Also what the report is presented with to the retrieval guards at query time (#1111), so a
     /// guard keyed on <c>graph_type</c> treats it as it treats the stored chunk.
     /// </remarks>
-    /// <summary>The document id every community report chunk is stored under.</summary>
-    private static readonly DocumentId ReportDocumentId = new(GraphProjectionRebuilder.ReportDocumentId);
-
     internal static Dictionary<string, MetadataValue> ReportMetadata(Community community) =>
         new(StringComparer.Ordinal)
         {

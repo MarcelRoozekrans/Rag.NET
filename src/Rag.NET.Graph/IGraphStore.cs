@@ -267,8 +267,6 @@ public interface IGraphStore : IAsyncDisposable
             }
         }
 
-        await DeleteByDocumentIdAsync(documentId, ct).ConfigureAwait(false);
-
         var dropped = new List<int>();
         var communities = new List<Community>(graph.Communities.Count);
         for (var i = 0; i < graph.Communities.Count; i++)
@@ -283,10 +281,14 @@ public interface IGraphStore : IAsyncDisposable
             communities.Add(community);
         }
 
+        // Reports first: if this write fails the document is still there, so a retry finds what it
+        // touched and clears them again. Deleting first would leave a retry nothing to find.
         if (dropped.Count > 0)
         {
             await SetCommunitiesAsync(communities, ct).ConfigureAwait(false);
         }
+
+        await DeleteByDocumentIdAsync(documentId, ct).ConfigureAwait(false);
 
         return dropped;
     }
