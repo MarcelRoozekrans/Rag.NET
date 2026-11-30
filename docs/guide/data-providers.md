@@ -1040,6 +1040,8 @@ Sessions are **opt-in** (`SessionsEnabled = true`, on a session-enabled entity).
 
 > **Why this matters, and where it stops.** The replace described below holds per ingestor. The `IIngestor` singleton holds a lock per `DocumentId` across each ingest and delete, so inside one host two ingests of the same document run one after the other. Across hosts nothing holds that lock: two hosts ingesting the same document can interleave as `A.Remove → B.Remove → A.Add → B.Add` and reproduce exactly the doubled postings the replace exists to prevent. Competing consumers on a **non-session** queue are the realistic trigger for this, and enabling sessions closes it — but sessions are opt-in, so a non-session queue re-manifests it.
 >
+> **Sessions order ingest messages, and only while the session lock is held.** They cover every message for a document only when all of them go through the same session-enabled queue or subscription with the document id as `SessionId`. When a host loses the session lock, the SDK cancels the handler's token, but cancellation is cooperative: once the vector store write has returned, the BM25 and data-manager replace runs to its end without checking it. If another host has taken the session by then, the old host's replace can land after the new host's and leave duplicate postings. Sessions also never order an `IIngestor.DeleteAsync` called from another host, because the trigger only ingests; order deletes against ingests in the application.
+>
 > **Inside one host the lock prevents interleaving, not reordering.** `MaxConcurrentCalls = 5` on a non-session entity is one process processing five messages at once. If two of them carry the same `documentId`, they no longer interleave, but either may run last, so an older version can replace a newer one. Sessions give the FIFO order; leaving `MaxConcurrentCalls` at its default of `1` keeps the receive order within one host only while one processor consumes the entity. `UseServiceBusIngestion` does not reject a second registration for the same entity, and each registration runs its own processor, so two registrations reopen the reordering even at `1`. The same note is carried in source on `StorageBehavior.RemovePreviousAppendOnlyEntries` and on `ServiceBusIngestionOptions.MaxConcurrentCalls`.
 
 #### Topics
@@ -1063,7 +1065,7 @@ The vector store upserts per chunk index rather than deleting the document first
 
 **This changed BM25 scores.** Any corpus that had ever been re-ingested carried inflated term statistics from the duplicate postings; those are gone, so keyword and hybrid scores move. It is a correction, but it is not score-neutral — re-baseline any score thresholds tuned against the old behaviour.
 
-The guarantee holds per process — see [the caveat above](#sessions-ordering-and-the-single-writer-caveat).
+The guarantee holds per `PipelineIngestor` instance — see [the caveat above](#sessions-ordering-and-the-single-writer-caveat).
 
 One on-disk change came with the fix: `SqliteBm25Index` now creates `ix_bm25_docs_document_id` on `bm25_docs(document_id)`, because removal runs on every ingest rather than only under `Overwrite` and would otherwise full-table-scan each time. It is additive and idempotent, and applies on the next open of an existing database — no migration step.
 

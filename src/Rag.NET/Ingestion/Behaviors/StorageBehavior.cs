@@ -98,7 +98,9 @@ public sealed class StorageBehavior : IIngestionBehavior
     /// (#1129), so two ingests of one document through it cannot interleave as
     /// <c>A.Remove → B.Remove → A.Add(…) → B.Add(…)</c>. Across instances and processes nothing does: competing
     /// consumers on several hosts can still reproduce the duplication this method exists to
-    /// prevent, and per-document FIFO, through Service Bus sessions, avoids it. See
+    /// prevent. Per-document FIFO through Service Bus sessions avoids it while the session lock is
+    /// held; after a lock loss the cancelled token is not checked here once the vector store write
+    /// has returned, so the old host's replace can still land after the new host's. See
     /// <c>docs/plans/2026-07-27-service-bus-ingestion-design.md</c> §1 and §2.
     /// </para>
     /// <para>

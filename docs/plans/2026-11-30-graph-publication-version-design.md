@@ -43,8 +43,10 @@ Checked against main at 0b2ef0fd.
    default members, so the change is additive.
 3. **Commits are ordered by snapshot version.** A run is refused at commit when the published set
    was built from a newer snapshot than its own. This replaces start tickets and closes items 3
-   and 6. The content check from #1127 stays beside it: a removal since the snapshot changes text
-   the run read, so the run is refused, and additions pass. A strict "store version unchanged"
+   and 6. The content check from #1127 stays beside it: a removal since the snapshot that changes
+   text the run read gets the run refused, and additions pass. The check compares current text,
+   so a removal followed by a re-ingest that restores the same text passes it; the reports then
+   match the graph as it stands, which is what the check protects. A strict "store version unchanged"
    rule would refuse every run that overlaps any ingest, so under steady ingestion no report set
    would ever publish.
 4. **Reports carry their generation.** Each report chunk stores the generation in its metadata.
