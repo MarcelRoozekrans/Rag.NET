@@ -241,15 +241,44 @@ var communities = await rebuilder.RebuildAsync(cancellationToken);
 ```
 
 `RebuildAsync` ignores the threshold, resets its baseline, and replaces the stored report chunks in
-the graph chunk store. Reports are written under the synthetic document id `graphrag://communities`
-rather than whichever article happened to trigger detection, so they are addressable: deleting that
-id removes exactly the reports and nothing else. Detection during ingestion uses the same id and
-replaces the set the same way.
+the graph chunk store. Reports are written under a synthetic document id rather than whichever
+article happened to trigger detection, so they are addressable. Detection during ingestion uses
+the same ids and replaces the set the same way.
 
-The id is reserved. With `UseGraphRag` or `UseMindMapExtraction`, ingesting a document under
-`graphrag://communities` is refused before anything is written or deleted: `IIngestor.IngestAsync`
-returns a failed result whose `RagError.StorageFailed` carries the `ArgumentException`.
-`IIngestor.DeleteAsync` with that id leaves the report set in place.
+With `SqliteGraphStore`, each detection run's set is a generation, stored under
+`graphrag://communities/{generation}`, and each report chunk carries `community_generation` in its
+metadata. The store keeps a graph version that moves with every entity, relationship and removal
+write, and records which generation's report set is published (#1129):
+
+- **Runs are ordered by what they read.** A run commits its communities in one conditional write,
+  refused when a run built from a newer snapshot has committed, or when the graph changed since the
+  run checked the text its reports quote. This holds across store instances and processes that
+  share the database file.
+- **Only the newest set stays.** A publisher stores its chunks, then marks its generation
+  published, and deletes every older generation's chunks. A publisher whose generation was
+  superseded meanwhile deletes its own.
+- **Global search maps a chunk only to a community of the same generation.** Detection renumbers
+  communities on every run, so a leftover chunk of an earlier run is never paired with an
+  unrelated community's report.
+- **A refused run stays due.** The store records the graph version a refused run saw, and the next
+  ingest detects again until a set built from that version or later is published, also after a
+  restart.
+
+A store that keeps no graph version, such as a custom `IGraphStore` that does not implement
+`GetGraphVersionAsync`, keeps the earlier behaviour: one set under `graphrag://communities`,
+ordered in memory per store instance.
+
+**Upgrading.** Communities and report chunks written before 3.1 have no generation. Global search
+keeps mapping those chunks to those communities, and the store reports a publication as due, so
+the next ingest detects, publishes a set with a generation and deletes the old chunks. Run
+`RebuildAsync` to do that at once. A pipeline assembled by hand should pass the graph store to
+`GraphChunkRoutingBehavior`; its constructor without one is obsolete, because it cannot delete
+earlier generations' chunks.
+
+The ids are reserved. With `UseGraphRag` or `UseMindMapExtraction`, ingesting a document under
+`graphrag://communities` or any id below it is refused before anything is written or deleted:
+`IIngestor.IngestAsync` returns a failed result whose `RagError.StorageFailed` carries the
+`ArgumentException`. `IIngestor.DeleteAsync` with such an id leaves the report set in place.
 
 Before 3.0 the rebuilder wrote reports to the document vector store and BM25 index, where global
 search never looked. A rebuild removes those copies.

@@ -1,6 +1,7 @@
 # Ordering a document's ingest and delete, and versioning the graph's publications (#1129)
 
-**Date:** 2026-11-30 · **Issue:** #1129 · **Approved by the operator:** 2026-11-30
+**Date:** 2026-11-30 · **Issue:** #1129 · **Approved by the operator:** 2026-11-30; revised
+Decisions 2 to 5 approved 2026-12-01
 
 ## Intent
 
@@ -105,3 +106,24 @@ Checked against main at 0b2ef0fd.
   its generation-0 communities, and the first publication retires them.
 - The version and the publication record survive reopening the SQLite store.
 - A write committed during a snapshot read appears in both the rows and the version, or in neither.
+
+## Decided during the build
+
+- The graph version moves on `AddEntitiesAsync`, `AddRelationshipsAsync` and `RemoveDocumentAsync`.
+  Page-rank scores and communities are derived from the graph, so writing them leaves it alone;
+  otherwise every run's own page-rank write would make its commit refuse.
+- A decorator that forwards `GetFullGraphAsync` but not `GetGraphVersionAsync` hands detection a
+  versioned snapshot over a store that answers with the defaults. Detection treats such a snapshot
+  as unversioned and keeps the in-memory gate and tickets for it.
+- Without a report store, detection marks the generation published at the commit, as it cleared
+  the due flag there before. The router then stores the chunks under their generation and retires
+  older ones; a failed store there is not made due, as before.
+- A publisher whose generation was superseded while it stored returns as discarded, so
+  `DetectNowAsync` reports zero communities for it.
+- `AnOlderRunFinishingLastDoesNotReplaceANewerReportSet` now runs on a store hidden behind a
+  decorator without a version, to keep the ticket path covered. With a version, a run from the same
+  snapshot may replace the set, which `ARunFromTheSameSnapshotFinishingLastReplacesTheSetUnderItsOwnGeneration` pins.
+- Not written as a test: a write landing during a snapshot read. `GetFullGraphAsync` runs to the end
+  on its connection without yielding, so a test cannot interleave a write; the read transaction
+  around rows and version is what keeps them together.
+
