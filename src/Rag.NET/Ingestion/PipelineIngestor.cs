@@ -41,8 +41,11 @@ public sealed class PipelineIngestor : IIngestor
     [Inject] public IEnumerable<IDocumentDeletionHook> DeletionHooks { get; set; } = [];
     [Inject(Required = false)] public ILogger<PipelineIngestor>? Logger { get; set; }
 
-    /// <summary>Orders an ingest and a delete of one document, and two ingests of it (#1129).</summary>
-    private readonly DocumentLocks _documents = new();
+    /// <summary>
+    /// Orders an ingest and a delete of one document, and two ingests of it (#1129), and against a
+    /// re-index of it (#1132), which shares the table.
+    /// </summary>
+    private readonly DocumentLocks _documents = DocumentLocks.Shared;
 
 
     public async Task<Result<IngestionResult, RagError>> IngestAsync(

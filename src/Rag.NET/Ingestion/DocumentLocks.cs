@@ -1,6 +1,6 @@
 namespace Rag.NET.Ingestion;
 
-/// <summary>One async lock per document id, held while a document is ingested or deleted (#1129).</summary>
+/// <summary>One async lock per document id, held while a document is ingested, deleted or re-indexed (#1129, #1132).</summary>
 /// <remarks>
 /// <para>
 /// An ingest writes to several stores over minutes of parse, embed and model calls. A delete of the
@@ -11,12 +11,22 @@ namespace Rag.NET.Ingestion;
 /// </para>
 /// <para>
 /// An entry lives only while someone holds or waits for it, so the table does not grow with the
-/// corpus. Per <see cref="PipelineIngestor"/> instance only: other instances, and separate
-/// processes, writing one document still need ordering outside the library.
+/// corpus.
+/// </para>
+/// <para>
+/// <see cref="Shared"/> is the one table every <see cref="PipelineIngestor"/> and every
+/// <c>ReindexStaleAsync</c> in the process uses. The re-index runs outside <see cref="IIngestor"/>,
+/// so it could not take a lock owned by one ingestor instance: it read a document's chunks, embedded
+/// them for as long as the model took, then stored the vectors and stamped the document, and a
+/// delete landing in between made the deleted document searchable again (#1132). Ordering stops at
+/// the process: separate processes writing one document still need ordering outside the library.
 /// </para>
 /// </remarks>
 internal sealed class DocumentLocks
 {
+    /// <summary>The table shared by every ingestor and re-index in this process.</summary>
+    internal static DocumentLocks Shared { get; } = new();
+
     private readonly Lock _gate = new();
     private readonly Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
 
