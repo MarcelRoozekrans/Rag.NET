@@ -208,7 +208,8 @@ public sealed class GraphDocumentDeletionTests
         var ct = TestContext.Current.CancellationToken;
         using var chunks = new InMemoryVectorStore();
         await chunks.StoreAsync([GraphChunk(GraphProjectionRebuilder.ReportDocumentId, "a community report")], ct);
-        var sut = new GraphChunkRoutingBehavior(new GraphChunkStore(chunks));
+        await using var graph = new SqliteGraphStore(":memory:");
+        var sut = new GraphChunkRoutingBehavior(new GraphChunkStore(chunks), graph);
 
         _ = await Assert.ThrowsAsync<ArgumentException>(async () => await sut.HandleAsync(
             ReportIdContext(false), ct, (c, _) => ValueTask.FromResult(

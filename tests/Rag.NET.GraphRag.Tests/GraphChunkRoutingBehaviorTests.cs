@@ -6,6 +6,10 @@ using Rag.NET.Models.Options;
 using Rag.NET.Storage;
 using Xunit;
 
+// These pin the routing both constructors share, through the one without the graph store, which
+// keeps the shared report id. GraphPublicationGenerationTests covers the one with it (#1129).
+#pragma warning disable CS0618
+
 namespace Rag.NET.GraphRag.Tests;
 
 /// <summary>

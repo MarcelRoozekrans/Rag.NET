@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Rag.NET.Graph;
 using Rag.NET.Ingestion;
 using Rag.NET.Models;
 using Rag.NET.Telemetry;
@@ -37,10 +38,42 @@ namespace Rag.NET.GraphRag;
 /// before its new ones are stored, and a batch holding community reports replaces the whole report
 /// set, stored under <see cref="GraphProjectionRebuilder.ReportDocumentId"/>.
 /// </para>
+/// <para>
+/// <b>Report chunks are published in generation order (#1129).</b> Given the graph store, the router
+/// publishes a batch's report chunks the way <see cref="CommunityDetectionBehavior"/> does with a
+/// report store: under their generation's document id, retiring older generations, so two ingests
+/// storing report sets out of order leave the newer one.
+/// </para>
 /// </remarks>
-/// <param name="chunkStore">Where the graph's chunks go.</param>
-public sealed class GraphChunkRoutingBehavior(GraphChunkStore chunkStore) : IIngestionBehavior
+public sealed class GraphChunkRoutingBehavior : IIngestionBehavior
 {
+    private readonly GraphChunkStore chunkStore;
+    private readonly IGraphStore? graphStore;
+
+    /// <summary>Creates the router without the graph store.</summary>
+    /// <remarks>
+    /// It stores report chunks without ordering them against other report sets, and cannot delete
+    /// the chunks of earlier generations. Global search never maps those, but they stay stored.
+    /// </remarks>
+    /// <param name="chunkStore">Where the graph's chunks go.</param>
+    [Obsolete("Pass the graph store too, so report chunks are published in generation order (#1129).")]
+    public GraphChunkRoutingBehavior(GraphChunkStore chunkStore)
+    {
+        ArgumentNullException.ThrowIfNull(chunkStore);
+        this.chunkStore = chunkStore;
+    }
+
+    /// <summary>Creates the router, publishing report chunks in the order the graph store records.</summary>
+    /// <param name="chunkStore">Where the graph's chunks go.</param>
+    /// <param name="graphStore">The graph the report chunks were committed to.</param>
+    public GraphChunkRoutingBehavior(GraphChunkStore chunkStore, IGraphStore graphStore)
+    {
+        ArgumentNullException.ThrowIfNull(chunkStore);
+        ArgumentNullException.ThrowIfNull(graphStore);
+        this.chunkStore = chunkStore;
+        this.graphStore = graphStore;
+    }
+
     public async ValueTask<IngestionResult> HandleAsync(
         IngestionContext ctx,
         CancellationToken ct,
@@ -81,15 +114,15 @@ public sealed class GraphChunkRoutingBehavior(GraphChunkStore chunkStore) : IIng
         activity?.SetTag("graphrag.route.graph_chunks", graphChunks.Count);
         activity?.SetTag("graphrag.route.document_chunks", keep.Count);
 
-        // A detection run's reports are the whole set, under one id, so the previous set goes.
-        if (HoldsReports(graphChunks))
+        var reports = graphChunks.FindAll(c => ReservedDocumentId.IsReserved(c.Chunk.DocumentId.Value));
+        if (reports.Count == 0)
         {
-            await chunkStore.Store
-                .DeleteByDocumentIdAsync(GraphProjectionRebuilder.ReportDocumentId, ct)
-                .ConfigureAwait(false);
+            await chunkStore.Store.StoreAsync(graphChunks, ct).ConfigureAwait(false);
         }
-
-        await chunkStore.Store.StoreAsync(graphChunks, ct).ConfigureAwait(false);
+        else
+        {
+            await StoreWithReportsAsync(graphChunks, reports, ct).ConfigureAwait(false);
+        }
 
         // Rewritten in place: IngestionContext exposes EmbeddedChunks as a List the pipeline shares,
         // so the downstream StorageBehavior must see the reduced batch rather than a copy of it.
@@ -99,20 +132,34 @@ public sealed class GraphChunkRoutingBehavior(GraphChunkStore chunkStore) : IIng
         return await next(ctx, ct).ConfigureAwait(false);
     }
 
-    /// <summary>Reports whether a batch holds community report chunks.</summary>
-    /// <param name="chunks">Graph chunks.</param>
-    /// <returns><see langword="true"/> when one is stored under the report id.</returns>
-    private static bool HoldsReports(List<EmbeddedChunk> chunks)
+    /// <summary>Stores a batch that holds a detection run's report set.</summary>
+    /// <remarks>
+    /// A set stamped with a generation is published through the graph store's record when the
+    /// router has the store. Otherwise the set replaces the one under the shared id, as before #1129.
+    /// </remarks>
+    /// <param name="graphChunks">Every graph chunk of the batch.</param>
+    /// <param name="reports">The report chunks among them.</param>
+    /// <param name="ct">Cancels the writes.</param>
+    private async Task StoreWithReportsAsync(List<EmbeddedChunk> graphChunks, List<EmbeddedChunk> reports, CancellationToken ct)
     {
-        foreach (ref readonly var chunk in CollectionsMarshal.AsSpan(chunks))
+        var generation = ReportPublication.GenerationOf(reports[0].Chunk);
+        if (generation > 0 && graphStore is not null
+            && await graphStore.GetGraphVersionAsync(ct).ConfigureAwait(false) is not null)
         {
-            if (string.Equals(
-                    chunk.Chunk.DocumentId.Value, GraphProjectionRebuilder.ReportDocumentId, StringComparison.Ordinal))
+            var others = graphChunks.FindAll(c => !ReservedDocumentId.IsReserved(c.Chunk.DocumentId.Value));
+            if (others.Count > 0)
             {
-                return true;
+                await chunkStore.Store.StoreAsync(others, ct).ConfigureAwait(false);
             }
+
+            _ = await ReportPublication.PublishAsync(graphStore, chunkStore.Store, generation, reports, ct).ConfigureAwait(false);
+            return;
         }
 
-        return false;
+        // A detection run's reports are the whole set, under one id, so the previous set goes.
+        await chunkStore.Store
+            .DeleteByDocumentIdAsync(GraphProjectionRebuilder.ReportDocumentId, ct)
+            .ConfigureAwait(false);
+        await chunkStore.Store.StoreAsync(graphChunks, ct).ConfigureAwait(false);
     }
 }

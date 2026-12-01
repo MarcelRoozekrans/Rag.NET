@@ -137,6 +137,18 @@ public static class GraphRagSliceIngestion
     /// </remarks>
     public const string CommunityDocumentId = "graphrag://communities";
 
+    /// <summary>Reports whether a ranked document id is a community report set's.</summary>
+    /// <remarks>
+    /// Detection over a graph store that keeps a version stores each report set under
+    /// <see cref="CommunityDocumentId"/> followed by <c>/</c> and its generation (#1129), so the
+    /// reports no longer all carry the bare id.
+    /// </remarks>
+    /// <param name="documentId">A document id from a ranking.</param>
+    /// <returns><see langword="true"/> for the bare id and every generation's id.</returns>
+    public static bool IsCommunityDocument(string documentId) =>
+        string.Equals(documentId, CommunityDocumentId, StringComparison.Ordinal)
+        || documentId.StartsWith(CommunityDocumentId + "/", StringComparison.Ordinal);
+
     /// <summary>
     /// Runs Leiden community detection, PageRank and community-report generation over whatever the
     /// graph store now holds, and returns the embedded report chunks.

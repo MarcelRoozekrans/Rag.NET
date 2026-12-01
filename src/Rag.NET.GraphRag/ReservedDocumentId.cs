@@ -1,19 +1,24 @@
 namespace Rag.NET.GraphRag;
 
-/// <summary>Keeps documents off the id the community report set is stored under (#1112).</summary>
+/// <summary>Keeps documents off the ids the community report sets are stored under (#1112, #1129).</summary>
 /// <remarks>
-/// The report set lives in <see cref="GraphChunkStore"/> under
-/// <see cref="GraphProjectionRebuilder.ReportDocumentId"/>, and the graph's document cleanup deletes
-/// by document id. A document ingested under that id would have its cleanup delete the report set,
-/// leaving communities whose reports global search can no longer find.
+/// The report sets live in <see cref="GraphChunkStore"/> under
+/// <see cref="GraphProjectionRebuilder.ReportDocumentId"/>, and since #1129 under that id followed by
+/// <c>/</c> and a generation. The graph's document cleanup deletes by document id. A document
+/// ingested under one of those ids would have its cleanup delete a report set, leaving communities
+/// whose reports global search can no longer find.
 /// </remarks>
 internal static class ReservedDocumentId
 {
-    /// <summary>Reports whether an id is the report set's.</summary>
+    /// <summary>Reports whether an id is a report set's.</summary>
     /// <param name="documentId">The document id.</param>
-    /// <returns><see langword="true"/> for <see cref="GraphProjectionRebuilder.ReportDocumentId"/>.</returns>
+    /// <returns>
+    /// <see langword="true"/> for <see cref="GraphProjectionRebuilder.ReportDocumentId"/> and every id
+    /// under it.
+    /// </returns>
     internal static bool IsReserved(string documentId) =>
-        string.Equals(documentId, GraphProjectionRebuilder.ReportDocumentId, StringComparison.Ordinal);
+        string.Equals(documentId, GraphProjectionRebuilder.ReportDocumentId, StringComparison.Ordinal)
+        || documentId.StartsWith(GraphProjectionRebuilder.ReportDocumentId + "/", StringComparison.Ordinal);
 
     /// <summary>Refuses a document stored under the report set's id.</summary>
     /// <param name="documentId">The document id.</param>

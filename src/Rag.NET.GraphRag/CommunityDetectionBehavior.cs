@@ -142,15 +142,16 @@ public sealed class CommunityDetectionBehavior(
     /// </remarks>
     /// <param name="entityCount">Entities currently in the graph.</param>
     /// <param name="reportMissing">Whether a community in the graph has no report.</param>
+    /// <param name="storeDue">Whether the graph store records a publication as due (#1129).</param>
     /// <returns>Whether to run detection for this document.</returns>
-    private bool ShouldDetect(int entityCount, bool reportMissing)
+    private bool ShouldDetect(int entityCount, bool reportMissing, bool storeDue)
     {
         lock (_detectionGate)
         {
             var grown = _entitiesAtLastDetection < 0
                 || options.CommunityDetectionGrowthThreshold <= 0
                 || entityCount >= _entitiesAtLastDetection * (1 + options.CommunityDetectionGrowthThreshold);
-            if (!grown && !((reportMissing || _publicationDue) && !_detecting))
+            if (!grown && !((reportMissing || storeDue || _publicationDue) && !_detecting))
             {
                 return false;
             }
@@ -188,8 +189,10 @@ public sealed class CommunityDetectionBehavior(
         activity?.SetTag("document.id", ctx.Metadata.DocumentId.Value);
 
         // Taken before the snapshot, so a run that started earlier never publishes over this one.
+        // Used only by a store that keeps no graph version; one that does orders runs by the
+        // version each snapshot was read at (#1129).
         var ticket = GraphStoreGate.For(graphStore).Issue();
-        var snapshot = await graphStore.GetFullGraphAsync(ct).ConfigureAwait(false);
+        var snapshot = await LoadSnapshotAsync(ct).ConfigureAwait(false);
 
         // #300: detection is a whole-graph operation on a per-document behaviour, so this ran once
         // per ingested document against a graph growing throughout. Nothing was gained by the
@@ -206,7 +209,9 @@ public sealed class CommunityDetectionBehavior(
             return await next(ctx, ct).ConfigureAwait(false);
         }
 
-        if (!ShouldDetect(snapshot.Entities.Count, HasMissingReport(snapshot)))
+        var storeDue = snapshot.Version is not null
+            && (await graphStore.GetReportPublicationAsync(ct).ConfigureAwait(false))?.Due == true;
+        if (!ShouldDetect(snapshot.Entities.Count, HasMissingReport(snapshot), storeDue))
         {
             activity?.SetTag("graphrag.community.skipped", true);
             activity?.SetTag("graphrag.community.entity.count", snapshot.Entities.Count);
@@ -223,6 +228,22 @@ public sealed class CommunityDetectionBehavior(
         }
 
         return await next(ctx, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Reads the graph, with its version only when the store keeps one.</summary>
+    /// <remarks>
+    /// A decorator over a versioned store can forward the snapshot read and not the version members.
+    /// Its snapshot is then treated as unversioned, so a run never calls members the decorator
+    /// answers with their defaults.
+    /// </remarks>
+    /// <param name="ct">Cancels the reads.</param>
+    /// <returns>The snapshot.</returns>
+    private async Task<GraphSnapshot> LoadSnapshotAsync(CancellationToken ct)
+    {
+        var snapshot = await graphStore.GetFullGraphAsync(ct).ConfigureAwait(false);
+        return snapshot.Version is not null && await graphStore.GetGraphVersionAsync(ct).ConfigureAwait(false) is null
+            ? snapshot with { Version = null }
+            : snapshot;
     }
 
     /// <summary>Reports whether a community in the graph has no report.</summary>
@@ -266,14 +287,22 @@ public sealed class CommunityDetectionBehavior(
 
         var gate = GraphStoreGate.For(graphStore);
         var ticket = gate.Issue();
-        var snapshot = await graphStore.GetFullGraphAsync(ct).ConfigureAwait(false);
+        var snapshot = await LoadSnapshotAsync(ct).ConfigureAwait(false);
         if (snapshot.Entities.Count == 0)
         {
             activity?.SetTag("graphrag.community.count", 0);
 
-            // An empty graph has no reports, so the published set goes too. Checked again under
-            // the gate: the ticket orders this run's start, not its read, so a run with an older
-            // ticket can have read the graph since ingestion filled it and published its set.
+            // An empty graph has no reports, so the published set goes too. A store with a version
+            // commits an empty set, refused when a run built from a newer snapshot has published.
+            if (publishTo is not null && snapshot.Version is not null)
+            {
+                _ = await CommitVersionedAsync(snapshot, [], [], publishTo, ct).ConfigureAwait(false);
+                return 0;
+            }
+
+            // Without a version, checked again under the gate: the ticket orders this run's start,
+            // not its read, so a run with an older ticket can have read the graph since ingestion
+            // filled it and published its set.
             if (publishTo is not null)
             {
                 _ = await gate.CommitAsync(ticket, async () =>
@@ -336,6 +365,14 @@ public sealed class CommunityDetectionBehavior(
         var updatedCommunities = generated.Communities;
         var reportChunks = await EmbedCommunityReports(updatedCommunities, ct).ConfigureAwait(false);
 
+        activity?.SetTag("graphrag.community.report.truncated", generated.TruncatedReports);
+        activity?.SetTag("graphrag.community.report.concurrency", options.CommunityReportConcurrency);
+        if (snapshot.Version is not null)
+        {
+            var stamped = await CommitVersionedAsync(snapshot, updatedCommunities, reportChunks, publishTo, ct).ConfigureAwait(false);
+            return Finish(ctx, stamped, updatedCommunities.Count, publishTo, activity);
+        }
+
         var published = await GraphStoreGate.For(graphStore).CommitAsync(ticket, async () =>
         {
             if (!await GraphSnapshotCheck.IsCurrentAsync(graphStore, snapshot, updatedCommunities, ct).ConfigureAwait(false))
@@ -356,22 +393,111 @@ public sealed class CommunityDetectionBehavior(
             return true;
         }, ct).ConfigureAwait(false);
 
-        activity?.SetTag("graphrag.community.report.truncated", generated.TruncatedReports);
-        activity?.SetTag("graphrag.community.report.concurrency", options.CommunityReportConcurrency);
-        if (!published)
+        // Stale, or a newer run has published already, which needs nothing.
+        return Finish(ctx, published ? reportChunks : null, updatedCommunities.Count, publishTo, activity);
+    }
+
+    /// <summary>Hands a committed run's chunks to the ingest when no report store took them.</summary>
+    /// <param name="ctx">The ingest.</param>
+    /// <param name="chunks">The run's report chunks; <see langword="null"/> when it was discarded.</param>
+    /// <param name="count">How many communities the run detected.</param>
+    /// <param name="publishTo">The report store, if any.</param>
+    /// <param name="activity">The span to tag, when one is recording.</param>
+    /// <returns>The number of communities published; zero when discarded.</returns>
+    private static int Finish(
+        IngestionContext ctx, List<EmbeddedChunk>? chunks, int count, GraphChunkStore? publishTo, System.Diagnostics.Activity? activity)
+    {
+        if (chunks is null)
         {
-            // Stale, or a newer run has published already, which needs nothing.
             activity?.SetTag("graphrag.community.discarded", true);
             return 0;
         }
 
-        activity?.SetTag("graphrag.community.count", updatedCommunities.Count);
+        activity?.SetTag("graphrag.community.count", count);
         if (publishTo is null)
         {
-            ctx.EmbeddedChunks.AddRange(reportChunks);
+            ctx.EmbeddedChunks.AddRange(chunks);
         }
 
-        return updatedCommunities.Count;
+        return count;
+    }
+
+    /// <summary>How often a commit re-checks the snapshot when graph writes keep landing in between.</summary>
+    private const int CommitAttempts = 3;
+
+    /// <summary>Commits a run's communities through the graph store's version, and publishes their reports.</summary>
+    /// <remarks>
+    /// <para>
+    /// The content check of #1112 runs against the graph at a version read just before it, and the
+    /// store commits only if the graph is still at that version and no set built from a newer
+    /// snapshot is in place (#1129). Check and commit are thereby one step across store instances
+    /// and processes, without a lock held while the check reads. A write landing in between makes
+    /// the store refuse, and the check runs again, up to <see cref="CommitAttempts"/> times.
+    /// </para>
+    /// <para>
+    /// A run refused because the graph changed under it leaves a retry mark in the store, so the
+    /// next ingest detects again even when the change left every report in place. A run refused
+    /// because a newer set is in place needs nothing.
+    /// </para>
+    /// <para>
+    /// Without a report store, the chunks go to the ingest for <see cref="GraphChunkRoutingBehavior"/>
+    /// to store, and the generation is marked published here, at the commit, as before #1129.
+    /// </para>
+    /// </remarks>
+    /// <param name="snapshot">What the run read, with its version.</param>
+    /// <param name="communities">The run's communities.</param>
+    /// <param name="reportChunks">Their report chunks, not yet stamped with a generation.</param>
+    /// <param name="publishTo">The report store, or <see langword="null"/> to hand the chunks to the ingest.</param>
+    /// <param name="ct">Cancels the reads and writes.</param>
+    /// <returns>The stamped chunks, or <see langword="null"/> when the run was refused.</returns>
+    private async Task<List<EmbeddedChunk>?> CommitVersionedAsync(
+        GraphSnapshot snapshot,
+        IReadOnlyList<Community> communities,
+        List<EmbeddedChunk> reportChunks,
+        GraphChunkStore? publishTo,
+        CancellationToken ct)
+    {
+        long checkedAt = 0;
+        for (var attempt = 0; attempt < CommitAttempts; attempt++)
+        {
+            checkedAt = (await graphStore.GetGraphVersionAsync(ct).ConfigureAwait(false))!.Value;
+            if (!await GraphSnapshotCheck.IsCurrentAsync(graphStore, snapshot, communities, ct).ConfigureAwait(false))
+            {
+                // A removal changed text these reports quote: written again on the next ingest.
+                break;
+            }
+
+            var commit = await graphStore
+                .CommitCommunitiesAsync(communities, snapshot.Version!.Value, checkedAt, ct)
+                .ConfigureAwait(false);
+            if (commit.Outcome == CommunityCommitOutcome.Superseded)
+            {
+                return null;
+            }
+
+            if (commit.Outcome == CommunityCommitOutcome.Committed)
+            {
+                var stamped = ReportPublication.Stamp(reportChunks, commit.Generation);
+                if (publishTo is not null)
+                {
+                    // Refused when a newer run committed meanwhile; its set is the one left stored.
+                    return await ReportPublication
+                        .PublishAsync(graphStore, publishTo.Store, commit.Generation, stamped, ct)
+                        .ConfigureAwait(false)
+                        ? stamped
+                        : null;
+                }
+                else
+                {
+                    _ = await graphStore.MarkReportsPublishedAsync(commit.Generation, ct).ConfigureAwait(false);
+                }
+
+                return stamped;
+            }
+        }
+
+        await graphStore.MarkReportsDueAsync(checkedAt, ct).ConfigureAwait(false);
+        return null;
     }
 
     /// <summary>Replaces the published report set, making detection due again if that fails.</summary>

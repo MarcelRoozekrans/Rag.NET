@@ -1,0 +1,531 @@
+using System.Globalization;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.AI;
+using NSubstitute;
+using Rag.NET.Abstractions;
+using Rag.NET.Graph;
+using Rag.NET.Ingestion;
+using Rag.NET.Models;
+using Rag.NET.Models.Options;
+using Rag.NET.Retrieval;
+using Rag.NET.Storage;
+using Xunit;
+
+namespace Rag.NET.GraphRag.Tests;
+
+/// <summary>
+/// #1129: detection runs, removals and report publications are ordered by the graph store's version
+/// and generations, across store instances, and readers match a report chunk to its community only
+/// within one generation.
+/// </summary>
+public sealed class GraphPublicationGenerationTests : IDisposable
+{
+    private static readonly float[] Vector = [0.1f, 0.2f, 0.3f];
+
+    private readonly string _file = Path.Combine(Path.GetTempPath(), $"ragnet-generation-{Guid.NewGuid():N}.db");
+
+    private readonly IEmbeddingGenerator<string, Embedding<float>> _embedder = FixedEmbedder();
+
+    public void Dispose()
+    {
+        SqliteConnection.ClearAllPools();
+        File.Delete(_file);
+    }
+
+    [Fact]
+    public async Task AnOlderSnapshotIsRefusedThroughAnotherStoreInstance()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var olderStore = new SqliteGraphStore(_file);
+        await using var newerStore = new SqliteGraphStore(_file);
+        await SeedTwoCliquesAsync(olderStore);
+        using var vectors = new InMemoryVectorStore();
+        var chunks = new GraphChunkStore(vectors);
+        var olderGate = new TaskCompletionSource<ChatResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var older = Behaviour(GatedChat(olderGate), olderStore, chunks);
+        var newer = Behaviour(Answering("newer report"), newerStore, chunks);
+
+        var olderRun = older.DetectNowAsync(Context("doc-0"), chunks, ct);
+        await newerStore.AddEntitiesAsync([new GraphEntity("A5", "Org", "Company A5")], ct);
+        Assert.True(await newer.DetectNowAsync(Context("doc-1"), chunks, ct) > 0);
+        olderGate.SetResult(Reply("older report"));
+
+        Assert.Equal(0, await olderRun);
+        var published = await PublishedAsync(vectors);
+        Assert.NotEmpty(published);
+        Assert.All(published, r => Assert.Equal("newer report", r.Chunk.Text));
+    }
+
+    /// <remarks>
+    /// Two runs read the same snapshot. Both are built from the same rows, so the one finishing
+    /// last may replace the other's set, under its own generation: the communities and the stored
+    /// chunks then both come from that run.
+    /// </remarks>
+    [Fact]
+    public async Task ARunFromTheSameSnapshotFinishingLastReplacesTheSetUnderItsOwnGeneration()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var store = new SqliteGraphStore(_file);
+        await SeedTwoCliquesAsync(store);
+        using var vectors = new InMemoryVectorStore();
+        var chunks = new GraphChunkStore(vectors);
+        var firstGate = new TaskCompletionSource<ChatResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var first = Behaviour(GatedChat(firstGate), store, chunks);
+        var second = Behaviour(Answering("second report"), store, chunks);
+
+        var firstRun = first.DetectNowAsync(Context("doc-0"), chunks, ct);
+        Assert.True(await second.DetectNowAsync(Context("doc-1"), chunks, ct) > 0);
+        var secondGeneration = (await store.GetReportPublicationAsync(ct))!.Generation;
+        firstGate.SetResult(Reply("first report"));
+        Assert.True(await firstRun > 0);
+
+        var state = (await store.GetReportPublicationAsync(ct))!;
+        Assert.True(state.Generation > secondGeneration);
+        var published = await PublishedAsync(vectors);
+        Assert.NotEmpty(published);
+        Assert.All(published, r => Assert.Equal("first report", r.Chunk.Text));
+        Assert.All((await store.GetFullGraphAsync(ct)).Communities, c => Assert.Equal("first report", c.ReportSummary));
+        Assert.Equal([state.Generation], state.Unretired);
+    }
+
+    [Fact]
+    public async Task ARemovalThroughAnotherInstanceDuringDetectionDiscardsTheRun()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var detecting = new SqliteGraphStore(_file);
+        await using var removing = new SqliteGraphStore(_file);
+        await SeedTwoCliquesAsync(detecting);
+        await detecting.AddEntitiesAsync(
+            [new GraphEntity("A1", "Org", "secret text") { SourceDocumentId = "doc-secret", SourceChunkIds = ["doc-secret_0"] }], ct);
+        using var vectors = new InMemoryVectorStore();
+        var chunks = new GraphChunkStore(vectors);
+        var gate = new TaskCompletionSource<ChatResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sut = Behaviour(GatedChat(gate), detecting, chunks);
+
+        var run = sut.DetectNowAsync(Context("doc-0"), chunks, ct);
+        _ = await removing.RemoveDocumentAsync("doc-secret", ct);
+        gate.SetResult(Reply("STALE report quoting secret text"));
+
+        Assert.Equal(0, await run);
+        Assert.Empty(await PublishedAsync(vectors));
+        Assert.True((await detecting.GetReportPublicationAsync(ct))!.Due);
+    }
+
+    /// <remarks>
+    /// The removal here clears no report, because no community has one yet, so only the retry mark
+    /// the refused run left in the store makes the next ingest detect at an unchanged entity count.
+    /// </remarks>
+    [Fact]
+    public async Task ARefusedRunLeavesDetectionDueInTheStore()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var store = new SqliteGraphStore(_file);
+        await SeedTwoCliquesAsync(store);
+        await store.AddEntitiesAsync(
+            [new GraphEntity("A1", "Org", "secret text") { SourceDocumentId = "doc-secret", SourceChunkIds = ["doc-secret_0"] }], ct);
+        using var vectors = new InMemoryVectorStore();
+        var chunks = new GraphChunkStore(vectors);
+        var gate = new TaskCompletionSource<ChatResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var answer = gate.Task;
+        var chat = Substitute.For<IChatClient>();
+        _ = chat.GetResponseAsync(
+                Arg.Any<IEnumerable<ChatMessage>>(), Arg.Any<ChatOptions?>(), Arg.Any<CancellationToken>())
+            .Returns(_ => answer);
+        var sut = Behaviour(chat, store, chunks);
+
+        var run = sut.DetectNowAsync(Context("doc-0"), chunks, ct);
+        _ = await store.RemoveDocumentAsync("doc-secret", ct);
+        gate.SetResult(Reply("stale"));
+        Assert.Equal(0, await run);
+        Assert.True((await store.GetReportPublicationAsync(ct))!.Due);
+
+        answer = Task.FromResult(Reply("fresh report"));
+        await sut.HandleAsync(Context("doc-1"), ct, Next);
+
+        var published = await PublishedAsync(vectors);
+        Assert.NotEmpty(published);
+        Assert.All(published, r => Assert.Equal("fresh report", r.Chunk.Text));
+        Assert.False((await store.GetReportPublicationAsync(ct))!.Due);
+    }
+
+    [Fact]
+    public async Task ReportChunksGoUnderTheirGenerationsIdAndCarryIt()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var store = new SqliteGraphStore(_file);
+        await SeedTwoCliquesAsync(store);
+        using var vectors = new InMemoryVectorStore();
+        var chunks = new GraphChunkStore(vectors);
+
+        Assert.True(await Behaviour(Answering("report"), store, chunks).DetectNowAsync(Context("doc-0"), chunks, ct) > 0);
+
+        var generation = (await store.GetReportPublicationAsync(ct))!.Generation;
+        var published = await PublishedAsync(vectors);
+        Assert.NotEmpty(published);
+        Assert.All(published, r =>
+        {
+            Assert.Equal($"{GraphProjectionRebuilder.ReportDocumentId}/{generation}", r.Chunk.DocumentId.Value);
+            Assert.Equal(generation.ToString(CultureInfo.InvariantCulture), r.Chunk.Metadata["community_generation"].ToString());
+        });
+        Assert.All((await store.GetFullGraphAsync(ct)).Communities, c => Assert.Equal(generation, c.Generation));
+    }
+
+    /// <remarks>
+    /// Two publishers on separate store instances commit in one order and store their chunks in the
+    /// other. The chunk store must end up holding only the newer generation, which the record names.
+    /// </remarks>
+    [Fact]
+    public async Task PublicationsFinishingOutOfOrderLeaveOnlyTheNewerGeneration()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var firstStore = new SqliteGraphStore(_file);
+        await using var secondStore = new SqliteGraphStore(_file);
+        await SeedTwoCliquesAsync(firstStore);
+        using var vectors = new InMemoryVectorStore();
+        var held = new HeldStoreVectorStore(vectors);
+        var first = Behaviour(Answering("first report"), firstStore, new GraphChunkStore(held));
+        var second = Behaviour(Answering("second report"), secondStore, new GraphChunkStore(vectors));
+
+        var firstRun = first.DetectNowAsync(Context("doc-0"), new GraphChunkStore(held), ct);
+        await held.Reached.Task.WaitAsync(ct);
+        Assert.True(await second.DetectNowAsync(Context("doc-1"), new GraphChunkStore(vectors), ct) > 0);
+        held.Release.SetResult();
+        _ = await firstRun;
+
+        var published = await PublishedAsync(vectors);
+        Assert.NotEmpty(published);
+        Assert.All(published, r => Assert.Equal("second report", r.Chunk.Text));
+        var state = (await firstStore.GetReportPublicationAsync(ct))!;
+        Assert.False(state.Due);
+        Assert.Equal([state.Generation], state.Unretired);
+    }
+
+    [Fact]
+    public async Task TheFirstPublicationRetiresLegacyReportChunks()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var store = new SqliteGraphStore(_file);
+        await SeedTwoCliquesAsync(store);
+        using var vectors = new InMemoryVectorStore();
+        await vectors.StoreAsync([ReportChunk(GraphProjectionRebuilder.ReportDocumentId, 1, "legacy report", generation: 0)], ct);
+        var chunks = new GraphChunkStore(vectors);
+
+        Assert.True(await Behaviour(Answering("report"), store, chunks).DetectNowAsync(Context("doc-0"), chunks, ct) > 0);
+
+        Assert.DoesNotContain(await PublishedAsync(vectors), r => string.Equals(r.Chunk.Text, "legacy report", StringComparison.Ordinal));
+    }
+
+    /// <remarks>
+    /// Without a report store, detection hands its chunks to the ingest and the router stores them.
+    /// With the graph store, the router publishes them the same way: under their generation's id,
+    /// retiring the earlier generation's chunks.
+    /// </remarks>
+    [Fact]
+    public async Task TheRouterPublishesReportChunksUnderTheirGeneration()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var store = new SqliteGraphStore(_file);
+        await SeedTwoCliquesAsync(store);
+        using var vectors = new InMemoryVectorStore();
+        var chunks = new GraphChunkStore(vectors);
+        var router = new GraphChunkRoutingBehavior(chunks, store);
+
+        foreach (var report in new[] { "first report", "second report" })
+        {
+            var detection = new CommunityDetectionBehavior(
+                Answering(report), _embedder, store, new GraphRagOptions { Enabled = true }, []);
+            var ctx = Context($"doc-{report}");
+            Assert.True(await detection.DetectNowAsync(ctx, publishTo: null, ct) > 0);
+            await router.HandleAsync(ctx, ct, Next);
+        }
+
+        var state = (await store.GetReportPublicationAsync(ct))!;
+        var published = await PublishedAsync(vectors);
+        Assert.NotEmpty(published);
+        Assert.All(published, r =>
+        {
+            Assert.Equal("second report", r.Chunk.Text);
+            Assert.Equal($"{GraphProjectionRebuilder.ReportDocumentId}/{state.Generation}", r.Chunk.DocumentId.Value);
+        });
+        Assert.False(state.Due);
+        Assert.Equal([state.Generation], state.Unretired);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AReportChunkOfAnEarlierGenerationIsNotMapped(bool guarded)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var store = new SqliteGraphStore(_file);
+        using var documents = new InMemoryVectorStore();
+        using var vectors = new InMemoryVectorStore();
+        await store.AddEntitiesAsync([new GraphEntity("ALPHA", "Thing", "alpha") { SourceChunkIds = ["public_0"] }], ct);
+        await documents.StoreAsync([Article("public", 0, "alpha is public")], ct);
+        var version = (await store.GetGraphVersionAsync(ct))!.Value;
+        var first = await store.CommitCommunitiesAsync([new Community(1, 0, ["ALPHA"], "first report")], version, version, ct);
+        await vectors.StoreAsync([ReportChunk("graphrag://communities/1", 1, "first report", first.Generation)], ct);
+        _ = await store.CommitCommunitiesAsync([new Community(1, 0, ["ALPHA"], "second report")], version, version, ct);
+        var model = new RecordingChatClient();
+        var sut = new GraphGlobalSearchBehavior(
+            model, new GraphRagGlobalSearchOptions(), new GraphChunkStore(vectors), _embedder, store, documents,
+            guarded ? [new DroppingGuard(_ => false)] : []);
+
+        await sut.HandleAsync(Retrieval(), ct, NoResults);
+
+        Assert.DoesNotContain(model.Prompts, p => p.Contains("report", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task AReportChunkWithoutAGenerationIsNotMappedToAVersionedCommunity()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var store = new SqliteGraphStore(_file);
+        using var documents = new InMemoryVectorStore();
+        using var vectors = new InMemoryVectorStore();
+        await store.AddEntitiesAsync([new GraphEntity("ALPHA", "Thing", "alpha")], ct);
+        var version = (await store.GetGraphVersionAsync(ct))!.Value;
+        _ = await store.CommitCommunitiesAsync([new Community(1, 0, ["ALPHA"], "current report")], version, version, ct);
+        await vectors.StoreAsync([ReportChunk(GraphProjectionRebuilder.ReportDocumentId, 1, "legacy report", generation: 0)], ct);
+        var model = new RecordingChatClient();
+        var sut = new GraphGlobalSearchBehavior(
+            model, new GraphRagGlobalSearchOptions(), new GraphChunkStore(vectors), _embedder, store, documents, []);
+
+        await sut.HandleAsync(Retrieval(), ct, NoResults);
+
+        Assert.DoesNotContain(model.Prompts, p => p.Contains("report", StringComparison.Ordinal));
+    }
+
+    /// <remarks>
+    /// A republication between the guarded path's two community reads can keep the report text
+    /// identical while the members' sources changed. The generation tells the two reads apart.
+    /// </remarks>
+    [Fact]
+    public async Task AReportRepublishedWithTheSameTextBetweenTheGuardedReadsIsNotMapped()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var store = new SqliteGraphStore(_file);
+        using var documents = new InMemoryVectorStore();
+        using var vectors = new InMemoryVectorStore();
+        await store.AddEntitiesAsync([new GraphEntity("ALPHA", "Thing", "alpha") { SourceChunkIds = ["public_0"] }], ct);
+        await documents.StoreAsync([Article("public", 0, "alpha is public")], ct);
+        var version = (await store.GetGraphVersionAsync(ct))!.Value;
+        Community[] communities = [new Community(1, 0, ["ALPHA"], "the report")];
+        var first = await store.CommitCommunitiesAsync(communities, version, version, ct);
+        await vectors.StoreAsync([ReportChunk("graphrag://communities/1", 1, "the report", first.Generation)], ct);
+        var racing = new RepublishingGraphStore(store, communities, version);
+        var model = new RecordingChatClient();
+        var sut = new GraphGlobalSearchBehavior(
+            model, new GraphRagGlobalSearchOptions(), new GraphChunkStore(vectors), _embedder, racing, documents,
+            [new DroppingGuard(_ => false)]);
+
+        await sut.HandleAsync(Retrieval(), ct, NoResults);
+
+        Assert.True(racing.Republished);
+        Assert.DoesNotContain(model.Prompts, p => p.Contains("the report", StringComparison.Ordinal));
+    }
+
+    private CommunityDetectionBehavior Behaviour(IChatClient chat, IGraphStore store, GraphChunkStore chunks) =>
+        new(chat, _embedder, store, new GraphRagOptions { Enabled = true }, [], chunks);
+
+    private static async Task SeedTwoCliquesAsync(IGraphStore store)
+    {
+        string[] groupA = ["A1", "A2", "A3", "A4"];
+        string[] groupB = ["B1", "B2", "B3", "B4"];
+        await store.AddEntitiesAsync([.. groupA.Concat(groupB).Select(n => new GraphEntity(n, "Org", $"Company {n}"))]);
+        var relationships = new List<GraphRelationship>();
+        for (var i = 0; i < 4; i++)
+        {
+            for (var j = i + 1; j < 4; j++)
+            {
+                relationships.Add(new GraphRelationship(groupA[i], groupA[j], "works with"));
+                relationships.Add(new GraphRelationship(groupB[i], groupB[j], "works with"));
+            }
+        }
+
+        await store.AddRelationshipsAsync(relationships);
+    }
+
+    private static IngestionContext Context(string documentId) => new()
+    {
+        Stream = Stream.Null,
+        Metadata = new DocumentMetadata { DocumentId = new DocumentId(documentId), FileName = "test.txt" },
+    };
+
+    private static RetrievalContext Retrieval() => new()
+    {
+        Query = "What are the main themes?",
+        Options = new RetrievalOptions(),
+    };
+
+    private static ValueTask<IngestionResult> Next(IngestionContext c, CancellationToken _) =>
+        ValueTask.FromResult(new IngestionResult { DocumentId = c.Metadata.DocumentId, ChunksStored = 0 });
+
+    private static ValueTask<IReadOnlyList<SearchResult>> NoResults(RetrievalContext ctx, CancellationToken ct) =>
+        ValueTask.FromResult<IReadOnlyList<SearchResult>>([]);
+
+    private static ChatResponse Reply(string text) => new([new ChatMessage(ChatRole.Assistant, text)]);
+
+    private static IChatClient Answering(string text) => GatedChat(CompletedWith(Reply(text)));
+
+    private static TaskCompletionSource<ChatResponse> CompletedWith(ChatResponse response)
+    {
+        var source = new TaskCompletionSource<ChatResponse>();
+        source.SetResult(response);
+        return source;
+    }
+
+    private static IChatClient GatedChat(TaskCompletionSource<ChatResponse> gate)
+    {
+        var chat = Substitute.For<IChatClient>();
+        _ = chat.GetResponseAsync(
+                Arg.Any<IEnumerable<ChatMessage>>(), Arg.Any<ChatOptions?>(), Arg.Any<CancellationToken>())
+            .Returns(_ => gate.Task);
+        return chat;
+    }
+
+    private static IEmbeddingGenerator<string, Embedding<float>> FixedEmbedder()
+    {
+        var embedder = Substitute.For<IEmbeddingGenerator<string, Embedding<float>>>();
+        _ = embedder.GenerateAsync(
+                Arg.Any<IEnumerable<string>>(), Arg.Any<EmbeddingGenerationOptions?>(), Arg.Any<CancellationToken>())
+            .Returns(callInfo => Task.FromResult<GeneratedEmbeddings<Embedding<float>>>(
+                new(callInfo.Arg<IEnumerable<string>>()!.Select(_ => new Embedding<float>(Vector)).ToList())));
+        return embedder;
+    }
+
+    private static async Task<IReadOnlyList<SearchResult>> PublishedAsync(InMemoryVectorStore store) =>
+        await store.SearchAsync(Vector, new SearchOptions { TopK = 100 }, TestContext.Current.CancellationToken);
+
+    private static EmbeddedChunk ReportChunk(string documentId, int communityId, string text, long generation)
+    {
+        var metadata = new Dictionary<string, MetadataValue>(StringComparer.Ordinal)
+        {
+            ["graph_type"] = "community_report",
+            ["community_id"] = communityId.ToString(CultureInfo.InvariantCulture),
+            ["community_level"] = "0",
+        };
+        if (generation > 0)
+        {
+            metadata["community_generation"] = generation.ToString(CultureInfo.InvariantCulture);
+        }
+
+        return new EmbeddedChunk
+        {
+            Chunk = new TextChunk { Text = text, DocumentId = new DocumentId(documentId), ChunkIndex = -communityId, Metadata = metadata },
+            Embedding = Vector,
+        };
+    }
+
+    private static EmbeddedChunk Article(string documentId, int index, string text) => new()
+    {
+        Chunk = new TextChunk { Text = text, DocumentId = new DocumentId(documentId), ChunkIndex = index },
+        Embedding = Vector,
+    };
+
+    /// <summary>Holds the first store until released, so another publisher can finish first.</summary>
+    private sealed class HeldStoreVectorStore(InMemoryVectorStore inner) : IVectorStore
+    {
+        public TaskCompletionSource Reached { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task StoreAsync(IReadOnlyList<EmbeddedChunk> chunks, CancellationToken cancellationToken = default)
+        {
+            Reached.TrySetResult();
+            await Release.Task.WaitAsync(cancellationToken);
+            await inner.StoreAsync(chunks, cancellationToken);
+        }
+
+        public Task<IReadOnlyList<SearchResult>> SearchAsync(
+            ReadOnlyMemory<float> queryEmbedding, SearchOptions options, CancellationToken cancellationToken = default) =>
+            inner.SearchAsync(queryEmbedding, options, cancellationToken);
+
+        public Task DeleteByDocumentIdAsync(string documentId, CancellationToken cancellationToken = default) =>
+            inner.DeleteByDocumentIdAsync(documentId, cancellationToken);
+    }
+
+    /// <summary>Commits the same communities again, under a new generation, after the first community read.</summary>
+    private sealed class RepublishingGraphStore(SqliteGraphStore inner, IReadOnlyList<Community> communities, long version) : IGraphStore
+    {
+        public bool Republished { get; private set; }
+
+        public async Task<IReadOnlyList<Community>> GetCommunitiesAsync(
+            IReadOnlyCollection<int> ids, CancellationToken ct = default)
+        {
+            var read = await inner.GetCommunitiesAsync(ids, ct);
+            if (!Republished)
+            {
+                Republished = true;
+                _ = await inner.CommitCommunitiesAsync(communities, version, version, ct);
+            }
+
+            return read;
+        }
+
+        public Task<IReadOnlyList<GraphEntity>> GetEntitiesAsync(IReadOnlyList<string> names, CancellationToken ct = default) =>
+            inner.GetEntitiesAsync(names, ct);
+
+        public Task<IReadOnlyList<GraphRelationship>> GetRelationshipsAsync(IReadOnlyList<string> names, CancellationToken ct = default) =>
+            inner.GetRelationshipsAsync(names, ct);
+
+        public Task AddEntitiesAsync(IReadOnlyList<GraphEntity> entities, CancellationToken ct = default) =>
+            inner.AddEntitiesAsync(entities, ct);
+
+        public Task SetPageRankScoresAsync(IReadOnlyDictionary<string, double> scores, CancellationToken ct = default) =>
+            inner.SetPageRankScoresAsync(scores, ct);
+
+        public Task AddRelationshipsAsync(IReadOnlyList<GraphRelationship> relationships, CancellationToken ct = default) =>
+            inner.AddRelationshipsAsync(relationships, ct);
+
+        public Task<IReadOnlyList<GraphEntity>> GetNeighborsAsync(string entityName, int depth, CancellationToken ct = default) =>
+            inner.GetNeighborsAsync(entityName, depth, ct);
+
+        public Task<IReadOnlyList<GraphRelationship>> GetRelationshipsAsync(string entityName, CancellationToken ct = default) =>
+            inner.GetRelationshipsAsync(entityName, ct);
+
+        public Task SetCommunitiesAsync(IReadOnlyList<Community> value, CancellationToken ct = default) =>
+            inner.SetCommunitiesAsync(value, ct);
+
+        public Task<IReadOnlyList<Community>> GetCommunitiesForEntityAsync(string entityName, CancellationToken ct = default) =>
+            inner.GetCommunitiesForEntityAsync(entityName, ct);
+
+        public Task<GraphSnapshot> GetFullGraphAsync(CancellationToken ct = default) => inner.GetFullGraphAsync(ct);
+
+        public Task DeleteByDocumentIdAsync(string documentId, CancellationToken ct = default) =>
+            inner.DeleteByDocumentIdAsync(documentId, ct);
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    private sealed class RecordingChatClient : IChatClient
+    {
+        private readonly Lock _gate = new();
+
+        public List<string> Prompts { get; } = [];
+
+        public Task<ChatResponse> GetResponseAsync(
+            IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
+        {
+            lock (_gate)
+            {
+                foreach (var message in messages)
+                {
+                    Prompts.Add(message.Text);
+                }
+            }
+
+            return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, "partial")));
+        }
+
+        public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
+            IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+
+        public void Dispose()
+        {
+        }
+    }
+}

@@ -251,6 +251,7 @@ public sealed class GraphGlobalSearchBehavior : IRetrievalBehavior
         var unchanged = await LoadCommunitiesAsync(reports, ct).ConfigureAwait(false);
         var changed = candidates.RemoveAll(c =>
             !unchanged.TryGetValue(c.Community.Id, out var now)
+            || now.Generation != c.Community.Generation
             || !string.Equals(now.ReportSummary, c.Community.ReportSummary, StringComparison.Ordinal)
             || !now.MemberEntities.SequenceEqual(c.Community.MemberEntities, GraphNames.Comparer));
 
@@ -321,11 +322,19 @@ public sealed class GraphGlobalSearchBehavior : IRetrievalBehavior
 
     /// <summary>Pairs each report chunk with the community it names, once per community.</summary>
     /// <remarks>
+    /// <para>
+    /// A chunk pairs only with a community of its own generation (#1129). Detection renumbers
+    /// communities on every run, so a chunk of an earlier run can name the id of an unrelated
+    /// community now, and its vector would rank that community's report on the old text's score.
+    /// A chunk written before generations pairs only with a community written before them.
+    /// </para>
+    /// <para>
     /// The report text comes from the community as it stands, not from the chunk. A chunk can be
     /// stale: detection renumbers communities on every run and old report chunks stay in the chunk
     /// store (#1112). It can also have been redacted already by a guard further down the pipeline.
     /// Taking the current report, once per community, means the text sent to the model is exactly
     /// the text the members and their relationships are judged for.
+    /// </para>
     /// </remarks>
     /// <param name="reports">Candidate report chunks, in order.</param>
     /// <param name="communities">The communities the chunks name, by id.</param>
@@ -340,6 +349,7 @@ public sealed class GraphGlobalSearchBehavior : IRetrievalBehavior
         foreach (var report in reports)
         {
             if (CommunityIdOf(report) is { } id && communities.TryGetValue(id, out var community)
+                && ReportPublication.GenerationOf(report.Chunk) == community.Generation
                 && !string.IsNullOrEmpty(community.ReportSummary))
             {
                 if (taken.Add(id))
