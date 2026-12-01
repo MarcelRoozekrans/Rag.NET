@@ -1,5 +1,13 @@
 # Changelog
 
+## [3.0.1](https://github.com/MarcelRoozekrans/Rag.NET/compare/v3.0.0...v3.0.1) (2026-12-01)
+
+
+### Bug Fixes
+
+* **graphrag:** order report publications by graph version and generation ([7d03893](https://github.com/MarcelRoozekrans/Rag.NET/commit/7d0389376ee414719eea833aa960a82b1505e9ad)), closes [#1129](https://github.com/MarcelRoozekrans/Rag.NET/issues/1129)
+* **ingestion:** order an ingest and a delete of one document ([8ee6732](https://github.com/MarcelRoozekrans/Rag.NET/commit/8ee6732fc7978460b31b1d79f3a9fe74324cca83))
+
 ## [3.0.0](https://github.com/MarcelRoozekrans/Rag.NET/compare/v2.0.4...v3.0.0) (2026-11-30)
 
 
