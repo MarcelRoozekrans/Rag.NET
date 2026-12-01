@@ -300,6 +300,110 @@ public sealed class GraphPublicationGenerationTests : IDisposable
         Assert.Single(await PublishedAsync(vectors));
     }
 
+    /// <remarks>
+    /// The removal lands after the run read the version it checks at, inside the content check.
+    /// The published set was built from that same version, so the retry mark must be the version
+    /// after the removal, or the store would not report the publication due.
+    /// </remarks>
+    [Fact]
+    public async Task ARemovalDuringTheContentCheckArmsTheRetry()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var store = new SqliteGraphStore(_file);
+        await SeedTwoCliquesAsync(store);
+        await store.AddEntitiesAsync(
+            [new GraphEntity("A1", "Org", "secret text") { SourceDocumentId = "doc-secret", SourceChunkIds = ["doc-secret_0"] }], ct);
+        using var vectors = new InMemoryVectorStore();
+        var chunks = new GraphChunkStore(vectors);
+        Assert.True(await Behaviour(Answering("first"), store, chunks).DetectNowAsync(Context("doc-0"), chunks, ct) > 0);
+        Assert.False((await store.GetReportPublicationAsync(ct))!.Due);
+        var hooked = new HookedGraphStore(store)
+        {
+            OnFirstEntitiesRead = () => store.RemoveDocumentAsync("doc-secret", ct),
+        };
+
+        Assert.Equal(0, await Behaviour(Answering("second"), hooked, chunks).DetectNowAsync(Context("doc-1"), chunks, ct));
+
+        Assert.True((await store.GetReportPublicationAsync(ct))!.Due);
+    }
+
+    /// <remarks>
+    /// A rebuild read the graph empty, and another writer filled it before the rebuild checked.
+    /// The rebuild must not commit an empty set over the entities.
+    /// </remarks>
+    [Fact]
+    public async Task ARebuildThatReadAnEmptyGraphCommitsNothingOnceEntitiesExist()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var store = new SqliteGraphStore(_file);
+        using var vectors = new InMemoryVectorStore();
+        var chunks = new GraphChunkStore(vectors);
+        var hooked = new HookedGraphStore(store) { AfterFirstLoad = () => SeedTwoCliquesAsync(store) };
+
+        Assert.Equal(0, await Behaviour(Answering("report"), hooked, chunks).DetectNowAsync(Context("doc-0"), chunks, ct));
+
+        Assert.Equal(0, (await store.GetReportPublicationAsync(ct))!.Generation);
+    }
+
+    /// <remarks>
+    /// One run ends while another still runs. A due publication must not start a third run beside
+    /// the one still running, as a missing report could not before #1129.
+    /// </remarks>
+    [Fact]
+    public async Task ADuePublicationStartsNoRunWhileAnotherStillRuns()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var store = new SqliteGraphStore(_file);
+        await SeedTwoCliquesAsync(store);
+        using var vectors = new InMemoryVectorStore();
+        var chunks = new GraphChunkStore(vectors);
+        var gates = new System.Collections.Concurrent.ConcurrentQueue<TaskCompletionSource<ChatResponse>>();
+        var calls = 0;
+        var firstTwo = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gateA = new TaskCompletionSource<ChatResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gateB = new TaskCompletionSource<ChatResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+        gates.Enqueue(gateA);
+        gates.Enqueue(gateA);
+        gates.Enqueue(gateB);
+        gates.Enqueue(gateB);
+        var chat = Substitute.For<IChatClient>();
+        _ = chat.GetResponseAsync(
+                Arg.Any<IEnumerable<ChatMessage>>(), Arg.Any<ChatOptions?>(), Arg.Any<CancellationToken>())
+            .Returns(_ =>
+            {
+                if (Interlocked.Increment(ref calls) == 2)
+                {
+                    firstTwo.TrySetResult();
+                }
+
+                return gates.TryDequeue(out var gate) ? gate.Task : Task.FromResult(Reply("extra"));
+            });
+        var sut = Behaviour(chat, store, chunks);
+
+        var runA = sut.DetectNowAsync(Context("doc-a"), chunks, ct);
+        await firstTwo.Task.WaitAsync(ct);
+        var runB = sut.DetectNowAsync(Context("doc-b"), chunks, ct);
+        gateA.SetResult(Reply("a"));
+        _ = await runA;
+        await store.MarkReportsDueAsync(long.MaxValue / 2, ct);
+        var before = Volatile.Read(ref calls);
+
+        await sut.HandleAsync(Context("doc-c"), ct, Next);
+
+        Assert.Equal(before, Volatile.Read(ref calls));
+        gateB.SetResult(Reply("b"));
+        _ = await runB;
+    }
+
+    [Theory]
+    [InlineData("graphrag://communities", true)]
+    [InlineData("graphrag://communities/12", true)]
+    [InlineData("graphrag://communities/customer", false)]
+    [InlineData("graphrag://communities/", false)]
+    [InlineData("graphrag://communities/12/a", false)]
+    public void OnlyTheReportIdsAreReserved(string documentId, bool reserved) =>
+        Assert.Equal(reserved, ReservedDocumentId.IsReserved(documentId));
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -492,6 +596,92 @@ public sealed class GraphPublicationGenerationTests : IDisposable
 
         public Task DeleteByDocumentIdAsync(string documentId, CancellationToken cancellationToken = default) =>
             inner.DeleteByDocumentIdAsync(documentId, cancellationToken);
+    }
+
+    /// <summary>Forwards everything to a SQLite store, version members too, with hooks on the first reads.</summary>
+    private sealed class HookedGraphStore(SqliteGraphStore inner) : IGraphStore
+    {
+        private int _loads;
+        private int _entityReads;
+
+        /// <summary>Runs after the first whole-graph read has returned its rows.</summary>
+        public Func<Task>? AfterFirstLoad { get; init; }
+
+        /// <summary>Runs before the first batch entity read reads the store.</summary>
+        public Func<Task>? OnFirstEntitiesRead { get; init; }
+
+        public async Task<GraphSnapshot> GetFullGraphAsync(CancellationToken ct = default)
+        {
+            var snapshot = await inner.GetFullGraphAsync(ct);
+            if (Interlocked.Increment(ref _loads) == 1 && AfterFirstLoad is not null)
+            {
+                await AfterFirstLoad();
+            }
+
+            return snapshot;
+        }
+
+        public async Task<IReadOnlyList<GraphEntity>> GetEntitiesAsync(IReadOnlyList<string> names, CancellationToken ct = default)
+        {
+            if (Interlocked.Increment(ref _entityReads) == 1 && OnFirstEntitiesRead is not null)
+            {
+                await OnFirstEntitiesRead();
+            }
+
+            return await inner.GetEntitiesAsync(names, ct);
+        }
+
+        public Task<long?> GetGraphVersionAsync(CancellationToken ct = default) => inner.GetGraphVersionAsync(ct);
+
+        public Task<CommunityCommit> CommitCommunitiesAsync(
+            IReadOnlyList<Community> communities, long builtFromVersion, long checkedAtVersion, CancellationToken ct = default) =>
+            inner.CommitCommunitiesAsync(communities, builtFromVersion, checkedAtVersion, ct);
+
+        public Task<ReportPublicationState?> GetReportPublicationAsync(CancellationToken ct = default) =>
+            inner.GetReportPublicationAsync(ct);
+
+        public Task<bool> MarkReportsPublishedAsync(long generation, CancellationToken ct = default) =>
+            inner.MarkReportsPublishedAsync(generation, ct);
+
+        public Task MarkReportsRetiredAsync(IReadOnlyList<long> generations, CancellationToken ct = default) =>
+            inner.MarkReportsRetiredAsync(generations, ct);
+
+        public Task MarkReportsDueAsync(long version, CancellationToken ct = default) => inner.MarkReportsDueAsync(version, ct);
+
+        public Task<IReadOnlyList<GraphRelationship>> GetRelationshipsAsync(IReadOnlyList<string> names, CancellationToken ct = default) =>
+            inner.GetRelationshipsAsync(names, ct);
+
+        public Task AddEntitiesAsync(IReadOnlyList<GraphEntity> entities, CancellationToken ct = default) =>
+            inner.AddEntitiesAsync(entities, ct);
+
+        public Task SetPageRankScoresAsync(IReadOnlyDictionary<string, double> scores, CancellationToken ct = default) =>
+            inner.SetPageRankScoresAsync(scores, ct);
+
+        public Task AddRelationshipsAsync(IReadOnlyList<GraphRelationship> relationships, CancellationToken ct = default) =>
+            inner.AddRelationshipsAsync(relationships, ct);
+
+        public Task<IReadOnlyList<GraphEntity>> GetNeighborsAsync(string entityName, int depth, CancellationToken ct = default) =>
+            inner.GetNeighborsAsync(entityName, depth, ct);
+
+        public Task<IReadOnlyList<GraphRelationship>> GetRelationshipsAsync(string entityName, CancellationToken ct = default) =>
+            inner.GetRelationshipsAsync(entityName, ct);
+
+        public Task SetCommunitiesAsync(IReadOnlyList<Community> communities, CancellationToken ct = default) =>
+            inner.SetCommunitiesAsync(communities, ct);
+
+        public Task<IReadOnlyList<Community>> GetCommunitiesForEntityAsync(string entityName, CancellationToken ct = default) =>
+            inner.GetCommunitiesForEntityAsync(entityName, ct);
+
+        public Task<IReadOnlyList<Community>> GetCommunitiesAsync(IReadOnlyCollection<int> ids, CancellationToken ct = default) =>
+            inner.GetCommunitiesAsync(ids, ct);
+
+        public Task<IReadOnlyList<int>> RemoveDocumentAsync(string documentId, CancellationToken ct = default) =>
+            inner.RemoveDocumentAsync(documentId, ct);
+
+        public Task DeleteByDocumentIdAsync(string documentId, CancellationToken ct = default) =>
+            inner.DeleteByDocumentIdAsync(documentId, ct);
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
     /// <summary>A vector store whose every store fails.</summary>

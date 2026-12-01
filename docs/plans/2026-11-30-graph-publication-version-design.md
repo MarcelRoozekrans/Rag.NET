@@ -132,4 +132,9 @@ Checked against main at 0b2ef0fd.
 - Not written as a test: a write landing during a snapshot read. `GetFullGraphAsync` runs to the end
   on its connection without yielding, so a test cannot interleave a write; the read transaction
   around rows and version is what keeps them together.
-
+- Second CodeRabbit round on #1135: a run refused by the content check reads the version again
+  for its retry mark, since the removal can land during the check. A rebuild that read an empty
+  graph rereads the entities after taking its check version, and commits nothing once any exist.
+  Running detections are counted, not flagged, so a due publication or missing report starts a run
+  only when none is running. Only `graphrag://communities` and that id followed by `/` and digits
+  are reserved; other ids below the prefix stay document ids.

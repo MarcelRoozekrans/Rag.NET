@@ -99,9 +99,12 @@ public sealed class CommunityDetectionBehavior(
 
     private readonly Lock _detectionGate = new();
 
-    /// <summary>Whether a detection is running, so a missing report starts only one (#1112).</summary>
-    /// <remarks>Guarded by <see cref="_detectionGate"/>.</remarks>
-    private bool _detecting;
+    /// <summary>How many detections are running, so a missing report or a due publication starts one only when none runs (#1112, #1129).</summary>
+    /// <remarks>
+    /// A count, not a flag: growth can start runs that overlap, and the first to end must not
+    /// make it look as though none is running. Guarded by <see cref="_detectionGate"/>.
+    /// </remarks>
+    private int _detecting;
 
     /// <summary>Whether the report set still has to be published, whatever the growth (#1112).</summary>
     /// <remarks>
@@ -151,13 +154,13 @@ public sealed class CommunityDetectionBehavior(
             var grown = _entitiesAtLastDetection < 0
                 || options.CommunityDetectionGrowthThreshold <= 0
                 || entityCount >= _entitiesAtLastDetection * (1 + options.CommunityDetectionGrowthThreshold);
-            if (!grown && !((reportMissing || storeDue || _publicationDue) && !_detecting))
+            if (!grown && !((reportMissing || storeDue || _publicationDue) && _detecting == 0))
             {
                 return false;
             }
 
             _entitiesAtLastDetection = entityCount;
-            _detecting = true;
+            _detecting++;
             return true;
         }
     }
@@ -171,7 +174,7 @@ public sealed class CommunityDetectionBehavior(
     {
         lock (_detectionGate)
         {
-            _detecting = false;
+            _detecting--;
         }
     }
 
@@ -323,7 +326,7 @@ public sealed class CommunityDetectionBehavior(
         lock (_detectionGate)
         {
             _entitiesAtLastDetection = snapshot.Entities.Count;
-            _detecting = true;
+            _detecting++;
         }
 
         try
@@ -462,9 +465,21 @@ public sealed class CommunityDetectionBehavior(
         for (var attempt = 0; attempt < CommitAttempts; attempt++)
         {
             checkedAt = (await graphStore.GetGraphVersionAsync(ct).ConfigureAwait(false))!.Value;
+
+            // A run that read an empty graph commits an empty set only while the graph is still
+            // empty; a writer that filled it since moves the version, so the commit refuses.
+            if (snapshot.Entities.Count == 0
+                && (await graphStore.GetFullGraphAsync(ct).ConfigureAwait(false)).Entities.Count > 0)
+            {
+                return null;
+            }
+
             if (!await GraphSnapshotCheck.IsCurrentAsync(graphStore, snapshot, communities, ct).ConfigureAwait(false))
             {
                 // A removal changed text these reports quote: written again on the next ingest.
+                // The version is read again, since the removal can have landed during the check,
+                // after the version above, and the mark has to be past it.
+                checkedAt = (await graphStore.GetGraphVersionAsync(ct).ConfigureAwait(false))!.Value;
                 break;
             }
 

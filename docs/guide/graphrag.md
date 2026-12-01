@@ -277,8 +277,10 @@ only after storing its chunks, so a failed store leaves the publication due. Its
 without the graph store is obsolete, and it refuses report chunks that carry a generation.
 
 The ids are reserved. With `UseGraphRag` or `UseMindMapExtraction`, ingesting a document under
-`graphrag://communities` or any id below it is refused before anything is written or deleted:
-`IIngestor.IngestAsync` returns a failed result whose `RagError.StorageFailed` carries the
+`graphrag://communities`, or under it followed by `/` and digits only, such as
+`graphrag://communities/12`, is refused before anything is written or deleted. Other ids below the
+prefix, such as `graphrag://communities/customer`, stay ordinary document ids. For a refused
+ingest, `IIngestor.IngestAsync` returns a failed result whose `RagError.StorageFailed` carries the
 `ArgumentException`. `IIngestor.DeleteAsync` with such an id leaves the report set in place.
 
 Before 3.0 the rebuilder wrote reports to the document vector store and BM25 index, where global
