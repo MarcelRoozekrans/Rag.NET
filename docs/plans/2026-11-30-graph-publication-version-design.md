@@ -34,49 +34,74 @@ Checked against main at 0b2ef0fd.
    ordering outside the library, such as Service Bus sessions. A delete can wait as long as one
    ingest of the document runs. The ingestion guide drops "not supported" for one ingestor and
    keeps it for several.
-2. **A store-held graph version.** `SqliteGraphStore` keeps a persisted version and bumps it on
-   every write to entities, relationships or contributions, in the same transaction as the write.
-   `GraphSnapshot` carries the version it was read at: the rows and the version come from one read
-   transaction, so a snapshot never pairs older rows with a newer version. Each publication also gets its own id from a second persisted counter, bumped on
-   every commit, so two runs built from one snapshot still publish under different ids.
-   `Community` gets a `Generation`: that publication id. The store records the snapshot version
-   each publication was built from. The new members are init properties, and `IGraphStore` gets
-   default members, so the change is additive.
-3. **Commits are ordered by snapshot version.** A run is refused at commit when the published set
-   was built from a newer snapshot than its own. A run built from the same version may replace it:
-   both read the same rows, and the replacement publishes under its own id, so readers can still
-   tell the two apart. This replaces start tickets and closes items 3
-   and 6. The content check from #1127 stays beside it: a removal since the snapshot that changes
-   text the run read gets the run refused, and additions pass. The check compares current text,
-   so a removal followed by a re-ingest that restores the same text passes it; the reports then
-   match the graph as it stands, which is what the check protects. A strict "store version unchanged"
-   rule would refuse every run that overlaps any ingest, so under steady ingestion no report set
-   would ever publish.
-4. **Reports carry their generation.** Each report chunk stores the generation in its metadata.
-   Global search maps a chunk only when its generation equals the community's, and the guarded
-   path also requires the same generation on both community reads. This closes items 2 and 5.
-5. **Due is read from the store.** The store records the generation whose report set was
-   published. Detection is due when that differs from the communities' generation, which replaces
-   the in-memory flag. "Due" means only that a publication is incomplete. What makes graph changes
-   start detection is unchanged: the growth threshold, and a community without a report, which
-   every removal leaves behind. A graph write that neither grows the graph past the threshold nor
-   removes anything does not start a run, as today.
+2. **A store-held graph version and publication record.** `SqliteGraphStore` keeps a persisted
+   graph version, bumped in the same transaction as every write to entities, relationships or
+   contributions. `GetFullGraphAsync` reads the rows and the version in one read transaction, and
+   `GraphSnapshot` carries that version, so a snapshot never pairs older rows with a newer version.
+   A second persisted counter gives each committed publication its own id, its generation, so two
+   runs built from one snapshot still publish under different ids. `Community` gets a `Generation`
+   init property. A `report_publications` table records, per generation, the snapshot version it was
+   built from and whether its report set is published or retired. `IGraphStore` gets default
+   members that report no version; a store without one keeps today's in-process gate and tickets.
+   The change is additive.
+3. **The version check and the commit are one conditional write.** Revised for gap 1:
+   `GraphStoreGate` is per store instance, so two instances on one database could commit out of
+   order. The run reads the graph version, runs the content check from #1127, and then calls one
+   store method that, inside a single write transaction, refuses when the published set was built
+   from a newer snapshot than the run's, or when the graph version moved since the check read it.
+   Otherwise it writes the communities, takes the next generation and records the publication.
+   SQLite serialises write transactions across connections and processes, so the check and the
+   commit cannot interleave with another instance's commit or removal. When only the version moved,
+   the run repeats the content check, up to three times; a run still refused then counts as refused.
+   A run built from the same snapshot version as the published set may replace it, under its own
+   generation. Tickets go for stores with a version. Additions pass the content check and removals
+   that change text the run read fail it, as in #1127; a strict "version unchanged since the
+   snapshot" rule would refuse every run that overlaps any ingest.
+4. **Reports carry their generation, and each generation has its own document id.** Revised for
+   gaps 2 and 4. Each report chunk stores `community_generation` in its metadata and is stored under
+   `graphrag://communities/{generation}`, not the one shared id. `IVectorStore` deletes only by
+   document id, so with one shared id two instances replacing the set out of order could leave the
+   older set live while the store records the newer one as published. Publishing is one routine:
+   store the chunks under the generation's id, mark the generation published only if it is still
+   the communities' generation, then delete the ids of every other recorded generation and of the
+   legacy `graphrag://communities` id and mark those retired. A publisher that finds its generation
+   superseded deletes its own chunks. `GraphChunkRoutingBehavior` gets an overload that takes the
+   graph store and runs this routine for report chunks, so the path without a report store is
+   ordered by the same record; its constructor without a graph store becomes `[Obsolete]`. Global
+   search maps a chunk only when its generation equals the community's, and the guarded path also
+   requires that generation on both community reads. The `graphrag://communities` prefix is
+   reserved. Legacy data: communities written before the change have generation 0 and no
+   publication record, and legacy chunks carry no generation. A legacy chunk maps only to a
+   generation-0 community by `community_id`, as today, so global search keeps working after the
+   upgrade; the missing publication record makes detection due, so the next ingest republishes and
+   retires the legacy set.
+5. **Due is read from the store, with a persisted retry mark.** Revised for gap 3. Detection is due
+   when the communities' generation has no published report set, or when a retry mark is newer than
+   the published set. A run refused by the content check, or whose publication fails, records the
+   graph version it was refused at as the retry mark; a publication clears the mark only when it was
+   built from that version or a newer one. So a delete that cleared no report still gets a retry,
+   and a smaller older run cannot clear a newer run's mark. What starts detection is unchanged: the
+   growth threshold, a community without a report, and due.
 6. **Two PRs.** The first adds Decision 1, in core Rag.NET and the docs. The second adds Decisions
    2 to 5, in Rag.NET.Graph and Rag.NET.GraphRag, and closes #1129. Both are additive fixes, so
    release PR #1130 does not wait for them.
 
 ## Tests to write first
 
-- A delete issued while the same document's ingest is in flight completes after it, and leaves no
-  vectors, postings, graph rows or graph chunks of that document.
-- Two concurrent ingests of one document leave one copy of its postings.
-- Ingests of different documents still run in parallel.
 - A run whose snapshot is older than the published set's snapshot is refused, also when its
-  ticket is newer.
-- A delete that completes between a run's snapshot read and its commit makes that commit fail.
+  ticket is newer, and also when the two runs use separate store instances on one database file.
+- A removal committed between a run's content check and its commit, through a second store
+  instance, makes that commit refuse.
+- A delete that completes between a run's snapshot read and its commit makes that commit fail, and
+  leaves a retry mark that makes the next ingest detect, also when the delete cleared no report.
 - Two runs from one snapshot publish under different generations.
-- A smaller older run cannot clear a newer run's due publication.
+- A smaller older run cannot clear a newer run's retry mark.
+- Two publications finishing out of order leave only the newer generation's chunks, and the record
+  names it.
 - A report chunk from an earlier generation is not mapped, even with the same community id.
 - A report republished with identical text between the two guarded reads is not mapped.
-- The version survives reopening the SQLite store.
+- Report chunks routed through `GraphChunkRoutingBehavior` follow the same record.
+- Legacy: a store opened from a pre-change file reports detection due, legacy chunks still map to
+  its generation-0 communities, and the first publication retires them.
+- The version and the publication record survive reopening the SQLite store.
 - A write committed during a snapshot read appears in both the rows and the version, or in neither.
