@@ -1,8 +1,33 @@
 # Session State
 
-**Last updated:** 2026-11-30, 19:15 UTC. **Next:** release PR **#1130** (3.0.0) is the
-operator's call. Open work: **#1129**, a version for the published graph state, and **#1128**,
-the Azure AI Search Docker-tier hang.
+**Last updated:** 2026-12-01, 06:40 UTC. **Next:** PR 2 of #1129, the graph version, on branch
+`fix/graph-publication-version`. First step: revise the design doc with the four CodeRabbit gaps
+below and put the revised design to the operator with AskUserQuestion before building. Also open:
+**#1132**, ordering `ReindexStaleAsync` against a delete, which needs a design choice, and
+**#1128**, the Azure AI Search Docker-tier hang.
+
+**#1133 merged** on 2026-12-01 as 8ee6732f: PR 1 of #1129, items 1 and 4.
+- `PipelineIngestor` holds an async lock per `DocumentId`, in `DocumentLocks`, across
+  `IngestAsync` and `DeleteAsync`. A delete waits for the document's in-flight ingest, then removes
+  all of it; two ingests of one document run in turn. Per ingestor instance, a singleton by default.
+- The ingestion and data-provider guides now say what the lock covers and where it stops: one
+  ingestor, no choice of which concurrent version lands last, sessions ordering ingest messages
+  only while the session lock is held, and never a delete from another host.
+- Four CodeRabbit rounds. The operator chose to take the graph version design out of #1133; it is
+  on this branch as `docs/plans/2026-11-30-graph-publication-version-design.md`.
+- 3.0.0 was released by #1130 before this merge.
+
+**#1129 design, approved 2026-11-30, PR 2 still to build.** Operator decisions: a store-held graph
+version, persisted in `SqliteGraphStore`; two PRs, ordering first. The doc's Decisions 2 to 5 are
+the design. Open gaps from CodeRabbit's last review of #1133, to settle in the doc first:
+1. `GraphStoreGate` is per store instance. The version check and the commit must be one database
+   transaction or conditional write, so two instances on one database cannot commit out of order.
+2. Report chunks written before the change carry no generation. Define the upgrade: detect them,
+   treat them as not matching, and make detection due so the next run republishes.
+3. A run refused by the content check today calls `MarkDue()`. "Due = generations differ" misses a
+   delete that cleared no report, so keep a retry signal for a refused run.
+4. Without a report store, `GraphChunkRoutingBehavior` publishes report chunks outside the gated
+   commit. Order that path with the commit, or accept chunks only for the current generation.
 
 **#1127 merged** on 2026-11-30 as fd7b8775 and closes #1112, after five CodeRabbit rounds.
 - Rounds 3 to 5 fixed: a due publication is its own flag, cleared only by a publish; the
