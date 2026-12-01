@@ -1,8 +1,51 @@
 # Session State
 
-**Last updated:** 2026-11-30, 19:15 UTC. **Next:** release PR **#1130** (3.0.0) is the
-operator's call. Open work: **#1129**, a version for the published graph state, and **#1128**,
-the Azure AI Search Docker-tier hang.
+**Last updated:** 2026-12-01, 08:45 UTC. **Next:** finish **PR #1135** (closes #1129), branch
+`fix/graph-publication-version`. Request `@coderabbitai full review` after 09:13 UTC, when the
+hourly allowance is back; the 08:33 request was rate limited. Then run coderabbit-merge: validate
+each finding, fix the genuine ones test-first, reply and resolve every thread, and merge through
+ci-watch once CodeRabbit approves the head and CI is green. Then check that the release PR lists
+the merged commits. Also open: **#1132** and **#1128**.
+
+**PR #1135, as of 08:45 UTC.** All of the work for #1129 PR 2, as designed in
+`docs/plans/2026-11-30-graph-publication-version-design.md`; read its "Decided during the build".
+- Operator decisions on 2026-12-01: the four recommended answers for the design gaps; then, for
+  CodeRabbit's first round, the router acknowledges a generation only after storing its chunks,
+  and the one-argument router constructor refuses generation-stamped report chunks.
+- Commits: a532887b `feat(graph)`, 0a7b93d0 `fix(graphrag)`, 334b6ceb docs, 5e05aa1e round 1,
+  e992ee54 round 2. The feat makes the next release 3.1.0; release PR #1134 is the operator's.
+- CodeRabbit round 1 had 2 findings and round 2 had 4. All were genuine, fixed and resolved. Two
+  of the PR's four ci-watch rounds are used.
+- CI went green on 334b6ceb and 5e05aa1e. On e992ee54, at 08:41, everything had passed except
+  `build-test (ubuntu-latest)`, which was still running.
+- Local runs on e992ee54: Graph.Tests 234 passed, GraphRag.Tests 654, RepoConventions 380 on the
+  previous head. API compatibility of Graph and GraphRag against 3.0.0 passed.
+- The worktree that ran this used a local branch `gpv-1129` tracking the remote branch, because
+  `fix/graph-publication-version` is checked out in another, idle worktree.
+
+**#1133 merged** on 2026-12-01 as 8ee6732f: PR 1 of #1129, items 1 and 4.
+- `PipelineIngestor` holds an async lock per `DocumentId`, in `DocumentLocks`, across
+  `IngestAsync` and `DeleteAsync`. A delete waits for the document's in-flight ingest, then removes
+  all of it; two ingests of one document run in turn. Per ingestor instance, a singleton by default.
+- The ingestion and data-provider guides now say what the lock covers and where it stops: one
+  ingestor, no choice of which concurrent version lands last, sessions ordering ingest messages
+  only while the session lock is held, and never a delete from another host.
+- Four CodeRabbit rounds. The operator chose to take the graph version design out of #1133; it is
+  on this branch as `docs/plans/2026-11-30-graph-publication-version-design.md`.
+- 3.0.0 was released by #1130 before this merge.
+- Release PR **#1134** (3.0.1) lists it under Bug Fixes. Merging it is the operator's call.
+
+**#1129 design, approved 2026-11-30, PR 2 still to build.** Operator decisions: a store-held graph
+version, persisted in `SqliteGraphStore`; two PRs, ordering first. The doc's Decisions 2 to 5 are
+the design. Open gaps from CodeRabbit's last review of #1133, to settle in the doc first:
+1. `GraphStoreGate` is per store instance. The version check and the commit must be one database
+   transaction or conditional write, so two instances on one database cannot commit out of order.
+2. Report chunks written before the change carry no generation. Define the upgrade: detect them,
+   treat them as not matching, and make detection due so the next run republishes.
+3. A run refused by the content check today calls `MarkDue()`. "Due = generations differ" misses a
+   delete that cleared no report, so keep a retry signal for a refused run.
+4. Without a report store, `GraphChunkRoutingBehavior` publishes report chunks outside the gated
+   commit. Order that path with the commit, or accept chunks only for the current generation.
 
 **#1127 merged** on 2026-11-30 as fd7b8775 and closes #1112, after five CodeRabbit rounds.
 - Rounds 3 to 5 fixed: a due publication is its own flag, cleared only by a publish; the

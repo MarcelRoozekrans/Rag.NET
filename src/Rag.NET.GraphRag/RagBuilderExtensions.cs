@@ -218,7 +218,8 @@ public static class RagBuilderExtensions
                 sp.GetService<ILogger<GraphGlobalSearchBehavior>>()));
 
         services.AddSingleton<GraphChunkRoutingBehavior>(sp =>
-            new GraphChunkRoutingBehavior(sp.GetRequiredService<GraphChunkStore>()));
+            new GraphChunkRoutingBehavior(
+                sp.GetRequiredService<GraphChunkStore>(), sp.GetRequiredService<IGraphStore>()));
     }
 
     /// <summary>

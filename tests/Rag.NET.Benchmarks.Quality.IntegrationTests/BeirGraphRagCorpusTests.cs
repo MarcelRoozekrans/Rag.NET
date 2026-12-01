@@ -1190,9 +1190,7 @@ public sealed class BeirGraphRagCorpusTests
         {
             for (var i = 0; i < ranking.Count; i++)
             {
-                if (string.Equals(
-                        ranking[i], GraphRagSliceIngestion.CommunityDocumentId,
-                        StringComparison.Ordinal))
+                if (GraphRagSliceIngestion.IsCommunityDocument(ranking[i]))
                 {
                     return true;
                 }

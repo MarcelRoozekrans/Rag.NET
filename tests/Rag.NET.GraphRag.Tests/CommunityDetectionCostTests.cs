@@ -181,8 +181,9 @@ public sealed class CommunityDetectionCostTests : IAsyncDisposable
 
         Assert.Empty(inDocumentStore);
         Assert.NotEmpty(stored);
+        var generation = (await _inner.GetReportPublicationAsync(TestContext.Current.CancellationToken))!.Generation;
         Assert.All(stored, r => Assert.Equal(
-            GraphProjectionRebuilder.ReportDocumentId, r.Chunk.DocumentId.Value));
+            $"{GraphProjectionRebuilder.ReportDocumentId}/{generation}", r.Chunk.DocumentId.Value));
         Assert.All(stored, r => Assert.Equal(
             "community_report", r.Chunk.Metadata["graph_type"].ToString()));
     }
@@ -278,7 +279,7 @@ public sealed class CommunityDetectionCostTests : IAsyncDisposable
     /// two reports share a key. They went under the document that triggered detection before.
     /// </remarks>
     [Fact]
-    public async Task ReportChunksGoUnderTheFixedReportIdWithDistinctIndices()
+    public async Task ReportChunksGoUnderTheirGenerationsReportIdWithDistinctIndices()
     {
         SetupModels();
         await SeedTwoCliquesAsync();
@@ -294,7 +295,9 @@ public sealed class CommunityDetectionCostTests : IAsyncDisposable
 
         var reports = ctx.EmbeddedChunks.ConvertAll(c => c.Chunk);
         Assert.NotEmpty(reports);
-        Assert.All(reports, r => Assert.Equal(GraphProjectionRebuilder.ReportDocumentId, r.DocumentId.Value));
+        var generation = (await _inner.GetReportPublicationAsync(TestContext.Current.CancellationToken))!.Generation;
+        Assert.All(reports, r => Assert.Equal(
+            $"{GraphProjectionRebuilder.ReportDocumentId}/{generation}", r.DocumentId.Value));
         Assert.Equal(reports.Count, reports.Select(r => r.ChunkIndex).Distinct().Count());
     }
 
@@ -401,8 +404,10 @@ public sealed class CommunityDetectionCostTests : IAsyncDisposable
     }
 
     /// <remarks>
-    /// Two runs can overlap, an ingest and a rebuild for one. The one that started first and
-    /// finishes last must not replace the newer run's report set with its own.
+    /// Two runs can overlap, an ingest and a rebuild for one. On a store that keeps no graph
+    /// version, the one that started first and finishes last must not replace the newer run's
+    /// report set with its own. The decorator hides the SQLite store's version; a store with one
+    /// orders runs by the snapshot they read instead (#1129).
     /// </remarks>
     [Fact]
     public async Task AnOlderRunFinishingLastDoesNotReplaceANewerReportSet()
@@ -412,12 +417,13 @@ public sealed class CommunityDetectionCostTests : IAsyncDisposable
         await SeedTwoCliquesAsync();
         using var chunkStore = new InMemoryVectorStore();
         var chunks = new GraphChunkStore(chunkStore);
+        var unversioned = new CountingGraphStore(_inner);
         var olderGate = new TaskCompletionSource<ChatResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
         var newerGate = new TaskCompletionSource<ChatResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
         var older = new CommunityDetectionBehavior(
-            GatedChat(olderGate), _embedder, _inner, new GraphRagOptions { Enabled = true }, [], chunks);
+            GatedChat(olderGate), _embedder, unversioned, new GraphRagOptions { Enabled = true }, [], chunks);
         var newer = new CommunityDetectionBehavior(
-            GatedChat(newerGate), _embedder, _inner, new GraphRagOptions { Enabled = true }, [], chunks);
+            GatedChat(newerGate), _embedder, unversioned, new GraphRagOptions { Enabled = true }, [], chunks);
 
         var olderRun = older.DetectNowAsync(CreateContext("doc-0"), chunks, ct);
         var newerRun = newer.DetectNowAsync(CreateContext("doc-1"), chunks, ct);
