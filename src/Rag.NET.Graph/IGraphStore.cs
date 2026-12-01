@@ -211,6 +211,76 @@ public interface IGraphStore : IAsyncDisposable
     /// <summary>Load the complete graph — all entities, relationships, and communities.</summary>
     Task<GraphSnapshot> GetFullGraphAsync(CancellationToken ct = default);
 
+    /// <summary>Gets the graph version, or <see langword="null"/> when the store keeps none.</summary>
+    /// <remarks>
+    /// <para>
+    /// The version moves with every write to entities, relationships or their provenance, in the
+    /// same transaction as the write, and is persisted. Derived writes, page-rank scores and
+    /// communities, leave it alone. GraphRAG compares versions to order detection runs against each
+    /// other and against removals across store instances and processes (#1129).
+    /// </para>
+    /// <para>
+    /// A store that returns <see langword="null"/>, the default, keeps no version. GraphRAG then
+    /// orders runs in memory, per store instance, and does not call the other members below.
+    /// </para>
+    /// </remarks>
+    /// <param name="ct">Cancels the read.</param>
+    /// <returns>The version, or <see langword="null"/>.</returns>
+    Task<long?> GetGraphVersionAsync(CancellationToken ct = default) => Task.FromResult<long?>(null);
+
+    /// <summary>Replaces the communities in one conditional write, under a new generation.</summary>
+    /// <remarks>
+    /// Refused with <see cref="CommunityCommitOutcome.Superseded"/> when the communities in the
+    /// store were built from a graph version newer than <paramref name="builtFromVersion"/>, and with
+    /// <see cref="CommunityCommitOutcome.GraphChanged"/> when the graph version is no longer
+    /// <paramref name="checkedAtVersion"/>. Both checks and the write are one transaction, so no
+    /// other commit or graph write, through any instance, can land between them. Only called on a
+    /// store whose <see cref="GetGraphVersionAsync"/> returns a version.
+    /// </remarks>
+    /// <param name="communities">The run's communities, with their reports.</param>
+    /// <param name="builtFromVersion">The version of the snapshot the run detected over.</param>
+    /// <param name="checkedAtVersion">The version at which the caller last checked the graph.</param>
+    /// <param name="ct">Cancels the write.</param>
+    /// <returns>The outcome, and the generation when committed.</returns>
+    Task<CommunityCommit> CommitCommunitiesAsync(
+        IReadOnlyList<Community> communities, long builtFromVersion, long checkedAtVersion, CancellationToken ct = default) =>
+        throw new NotSupportedException("This graph store keeps no graph version.");
+
+    /// <summary>Gets the state of the community report set, or <see langword="null"/> when the store keeps none.</summary>
+    /// <param name="ct">Cancels the read.</param>
+    /// <returns>The state, or <see langword="null"/>.</returns>
+    Task<ReportPublicationState?> GetReportPublicationAsync(CancellationToken ct = default) =>
+        Task.FromResult<ReportPublicationState?>(null);
+
+    /// <summary>Records that a generation's report set is stored, if it is still the current generation.</summary>
+    /// <remarks>
+    /// Clears the retry mark of <see cref="MarkReportsDueAsync"/> when the generation was built from
+    /// the marked version or a newer one.
+    /// </remarks>
+    /// <param name="generation">The generation whose report chunks are stored.</param>
+    /// <param name="ct">Cancels the write.</param>
+    /// <returns><see langword="false"/> when a newer generation has been committed since.</returns>
+    Task<bool> MarkReportsPublishedAsync(long generation, CancellationToken ct = default) =>
+        throw new NotSupportedException("This graph store keeps no graph version.");
+
+    /// <summary>Records that these generations' report chunks have been deleted.</summary>
+    /// <param name="generations">The generations.</param>
+    /// <param name="ct">Cancels the write.</param>
+    /// <returns>A task that completes when recorded.</returns>
+    Task MarkReportsRetiredAsync(IReadOnlyList<long> generations, CancellationToken ct = default) =>
+        throw new NotSupportedException("This graph store keeps no graph version.");
+
+    /// <summary>Makes a report publication due until one built from <paramref name="version"/> or later is published.</summary>
+    /// <remarks>
+    /// A detection run refused because the graph changed under it records the version it was
+    /// refused at, so the next ingest detects again, also when the change left every report in place.
+    /// </remarks>
+    /// <param name="version">The graph version the run was refused at.</param>
+    /// <param name="ct">Cancels the write.</param>
+    /// <returns>A task that completes when recorded.</returns>
+    Task MarkReportsDueAsync(long version, CancellationToken ct = default) =>
+        throw new NotSupportedException("This graph store keeps no graph version.");
+
     /// <summary>Delete all entities and relationships originating from the given document.</summary>
     Task DeleteByDocumentIdAsync(string documentId, CancellationToken ct = default);
 

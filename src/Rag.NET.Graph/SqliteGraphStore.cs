@@ -20,6 +20,7 @@ public sealed class SqliteGraphStore : IGraphStore
         var contributionsExisted = TableExists("entity_contributions");
         _contributionsReady = contributionsExisted;
         CreateTables();
+        CreateVersionTables();
         Migrate();
         UpgradeProvenance(contributionsExisted);
     }
@@ -121,7 +122,8 @@ public sealed class SqliteGraphStore : IGraphStore
             CREATE TABLE IF NOT EXISTS communities (
                 id INTEGER NOT NULL,
                 level INTEGER NOT NULL,
-                report_summary TEXT
+                report_summary TEXT,
+                generation INTEGER NOT NULL DEFAULT 0
             );
 
             CREATE TABLE IF NOT EXISTS community_members (
@@ -141,6 +143,30 @@ public sealed class SqliteGraphStore : IGraphStore
             CREATE INDEX IF NOT EXISTS ix_relationships_target ON relationships(target_entity);
             CREATE INDEX IF NOT EXISTS ix_community_members_entity ON community_members(entity_name);
             CREATE INDEX IF NOT EXISTS ix_community_members_community ON community_members(community_id);
+            """;
+        cmd.ExecuteNonQuery();
+    }
+
+    /// <summary>Creates the graph version and the report publication record (#1129).</summary>
+    /// <remarks>
+    /// <c>graph_version</c> moves with every graph write, <c>last_generation</c> numbers community
+    /// commits, <c>current_generation</c> is the communities' generation and <c>retry_mark</c> is the
+    /// graph version a refused detection run saw; one row per key.
+    /// </remarks>
+    private void CreateVersionTables()
+    {
+        using var cmd = _connection.CreateCommand();
+        cmd.CommandText = """
+            CREATE TABLE IF NOT EXISTS graph_state (
+                key TEXT PRIMARY KEY,
+                value INTEGER NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS report_publications (
+                generation INTEGER PRIMARY KEY,
+                built_from INTEGER NOT NULL,
+                state TEXT NOT NULL
+            );
             """;
         cmd.ExecuteNonQuery();
     }
@@ -202,6 +228,7 @@ public sealed class SqliteGraphStore : IGraphStore
         EnsureColumn("relationships", "source_display");
         EnsureColumn("relationships", "target_display");
         EnsureColumn("relationships", "source_chunk_ids");
+        EnsureColumn("communities", "generation", "INTEGER NOT NULL DEFAULT 0");
         FoldExistingKeys();
     }
 
@@ -229,10 +256,11 @@ public sealed class SqliteGraphStore : IGraphStore
         cmd.ExecuteNonQuery();
     }
 
-    /// <summary>Adds a nullable TEXT column when the table does not already have it.</summary>
+    /// <summary>Adds a column when the table does not already have it.</summary>
     /// <param name="table">Table to inspect.</param>
     /// <param name="column">Column that must exist.</param>
-    private void EnsureColumn(string table, string column)
+    /// <param name="definition">The column's type and constraints; a nullable TEXT by default.</param>
+    private void EnsureColumn(string table, string column, string definition = "TEXT")
     {
         using var check = _connection.CreateCommand();
         // Table and column names are literals from this file, never caller input.
@@ -243,7 +271,7 @@ public sealed class SqliteGraphStore : IGraphStore
         }
 
         using var alter = _connection.CreateCommand();
-        alter.CommandText = $"ALTER TABLE {table} ADD COLUMN {column} TEXT";
+        alter.CommandText = $"ALTER TABLE {table} ADD COLUMN {column} {definition}";
         alter.ExecuteNonQuery();
     }
 
@@ -369,6 +397,7 @@ public sealed class SqliteGraphStore : IGraphStore
             UpsertEntity(entity);
         }
 
+        BumpGraphVersion();
         transaction.Commit();
         return Task.CompletedTask;
     }
@@ -684,6 +713,7 @@ public sealed class SqliteGraphStore : IGraphStore
             cmd.ExecuteNonQuery();
         }
 
+        BumpGraphVersion();
         transaction.Commit();
         return Task.CompletedTask;
     }
@@ -760,7 +790,17 @@ public sealed class SqliteGraphStore : IGraphStore
     public Task SetCommunitiesAsync(IReadOnlyList<Community> communities, CancellationToken ct = default)
     {
         using var transaction = _connection.BeginTransaction();
+        WriteCommunities(communities, generation: 0, ct);
+        transaction.Commit();
+        return Task.CompletedTask;
+    }
 
+    /// <summary>Replaces the communities, inside the caller's transaction.</summary>
+    /// <param name="communities">The communities.</param>
+    /// <param name="generation">The generation to write them under; 0 keeps each one's own.</param>
+    /// <param name="ct">Cancels the write.</param>
+    private void WriteCommunities(IReadOnlyList<Community> communities, long generation, CancellationToken ct)
+    {
         using (var deleteMembers = _connection.CreateCommand())
         {
             deleteMembers.CommandText = "DELETE FROM community_members";
@@ -779,9 +819,10 @@ public sealed class SqliteGraphStore : IGraphStore
 
             using var cmd = _connection.CreateCommand();
             cmd.CommandText = """
-                INSERT INTO communities (id, level, report_summary)
-                VALUES ($id, $level, $reportSummary)
+                INSERT INTO communities (id, level, report_summary, generation)
+                VALUES ($id, $level, $reportSummary, $generation)
                 """;
+            cmd.Parameters.Add(new SqliteParameter("$generation", SqliteType.Integer) { Value = generation > 0 ? generation : community.Generation });
             cmd.Parameters.Add(new SqliteParameter("$id", SqliteType.Integer) { Value = community.Id });
             cmd.Parameters.Add(new SqliteParameter("$level", SqliteType.Integer) { Value = community.Level });
             cmd.Parameters.Add(new SqliteParameter("$reportSummary", community.ReportSummary ?? (object)DBNull.Value));
@@ -799,9 +840,6 @@ public sealed class SqliteGraphStore : IGraphStore
                 memberCmd.ExecuteNonQuery();
             }
         }
-
-        transaction.Commit();
-        return Task.CompletedTask;
     }
 
     public Task<IReadOnlyList<Community>> GetCommunitiesForEntityAsync(string entityName, CancellationToken ct = default)
@@ -809,7 +847,7 @@ public sealed class SqliteGraphStore : IGraphStore
         var result = new List<Community>();
         using var cmd = _connection.CreateCommand();
         cmd.CommandText = """
-            SELECT c.id, c.level, c.report_summary
+            SELECT c.id, c.level, c.report_summary, c.generation
             FROM communities c
             INNER JOIN community_members cm ON cm.community_id = c.id
             WHERE cm.entity_name = $name
@@ -823,14 +861,20 @@ public sealed class SqliteGraphStore : IGraphStore
             var level = reader.GetInt32(1);
             var reportSummary = reader.IsDBNull(2) ? null : reader.GetString(2);
             var members = LoadCommunityMembers(communityId);
-            result.Add(new Community(communityId, level, members, reportSummary));
+            result.Add(new Community(communityId, level, members, reportSummary) { Generation = reader.GetInt64(3) });
         }
 
         return Task.FromResult<IReadOnlyList<Community>>(result);
     }
 
+    /// <inheritdoc/>
+    /// <remarks>
+    /// The rows and the graph version are read in one transaction, so a write through another
+    /// connection lands in both or in neither (#1129).
+    /// </remarks>
     public Task<GraphSnapshot> GetFullGraphAsync(CancellationToken ct = default)
     {
+        using var transaction = _connection.BeginTransaction(deferred: true);
         var entities = new List<GraphEntity>();
         using (var cmd = _connection.CreateCommand())
         {
@@ -858,25 +902,28 @@ public sealed class SqliteGraphStore : IGraphStore
             }
         }
 
-        var communityMap = new Dictionary<int, (int Level, string? ReportSummary)>();
+        var communityMap = new Dictionary<int, (int Level, string? ReportSummary, long Generation)>();
         using (var cmd = _connection.CreateCommand())
         {
-            cmd.CommandText = "SELECT id, level, report_summary FROM communities";
+            cmd.CommandText = "SELECT id, level, report_summary, generation FROM communities";
             using var reader = cmd.ExecuteReader();
             while (reader.Read())
             {
-                communityMap[reader.GetInt32(0)] = (reader.GetInt32(1), reader.IsDBNull(2) ? null : reader.GetString(2));
+                communityMap[reader.GetInt32(0)] = (
+                    reader.GetInt32(1), reader.IsDBNull(2) ? null : reader.GetString(2), reader.GetInt64(3));
             }
         }
 
         var communities = new List<Community>();
-        foreach (var (id, (level, reportSummary)) in communityMap)
+        foreach (var (id, (level, reportSummary, generation)) in communityMap)
         {
             var members = LoadCommunityMembers(id);
-            communities.Add(new Community(id, level, members, reportSummary));
+            communities.Add(new Community(id, level, members, reportSummary) { Generation = generation });
         }
 
-        return Task.FromResult(new GraphSnapshot(entities, relationships, communities));
+        var version = ReadState("graph_version") ?? 0;
+        transaction.Commit();
+        return Task.FromResult(new GraphSnapshot(entities, relationships, communities) { Version = version });
     }
 
     /// <remarks>
@@ -929,6 +976,7 @@ public sealed class SqliteGraphStore : IGraphStore
             RebuildEntity(entity);
         }
 
+        BumpGraphVersion();
         transaction.Commit();
         return Task.FromResult<IReadOnlyList<int>>(dropped);
     }
@@ -1171,11 +1219,11 @@ public sealed class SqliteGraphStore : IGraphStore
             return Task.FromResult<IReadOnlyList<Community>>(result);
         }
 
-        var found = new List<(int Id, int Level, string? Report)>();
+        var found = new List<(int Id, int Level, string? Report, long Generation)>();
         using (var cmd = _connection.CreateCommand())
         {
             cmd.CommandText =
-                "SELECT DISTINCT c.id, c.level, c.report_summary FROM communities c " +
+                "SELECT DISTINCT c.id, c.level, c.report_summary, c.generation FROM communities c " +
                 "INNER JOIN community_members cm ON cm.community_id = c.id " +
                 "WHERE cm.entity_name IN (" + BindNames(cmd, names) + ")";
 
@@ -1183,14 +1231,17 @@ public sealed class SqliteGraphStore : IGraphStore
             while (reader.Read())
             {
                 ct.ThrowIfCancellationRequested();
-                found.Add((reader.GetInt32(0), reader.GetInt32(1), reader.IsDBNull(2) ? null : reader.GetString(2)));
+                found.Add((reader.GetInt32(0), reader.GetInt32(1), reader.IsDBNull(2) ? null : reader.GetString(2), reader.GetInt64(3)));
             }
         }
 
         for (var i = 0; i < found.Count; i++)
         {
             result.Add(new Community(
-                found[i].Id, found[i].Level, LoadCommunityMembers(found[i].Id), found[i].Report));
+                found[i].Id, found[i].Level, LoadCommunityMembers(found[i].Id), found[i].Report)
+            {
+                Generation = found[i].Generation,
+            });
         }
 
         return Task.FromResult<IReadOnlyList<Community>>(result);
@@ -1209,7 +1260,7 @@ public sealed class SqliteGraphStore : IGraphStore
             return Task.FromResult<IReadOnlyList<Community>>(result);
         }
 
-        var found = new List<(int Id, int Level, string? Report)>();
+        var found = new List<(int Id, int Level, string? Report, long Generation)>();
         using (var cmd = _connection.CreateCommand())
         {
             var placeholders = new List<string>(ids.Count);
@@ -1221,21 +1272,24 @@ public sealed class SqliteGraphStore : IGraphStore
             }
 
             cmd.CommandText =
-                "SELECT id, level, report_summary FROM communities WHERE id IN (" +
+                "SELECT id, level, report_summary, generation FROM communities WHERE id IN (" +
                 string.Join(",", placeholders) + ")";
 
             using var reader = cmd.ExecuteReader();
             while (reader.Read())
             {
                 ct.ThrowIfCancellationRequested();
-                found.Add((reader.GetInt32(0), reader.GetInt32(1), reader.IsDBNull(2) ? null : reader.GetString(2)));
+                found.Add((reader.GetInt32(0), reader.GetInt32(1), reader.IsDBNull(2) ? null : reader.GetString(2), reader.GetInt64(3)));
             }
         }
 
         for (var i = 0; i < found.Count; i++)
         {
             result.Add(new Community(
-                found[i].Id, found[i].Level, LoadCommunityMembers(found[i].Id), found[i].Report));
+                found[i].Id, found[i].Level, LoadCommunityMembers(found[i].Id), found[i].Report)
+            {
+                Generation = found[i].Generation,
+            });
         }
 
         return Task.FromResult<IReadOnlyList<Community>>(result);
@@ -1348,5 +1402,202 @@ public sealed class SqliteGraphStore : IGraphStore
         }
 
         return members;
+    }
+
+    /// <inheritdoc/>
+    public Task<long?> GetGraphVersionAsync(CancellationToken ct = default) =>
+        Task.FromResult<long?>(ReadState("graph_version") ?? 0);
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// One immediate transaction, which SQLite serialises against every other writer on the file,
+    /// through this connection or any other.
+    /// </remarks>
+    public Task<CommunityCommit> CommitCommunitiesAsync(
+        IReadOnlyList<Community> communities, long builtFromVersion, long checkedAtVersion, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(communities);
+
+        using var transaction = _connection.BeginTransaction(deferred: false);
+        var current = ReadState("current_generation") ?? 0;
+        if (current > 0 && BuiltFrom(current) is { } builtFrom && builtFrom > builtFromVersion)
+        {
+            return Task.FromResult(new CommunityCommit(CommunityCommitOutcome.Superseded, 0));
+        }
+
+        if ((ReadState("graph_version") ?? 0) != checkedAtVersion)
+        {
+            return Task.FromResult(new CommunityCommit(CommunityCommitOutcome.GraphChanged, 0));
+        }
+
+        var generation = (ReadState("last_generation") ?? 0) + 1;
+        WriteState("last_generation", generation);
+        WriteState("current_generation", generation);
+        WriteCommunities(communities, generation, ct);
+        using (var record = _connection.CreateCommand())
+        {
+            record.CommandText = """
+                INSERT INTO report_publications (generation, built_from, state)
+                VALUES ($generation, $builtFrom, 'committed')
+                """;
+            record.Parameters.Add(new SqliteParameter("$generation", SqliteType.Integer) { Value = generation });
+            record.Parameters.Add(new SqliteParameter("$builtFrom", SqliteType.Integer) { Value = builtFromVersion });
+            record.ExecuteNonQuery();
+        }
+
+        transaction.Commit();
+        return Task.FromResult(new CommunityCommit(CommunityCommitOutcome.Committed, generation));
+    }
+
+    /// <inheritdoc/>
+    public Task<ReportPublicationState?> GetReportPublicationAsync(CancellationToken ct = default)
+    {
+        using var transaction = _connection.BeginTransaction(deferred: true);
+        var current = ReadState("current_generation") ?? 0;
+        var mark = ReadState("retry_mark");
+        bool due;
+        if (current == 0)
+        {
+            // Communities written before versioning, or by SetCommunitiesAsync, have no record of
+            // a published report set, so the next ingest publishes one.
+            using var count = _connection.CreateCommand();
+            count.CommandText = "SELECT EXISTS (SELECT 1 FROM communities)";
+            due = Convert.ToInt64(count.ExecuteScalar(), CultureInfo.InvariantCulture) != 0 || mark is not null;
+        }
+        else
+        {
+            var (builtFrom, state) = Publication(current);
+            due = !string.Equals(state, "published", StringComparison.Ordinal) || (mark is not null && mark > builtFrom);
+        }
+
+        var unretired = new List<long>();
+        using (var read = _connection.CreateCommand())
+        {
+            read.CommandText = "SELECT generation FROM report_publications WHERE state <> 'retired' ORDER BY generation";
+            using var reader = read.ExecuteReader();
+            while (reader.Read())
+            {
+                unretired.Add(reader.GetInt64(0));
+            }
+        }
+
+        transaction.Commit();
+        return Task.FromResult<ReportPublicationState?>(new ReportPublicationState(current, due, unretired));
+    }
+
+    /// <inheritdoc/>
+    public Task<bool> MarkReportsPublishedAsync(long generation, CancellationToken ct = default)
+    {
+        using var transaction = _connection.BeginTransaction(deferred: false);
+        if ((ReadState("current_generation") ?? 0) != generation)
+        {
+            return Task.FromResult(false);
+        }
+
+        var (builtFrom, _) = Publication(generation);
+        SetPublicationState([generation], "published");
+        if (ReadState("retry_mark") is { } mark && builtFrom >= mark)
+        {
+            using var clear = _connection.CreateCommand();
+            clear.CommandText = "DELETE FROM graph_state WHERE key = 'retry_mark'";
+            clear.ExecuteNonQuery();
+        }
+
+        transaction.Commit();
+        return Task.FromResult(true);
+    }
+
+    /// <inheritdoc/>
+    public Task MarkReportsRetiredAsync(IReadOnlyList<long> generations, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(generations);
+
+        using var transaction = _connection.BeginTransaction(deferred: false);
+        SetPublicationState(generations, "retired");
+        transaction.Commit();
+        return Task.CompletedTask;
+    }
+
+    /// <inheritdoc/>
+    public Task MarkReportsDueAsync(long version, CancellationToken ct = default)
+    {
+        using var transaction = _connection.BeginTransaction(deferred: false);
+        if (ReadState("retry_mark") is not { } mark || version > mark)
+        {
+            WriteState("retry_mark", version);
+        }
+
+        transaction.Commit();
+        return Task.CompletedTask;
+    }
+
+    /// <summary>Moves the graph version on, inside the caller's write transaction.</summary>
+    private void BumpGraphVersion()
+    {
+        using var cmd = _connection.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO graph_state (key, value) VALUES ('graph_version', 1)
+            ON CONFLICT(key) DO UPDATE SET value = value + 1
+            """;
+        cmd.ExecuteNonQuery();
+    }
+
+    /// <summary>Reads one value of <c>graph_state</c>.</summary>
+    /// <param name="key">The key.</param>
+    /// <returns>The value, or <see langword="null"/> when it was never written.</returns>
+    private long? ReadState(string key)
+    {
+        using var cmd = _connection.CreateCommand();
+        cmd.CommandText = "SELECT value FROM graph_state WHERE key = $key";
+        cmd.Parameters.Add(new SqliteParameter("$key", key));
+        return cmd.ExecuteScalar() is long value ? value : null;
+    }
+
+    /// <summary>Writes one value of <c>graph_state</c>.</summary>
+    /// <param name="key">The key.</param>
+    /// <param name="value">The value.</param>
+    private void WriteState(string key, long value)
+    {
+        using var cmd = _connection.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO graph_state (key, value) VALUES ($key, $value)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value
+            """;
+        cmd.Parameters.Add(new SqliteParameter("$key", key));
+        cmd.Parameters.Add(new SqliteParameter("$value", SqliteType.Integer) { Value = value });
+        cmd.ExecuteNonQuery();
+    }
+
+    /// <summary>The graph version a generation was built from.</summary>
+    /// <param name="generation">The generation.</param>
+    /// <returns>The version, or <see langword="null"/> when no record exists.</returns>
+    private long? BuiltFrom(long generation) =>
+        Publication(generation) is { State: not null } record ? record.BuiltFrom : null;
+
+    /// <summary>Reads a generation's publication record.</summary>
+    /// <param name="generation">The generation.</param>
+    /// <returns>Its built-from version and state; a null state when there is no record.</returns>
+    private (long BuiltFrom, string? State) Publication(long generation)
+    {
+        using var cmd = _connection.CreateCommand();
+        cmd.CommandText = "SELECT built_from, state FROM report_publications WHERE generation = $generation";
+        cmd.Parameters.Add(new SqliteParameter("$generation", SqliteType.Integer) { Value = generation });
+        using var reader = cmd.ExecuteReader();
+        return reader.Read() ? (reader.GetInt64(0), reader.GetString(1)) : (0, null);
+    }
+
+    /// <summary>Sets the state of publication records, inside the caller's transaction.</summary>
+    /// <param name="generations">The generations.</param>
+    /// <param name="state">The new state.</param>
+    private void SetPublicationState(IReadOnlyList<long> generations, string state)
+    {
+        foreach (var generation in generations)
+        {
+            using var cmd = _connection.CreateCommand();
+            cmd.CommandText = "UPDATE report_publications SET state = $state WHERE generation = $generation";
+            cmd.Parameters.Add(new SqliteParameter("$state", state));
+            cmd.Parameters.Add(new SqliteParameter("$generation", SqliteType.Integer) { Value = generation });
+            cmd.ExecuteNonQuery();
+        }
     }
 }
