@@ -1,27 +1,14 @@
-# Session State
+**Last updated:** 2026-12-01, 11:20 UTC. **Next:** nothing in flight. Open: **#1132** and **#1128**.
 
-**Last updated:** 2026-12-01, 08:45 UTC. **Next:** finish **PR #1135** (closes #1129), branch
-`fix/graph-publication-version`. Request `@coderabbitai full review` after 09:13 UTC, when the
-hourly allowance is back; the 08:33 request was rate limited. Then run coderabbit-merge: validate
-each finding, fix the genuine ones test-first, reply and resolve every thread, and merge through
-ci-watch once CodeRabbit approves the head and CI is green. Then check that the release PR lists
-the merged commits. Also open: **#1132** and **#1128**.
-
-**PR #1135, as of 08:45 UTC.** All of the work for #1129 PR 2, as designed in
-`docs/plans/2026-11-30-graph-publication-version-design.md`; read its "Decided during the build".
-- Operator decisions on 2026-12-01: the four recommended answers for the design gaps; then, for
-  CodeRabbit's first round, the router acknowledges a generation only after storing its chunks,
-  and the one-argument router constructor refuses generation-stamped report chunks.
-- Commits: a532887b `feat(graph)`, 0a7b93d0 `fix(graphrag)`, 334b6ceb docs, 5e05aa1e round 1,
-  e992ee54 round 2. The feat makes the next release 3.1.0; release PR #1134 is the operator's.
-- CodeRabbit round 1 had 2 findings and round 2 had 4. All were genuine, fixed and resolved. Two
-  of the PR's four ci-watch rounds are used.
-- CI went green on 334b6ceb and 5e05aa1e. On e992ee54, at 08:41, everything had passed except
-  `build-test (ubuntu-latest)`, which was still running.
-- Local runs on e992ee54: Graph.Tests 234 passed, GraphRag.Tests 654, RepoConventions 380 on the
-  previous head. API compatibility of Graph and GraphRag against 3.0.0 passed.
-- The worktree that ran this used a local branch `gpv-1129` tracking the remote branch, because
-  `fix/graph-publication-version` is checked out in another, idle worktree.
+**#1135 merged** on 2026-12-01 as 7d038937 and closes #1129: PR 2, the store-held graph version.
+Design and build decisions are in `docs/plans/2026-11-30-graph-publication-version-design.md`,
+"Decided during the build".
+- Two CodeRabbit rounds, 2 and 4 findings, all genuine, fixed and resolved. CodeRabbit approved
+  the head 2bbfb206 on its third review, with CI green. Merged without `--admin`.
+- The feat commit a532887b is inside the squash body only, so release-please counted one fix and
+  proposed **3.0.1**, not 3.1.0. The operator chose to release it as 3.0.1.
+- Release PR **#1134** (3.0.1) lists #1135 and #1133 under Bug Fixes. The operator approved the
+  merge on 2026-12-01; it merged as a9bebc04, with `--admin` past the review rule only.
 
 **#1133 merged** on 2026-12-01 as 8ee6732f: PR 1 of #1129, items 1 and 4.
 - `PipelineIngestor` holds an async lock per `DocumentId`, in `DocumentLocks`, across
@@ -33,7 +20,6 @@ the merged commits. Also open: **#1132** and **#1128**.
 - Four CodeRabbit rounds. The operator chose to take the graph version design out of #1133; it is
   on this branch as `docs/plans/2026-11-30-graph-publication-version-design.md`.
 - 3.0.0 was released by #1130 before this merge.
-- Release PR **#1134** (3.0.1) lists it under Bug Fixes. Merging it is the operator's call.
 
 **#1129 design, approved 2026-11-30, PR 2 still to build.** Operator decisions: a store-held graph
 version, persisted in `SqliteGraphStore`; two PRs, ordering first. The doc's Decisions 2 to 5 are
