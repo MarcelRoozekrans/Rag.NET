@@ -1,5 +1,16 @@
 # Changelog
 
+## [3.0.0](https://github.com/MarcelRoozekrans/Rag.NET/compare/v2.0.4...v3.0.0) (2026-11-30)
+
+
+### ⚠ BREAKING CHANGES
+
+* **graphrag:** GraphGlobalSearchBehavior's constructor without guards now takes the IGraphStore as a fifth argument: chatClient, options, chunkStore, embedder, graphStore. The four-argument constructor is gone. Resolving the behaviour from UseGraphRag needs no change.
+
+### Bug Fixes
+
+* **graphrag:** remove a document's graph data on delete and re-ingest ([fd7b877](https://github.com/MarcelRoozekrans/Rag.NET/commit/fd7b877560009f095e042f5f5ac176d258badf3e))
+
 ## [2.0.4](https://github.com/MarcelRoozekrans/Rag.NET/compare/v2.0.3...v2.0.4) (2026-11-30)
 
 
