@@ -16,6 +16,7 @@ below and put the revised design to the operator with AskUserQuestion before bui
 - Four CodeRabbit rounds. The operator chose to take the graph version design out of #1133; it is
   on this branch as `docs/plans/2026-11-30-graph-publication-version-design.md`.
 - 3.0.0 was released by #1130 before this merge.
+- Release PR **#1134** (3.0.1) lists it under Bug Fixes. Merging it is the operator's call.
 
 **#1129 design, approved 2026-11-30, PR 2 still to build.** Operator decisions: a store-held graph
 version, persisted in `SqliteGraphStore`; two PRs, ordering first. The doc's Decisions 2 to 5 are
