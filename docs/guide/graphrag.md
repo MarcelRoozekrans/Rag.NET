@@ -271,9 +271,10 @@ ordered in memory per store instance.
 **Upgrading.** Communities and report chunks written before 3.1 have no generation. Global search
 keeps mapping those chunks to those communities, and the store reports a publication as due, so
 the next ingest detects, publishes a set with a generation and deletes the old chunks. Run
-`RebuildAsync` to do that at once. A pipeline assembled by hand should pass the graph store to
-`GraphChunkRoutingBehavior`; its constructor without one is obsolete, because it cannot delete
-earlier generations' chunks.
+`RebuildAsync` to do that at once. A pipeline assembled by hand that hands report chunks to
+`GraphChunkRoutingBehavior` must pass it the graph store. The router marks a generation published
+only after storing its chunks, so a failed store leaves the publication due. Its constructor
+without the graph store is obsolete, and it refuses report chunks that carry a generation.
 
 The ids are reserved. With `UseGraphRag` or `UseMindMapExtraction`, ingesting a document under
 `graphrag://communities` or any id below it is refused before anything is written or deleted:

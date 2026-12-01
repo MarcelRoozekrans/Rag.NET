@@ -115,9 +115,15 @@ Checked against main at 0b2ef0fd.
 - A decorator that forwards `GetFullGraphAsync` but not `GetGraphVersionAsync` hands detection a
   versioned snapshot over a store that answers with the defaults. Detection treats such a snapshot
   as unversioned and keeps the in-memory gate and tickets for it.
-- Without a report store, detection marks the generation published at the commit, as it cleared
-  the due flag there before. The router then stores the chunks under their generation and retires
-  older ones; a failed store there is not made due, as before.
+- Without a report store, detection marks nothing at the commit. `GraphChunkRoutingBehavior`,
+  given the graph store, stores the chunks and only then marks the generation published, so a
+  failed store leaves the publication due. The router's constructor without the graph store
+  refuses a batch with generation-stamped report chunks before writing anything: it could never
+  mark the generation published, and detection would run on every ingest. Operator's choice,
+  2026-12-01, after CodeRabbit's review of #1135.
+- `SetCommunitiesAsync` writes outside the publication record, so its communities are
+  unversioned: generation 0 whatever they carried, and the current generation goes back to 0,
+  which makes a report set due. The generation counter is kept. Found by CodeRabbit on #1135.
 - A publisher whose generation was superseded while it stored returns as discarded, so
   `DetectNowAsync` reports zero communities for it.
 - `AnOlderRunFinishingLastDoesNotReplaceANewerReportSet` now runs on a store hidden behind a

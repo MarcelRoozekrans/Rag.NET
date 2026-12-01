@@ -178,6 +178,34 @@ public sealed class SqliteGraphStoreVersionTests : IDisposable
         Assert.False((await store.GetReportPublicationAsync(ct))!.Due);
     }
 
+    /// <remarks>
+    /// <c>SetCommunitiesAsync</c> writes outside the publication record, for example from a
+    /// decorator that hides the version. The replacement is unversioned and due, whatever
+    /// generation the communities carried, and later commits still get new generations.
+    /// </remarks>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SettingCommunitiesAfterAPublicationMakesThemUnversionedAndDue(bool keepGeneration)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var store = new SqliteGraphStore(":memory:");
+        await store.AddEntitiesAsync([Entity("Acme", "docA")], ct);
+        var version = (await store.GetGraphVersionAsync(ct))!.Value;
+        var commit = await store.CommitCommunitiesAsync(Communities("report"), version, version, ct);
+        Assert.True(await store.MarkReportsPublishedAsync(commit.Generation, ct));
+
+        await store.SetCommunitiesAsync(
+            [new Community(5, 0, ["Acme"], "replaced") { Generation = keepGeneration ? commit.Generation : 0 }], ct);
+
+        var state = (await store.GetReportPublicationAsync(ct))!;
+        Assert.Equal(0, state.Generation);
+        Assert.True(state.Due);
+        Assert.Equal(0, Assert.Single((await store.GetFullGraphAsync(ct)).Communities).Generation);
+        var next = await store.CommitCommunitiesAsync(Communities("again"), version, version, ct);
+        Assert.True(next.Generation > commit.Generation);
+    }
+
     [Fact]
     public async Task CommunitiesWrittenBeforeVersioningMakeAPublicationDue()
     {

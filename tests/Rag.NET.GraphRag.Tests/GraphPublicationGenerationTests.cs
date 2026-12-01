@@ -251,6 +251,55 @@ public sealed class GraphPublicationGenerationTests : IDisposable
         Assert.Equal([state.Generation], state.Unretired);
     }
 
+    /// <remarks>
+    /// Without a report store, a generation is published only once the router has stored its
+    /// chunks. A router whose store fails leaves the publication due for the next ingest.
+    /// </remarks>
+    [Fact]
+    public async Task AGenerationRoutedThroughAFailingStoreStaysDue()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var store = new SqliteGraphStore(_file);
+        await SeedTwoCliquesAsync(store);
+        using var vectors = new InMemoryVectorStore();
+        var router = new GraphChunkRoutingBehavior(new GraphChunkStore(new FailingStoreVectorStore(vectors)), store);
+        var detection = new CommunityDetectionBehavior(
+            Answering("report"), _embedder, store, new GraphRagOptions { Enabled = true }, []);
+        var ctx = Context("doc-0");
+
+        Assert.True(await detection.DetectNowAsync(ctx, publishTo: null, ct) > 0);
+        Assert.True((await store.GetReportPublicationAsync(ct))!.Due);
+        _ = await Assert.ThrowsAsync<InvalidOperationException>(async () => await router.HandleAsync(ctx, ct, Next));
+
+        Assert.True((await store.GetReportPublicationAsync(ct))!.Due);
+    }
+
+    /// <remarks>
+    /// The router without the graph store cannot record a generation as published, so detection
+    /// would stay due and run on every ingest. It refuses such a batch before writing anything.
+    /// </remarks>
+    [Fact]
+    public async Task TheRouterWithoutTheGraphStoreRefusesReportChunksWithAGeneration()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var store = new SqliteGraphStore(_file);
+        await SeedTwoCliquesAsync(store);
+        using var vectors = new InMemoryVectorStore();
+        await vectors.StoreAsync([ReportChunk("doc-0", 1, "earlier graph chunk", 0)], ct);
+#pragma warning disable CS0618 // The obsolete constructor is the subject of this test.
+        var router = new GraphChunkRoutingBehavior(new GraphChunkStore(vectors));
+#pragma warning restore CS0618
+        var detection = new CommunityDetectionBehavior(
+            Answering("report"), _embedder, store, new GraphRagOptions { Enabled = true }, []);
+        var ctx = Context("doc-0");
+        Assert.True(await detection.DetectNowAsync(ctx, publishTo: null, ct) > 0);
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(async () => await router.HandleAsync(ctx, ct, Next));
+
+        Assert.Contains(nameof(IGraphStore), refused.Message, StringComparison.Ordinal);
+        Assert.Single(await PublishedAsync(vectors));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -436,6 +485,20 @@ public sealed class GraphPublicationGenerationTests : IDisposable
             await Release.Task.WaitAsync(cancellationToken);
             await inner.StoreAsync(chunks, cancellationToken);
         }
+
+        public Task<IReadOnlyList<SearchResult>> SearchAsync(
+            ReadOnlyMemory<float> queryEmbedding, SearchOptions options, CancellationToken cancellationToken = default) =>
+            inner.SearchAsync(queryEmbedding, options, cancellationToken);
+
+        public Task DeleteByDocumentIdAsync(string documentId, CancellationToken cancellationToken = default) =>
+            inner.DeleteByDocumentIdAsync(documentId, cancellationToken);
+    }
+
+    /// <summary>A vector store whose every store fails.</summary>
+    private sealed class FailingStoreVectorStore(InMemoryVectorStore inner) : IVectorStore
+    {
+        public Task StoreAsync(IReadOnlyList<EmbeddedChunk> chunks, CancellationToken cancellationToken = default) =>
+            throw new InvalidOperationException("store failed");
 
         public Task<IReadOnlyList<SearchResult>> SearchAsync(
             ReadOnlyMemory<float> queryEmbedding, SearchOptions options, CancellationToken cancellationToken = default) =>

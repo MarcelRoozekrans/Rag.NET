@@ -787,17 +787,25 @@ public sealed class SqliteGraphStore : IGraphStore
         return Task.FromResult<IReadOnlyList<GraphRelationship>>(result);
     }
 
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Writes outside the publication record of <see cref="CommitCommunitiesAsync"/>, so the
+    /// communities are unversioned: generation 0, whatever generation they carry, and a report
+    /// set is due for them (#1129). The generation counter is kept, so later commits still get
+    /// generations no earlier commit used.
+    /// </remarks>
     public Task SetCommunitiesAsync(IReadOnlyList<Community> communities, CancellationToken ct = default)
     {
         using var transaction = _connection.BeginTransaction();
         WriteCommunities(communities, generation: 0, ct);
+        WriteState("current_generation", 0);
         transaction.Commit();
         return Task.CompletedTask;
     }
 
     /// <summary>Replaces the communities, inside the caller's transaction.</summary>
     /// <param name="communities">The communities.</param>
-    /// <param name="generation">The generation to write them under; 0 keeps each one's own.</param>
+    /// <param name="generation">The generation to write them under; 0 for unversioned communities.</param>
     /// <param name="ct">Cancels the write.</param>
     private void WriteCommunities(IReadOnlyList<Community> communities, long generation, CancellationToken ct)
     {
@@ -822,7 +830,7 @@ public sealed class SqliteGraphStore : IGraphStore
                 INSERT INTO communities (id, level, report_summary, generation)
                 VALUES ($id, $level, $reportSummary, $generation)
                 """;
-            cmd.Parameters.Add(new SqliteParameter("$generation", SqliteType.Integer) { Value = generation > 0 ? generation : community.Generation });
+            cmd.Parameters.Add(new SqliteParameter("$generation", SqliteType.Integer) { Value = generation });
             cmd.Parameters.Add(new SqliteParameter("$id", SqliteType.Integer) { Value = community.Id });
             cmd.Parameters.Add(new SqliteParameter("$level", SqliteType.Integer) { Value = community.Level });
             cmd.Parameters.Add(new SqliteParameter("$reportSummary", community.ReportSummary ?? (object)DBNull.Value));

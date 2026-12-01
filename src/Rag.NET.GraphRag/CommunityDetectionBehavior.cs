@@ -440,8 +440,9 @@ public sealed class CommunityDetectionBehavior(
     /// because a newer set is in place needs nothing.
     /// </para>
     /// <para>
-    /// Without a report store, the chunks go to the ingest for <see cref="GraphChunkRoutingBehavior"/>
-    /// to store, and the generation is marked published here, at the commit, as before #1129.
+    /// Without a report store, the chunks go to the ingest. <see cref="GraphChunkRoutingBehavior"/>,
+    /// given the graph store, stores them and only then marks the generation published, so a
+    /// failed store leaves the publication due.
     /// </para>
     /// </remarks>
     /// <param name="snapshot">What the run read, with its version.</param>
@@ -487,11 +488,6 @@ public sealed class CommunityDetectionBehavior(
                         ? stamped
                         : null;
                 }
-                else
-                {
-                    _ = await graphStore.MarkReportsPublishedAsync(commit.Generation, ct).ConfigureAwait(false);
-                }
-
                 return stamped;
             }
         }

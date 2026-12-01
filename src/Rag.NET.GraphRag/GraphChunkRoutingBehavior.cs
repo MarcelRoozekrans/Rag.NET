@@ -52,8 +52,9 @@ public sealed class GraphChunkRoutingBehavior : IIngestionBehavior
 
     /// <summary>Creates the router without the graph store.</summary>
     /// <remarks>
-    /// It stores report chunks without ordering them against other report sets, and cannot delete
-    /// the chunks of earlier generations. Global search never maps those, but they stay stored.
+    /// It cannot record a report set as published, so it refuses a batch holding report chunks
+    /// with a generation, which detection writes over a graph store that keeps a version (#1129).
+    /// Report chunks without one are stored as before, replacing the set under the shared id.
     /// </remarks>
     /// <param name="chunkStore">Where the graph's chunks go.</param>
     [Obsolete("Pass the graph store too, so report chunks are published in generation order (#1129).")]
@@ -100,6 +101,10 @@ public sealed class GraphChunkRoutingBehavior : IIngestionBehavior
             }
         }
 
+        var reports = graphChunks.FindAll(c => ReservedDocumentId.IsReserved(c.Chunk.DocumentId.Value));
+        var generation = reports.Count > 0 ? ReportPublication.GenerationOf(reports[0].Chunk) : 0;
+        await ThrowIfUnpublishableAsync(generation, ct).ConfigureAwait(false);
+
         // Replaces what an earlier ingest of this document stored (#1112), also when this one
         // yields no graph chunks: the store upserts by key, so a new version with fewer entities
         // would leave the old version's surplus chunks searchable.
@@ -114,14 +119,13 @@ public sealed class GraphChunkRoutingBehavior : IIngestionBehavior
         activity?.SetTag("graphrag.route.graph_chunks", graphChunks.Count);
         activity?.SetTag("graphrag.route.document_chunks", keep.Count);
 
-        var reports = graphChunks.FindAll(c => ReservedDocumentId.IsReserved(c.Chunk.DocumentId.Value));
         if (reports.Count == 0)
         {
             await chunkStore.Store.StoreAsync(graphChunks, ct).ConfigureAwait(false);
         }
         else
         {
-            await StoreWithReportsAsync(graphChunks, reports, ct).ConfigureAwait(false);
+            await StoreWithReportsAsync(graphChunks, reports, generation, ct).ConfigureAwait(false);
         }
 
         // Rewritten in place: IngestionContext exposes EmbeddedChunks as a List the pipeline shares,
@@ -132,6 +136,25 @@ public sealed class GraphChunkRoutingBehavior : IIngestionBehavior
         return await next(ctx, ct).ConfigureAwait(false);
     }
 
+    /// <summary>Refuses report chunks with a generation this router cannot record as published.</summary>
+    /// <remarks>
+    /// Checked before any write. Without the graph store nothing records the generation as
+    /// published, so detection would stay due and run again on every ingest (#1129).
+    /// </remarks>
+    /// <param name="generation">The batch's report generation; 0 when it has none.</param>
+    /// <param name="ct">Cancels the read.</param>
+    /// <exception cref="InvalidOperationException">The generation cannot be published here.</exception>
+    private async Task ThrowIfUnpublishableAsync(long generation, CancellationToken ct)
+    {
+        if (generation > 0 && (graphStore is null || await graphStore.GetGraphVersionAsync(ct).ConfigureAwait(false) is null))
+        {
+            throw new InvalidOperationException(
+                $"Community report chunks of generation {generation} need the graph store to be published. "
+                + $"Construct {nameof(GraphChunkRoutingBehavior)} with the {nameof(IGraphStore)} the communities "
+                + "were committed to, or give CommunityDetectionBehavior a report store.");
+        }
+    }
+
     /// <summary>Stores a batch that holds a detection run's report set.</summary>
     /// <remarks>
     /// A set stamped with a generation is published through the graph store's record when the
@@ -139,12 +162,12 @@ public sealed class GraphChunkRoutingBehavior : IIngestionBehavior
     /// </remarks>
     /// <param name="graphChunks">Every graph chunk of the batch.</param>
     /// <param name="reports">The report chunks among them.</param>
+    /// <param name="generation">Their generation; 0 for chunks written without one.</param>
     /// <param name="ct">Cancels the writes.</param>
-    private async Task StoreWithReportsAsync(List<EmbeddedChunk> graphChunks, List<EmbeddedChunk> reports, CancellationToken ct)
+    private async Task StoreWithReportsAsync(
+        List<EmbeddedChunk> graphChunks, List<EmbeddedChunk> reports, long generation, CancellationToken ct)
     {
-        var generation = ReportPublication.GenerationOf(reports[0].Chunk);
-        if (generation > 0 && graphStore is not null
-            && await graphStore.GetGraphVersionAsync(ct).ConfigureAwait(false) is not null)
+        if (generation > 0 && graphStore is not null)
         {
             var others = graphChunks.FindAll(c => !ReservedDocumentId.IsReserved(c.Chunk.DocumentId.Value));
             if (others.Count > 0)
