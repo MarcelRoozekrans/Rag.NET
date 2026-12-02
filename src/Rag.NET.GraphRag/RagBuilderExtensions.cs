@@ -86,7 +86,6 @@ public static class RagBuilderExtensions
         // mixing them cost -0.043 nDCG@10 and -0.21 answer accuracy, measured.
         var chunkStoreBuilder = new GraphChunkStoreBuilder(builder.Services);
         chunks?.Invoke(chunkStoreBuilder);
-        chunkStoreBuilder.UseInMemoryIfUnset();
 
         // Graph store. Unconfigured means in-memory, which is convenient and costly to rediscover:
         // the graph dies with the process and the next ingest rebuilds it. UseEphemeralInMemory
@@ -97,6 +96,9 @@ public static class RagBuilderExtensions
             graph(graphStoreBuilder);
         else
             graphStoreBuilder.UseEphemeralInMemory();
+
+        // After the graph store, because the default's warning depends on whether it persists (#1113).
+        chunkStoreBuilder.UseInMemoryIfUnset(graphStoreBuilder.PersistsGraph);
 
         RegisterIngestionBehaviors(builder.Services, options);
 

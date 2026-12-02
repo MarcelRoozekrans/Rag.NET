@@ -13,9 +13,17 @@ public sealed partial class GraphStoreBuilder(IServiceCollection services)
     /// <returns>This builder.</returns>
     public GraphStoreBuilder UseSqlite(string dbPath)
     {
+        ArgumentNullException.ThrowIfNull(dbPath);
         services.AddSingleton<IGraphStore>(_ => new SqliteGraphStore(dbPath));
+        PersistsGraph = !string.Equals(dbPath, ":memory:", StringComparison.Ordinal);
         return this;
     }
+
+    /// <summary>
+    /// Whether the graph store outlives the process, so that a default in-memory chunk store would
+    /// disagree with it after a restart (#1113).
+    /// </summary>
+    internal bool PersistsGraph { get; private set; }
 
     /// <summary>
     /// Stores the graph in memory, warning that it will not survive the process.
