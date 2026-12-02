@@ -1,5 +1,18 @@
 # Changelog
 
+## [3.1.0](https://github.com/MarcelRoozekrans/Rag.NET/compare/v3.0.3...v3.1.0) (2026-12-02)
+
+
+### Features
+
+* **ingestion:** report documents with no embedding stamp on re-index ([2b949fa](https://github.com/MarcelRoozekrans/Rag.NET/commit/2b949faedfc4909598a2dfdd7b3c6187b28d68fa))
+
+
+### Bug Fixes
+
+* **storage:** skip in-memory entries whose width differs from the query ([bf416e7](https://github.com/MarcelRoozekrans/Rag.NET/commit/bf416e7de2154ed4db8ec020332aa3ee48c8b965))
+* time weighting zones, HyDE default count and metadata scalars ([9f70250](https://github.com/MarcelRoozekrans/Rag.NET/commit/9f702508af6eb84f7e3304e123a62081fc1e13c6))
+
 ## [3.0.3](https://github.com/MarcelRoozekrans/Rag.NET/compare/v3.0.2...v3.0.3) (2026-12-02)
 
 
