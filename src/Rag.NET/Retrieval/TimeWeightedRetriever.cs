@@ -96,6 +96,28 @@ public sealed class TimeWeightedRetriever : IRetriever
     }
 
     /// <summary>
+    /// Parses an ISO-8601 string to a UTC instant. A value with an offset is converted, and one
+    /// without is read as UTC.
+    /// </summary>
+    /// <remarks>
+    /// The age is taken against <see cref="DateTime.UtcNow"/>, which ignores <see cref="DateTime.Kind"/>.
+    /// Parsing with <see cref="DateTimeStyles.RoundtripKind"/> returned a local time for a value with
+    /// an offset, so the age was off by the machine's offset wherever it was not on UTC (#1114).
+    /// </remarks>
+    internal static bool TryParseTimestamp(string? raw, out DateTime utc)
+    {
+        if (DateTimeOffset.TryParse(
+                raw, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var parsed))
+        {
+            utc = parsed.UtcDateTime;
+            return true;
+        }
+
+        utc = default;
+        return false;
+    }
+
+    /// <summary>
     /// Looks up <paramref name="key"/> on <paramref name="chunk"/> and parses it. Returns
     /// <see langword="false"/> both when the key is absent and when its value fails to parse —
     /// either way, resolution must fall through to the next key in the order, not stop here.
@@ -114,11 +136,8 @@ public sealed class TimeWeightedRetriever : IRetriever
             return true;
         }
 
-        if (raw.Kind == MetadataValueKind.String
-            && DateTime.TryParse(raw.StringValue, null, DateTimeStyles.RoundtripKind, out timestamp))
-        {
+        if (raw.Kind == MetadataValueKind.String && TryParseTimestamp(raw.StringValue, out timestamp))
             return true;
-        }
 
         _logger?.LogWarning("Chunk {DocumentId}[{ChunkIndex}] has unparseable \"{Key}\" value \"{Value}\"; skipping",
             chunk.DocumentId, chunk.ChunkIndex, key, raw);

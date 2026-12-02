@@ -47,7 +47,9 @@ public sealed class HydeBehavior : IRetrievalBehavior
     /// </summary>
     private async Task<RetrievalContext> BuildHydeContextAsync(RetrievalContext ctx, CancellationToken ct)
     {
-        var count = HydeOptions?.HypothesisCount ?? 1;
+        // Without registered options the documented default applies, as MultiQueryBehavior does with
+        // its own. A literal 1 here ran one hypothesis where the options default to several (#1114).
+        var count = (HydeOptions ?? new HydeOptions()).HypothesisCount;
         if (count > 1 && Embedder is not null)
         {
             var (vector, doc) = await TryBuildAveragedEmbeddingAsync(ctx, count, ct).ConfigureAwait(false);

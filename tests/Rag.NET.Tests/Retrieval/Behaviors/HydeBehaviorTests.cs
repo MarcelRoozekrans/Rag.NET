@@ -468,4 +468,29 @@ public class HydeBehaviorTests
             Arg.Any<IEnumerable<string>?>(),
             Arg.Any<CancellationToken>());
     }
+
+    // ── #1114: no registered options ──────────────────────────────────────────
+
+    [Fact]
+    public async Task WithoutRegisteredOptions_UsesTheDefaultHypothesisCount()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var expected = new HydeOptions().HypothesisCount;
+        var generator = Substitute.For<IHypotheticalDocumentGenerator>();
+        generator.GenerateManyAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(call => Task.FromResult<IReadOnlyList<string>>(
+                Enumerable.Range(0, call.ArgAt<int>(1)).Select(i => $"hypo {i}").ToList()));
+        var embedder = Substitute.For<IEmbeddingGenerator<string, Embedding<float>>>();
+        embedder
+            .GenerateAsync(Arg.Any<IEnumerable<string>>(), Arg.Any<EmbeddingGenerationOptions?>(), Arg.Any<CancellationToken>())
+            .Returns(call => new GeneratedEmbeddings<Embedding<float>>(
+                call.ArgAt<IEnumerable<string>>(0).Select(_ => new Embedding<float>(new[] { 1f, 0f })).ToList()));
+
+        var sut = new HydeBehavior { HydeGenerator = generator, Embedder = embedder, HydeOptions = null };
+
+        await sut.HandleAsync(
+            MakeCtx(new RetrievalOptions { UseHyde = true }), ct, NextReturning([MakeResult("doc-1", 0, 0.9)]));
+
+        await generator.Received(1).GenerateManyAsync(Arg.Any<string>(), expected, Arg.Any<CancellationToken>());
+    }
 }
