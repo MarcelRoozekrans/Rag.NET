@@ -1,4 +1,43 @@
-**Last updated:** 2026-12-01, 11:20 UTC. **Next:** nothing in flight. Open: **#1132** and **#1128**.
+**Last updated:** 2026-12-02, 05:00 UTC. **Next:** **#1113**, a fresh branch from main, first item
+only unless the second is trivial. Also open: **#1114**, **#1138** and **#1128**.
+
+**Where we are.** #1129 and #1132 are closed. 3.0.1 is released and all 74 packages are on nuget.org.
+Release PR **#1139** (3.0.2, the #1137 fix) is open and is the operator's call; never merge it.
+
+**#1113, how to start.** Item 1: `SqliteGraphStore` opens one `SqliteConnection` in its constructor
+and is a singleton, so concurrent ingests and queries share it and overlapping `BeginTransaction`
+calls throw. Write a failing test that runs two overlapping writes, then open a connection per
+operation or serialise access. Item 2: `GraphChunkStoreBuilder.UseInMemoryIfUnset` defaults to an
+in-memory chunk store and its doc comment promises a warning that does not exist. Both are in
+`src/Rag.NET.Graph*`; check which project owns each file before editing. This touches the graph
+version commit of #1135, so read `docs/plans/2026-11-30-graph-publication-version-design.md`,
+"Decided during the build", first. A change to a public signature needs the operator's choice.
+
+**Operator rules for this repo.** Never merge release-please PRs. Never re-run a red check without
+the operator's word; #1128 tracks the Azure AI Search Docker-tier hang. Run one Testcontainers suite
+at a time and prefer `dotnet run --project <project> -f net10.0`. Set DOTNET_USE_POLLING_FILE_WATCHER=1,
+check `df -h /`, build single projects. Commit as Marcel Roozekrans with the repo email, no
+Co-Authored-By and no session links, no nested parentheses in a commit body. CodeRabbit allows about
+one review an hour and reviews on `@coderabbitai full review` after a push; validate each finding,
+fix the genuine ones test-first, reply and resolve every thread, merge through ci-watch once it
+approves the head and CI is green. A design choice goes to the operator with AskUserQuestion.
+
+**What happened on 2026-12-01 and 02.**
+- **#1135** merged as 7d038937, closes #1129. Three CodeRabbit rounds, merged without `--admin`.
+  Its feat commit sat only in the squash body, so release-please counted one fix: the release was
+  3.0.1, not 3.1.0. The operator chose 3.0.1; #1134 merged as a9bebc04.
+- **3.0.1 publish was partial.** `publish-nuget` timed out at the 300-second push limit on the
+  `Rag.NET.Parsers.Pdf` package, after 57 of 74 were up. The operator approved one re-run of the
+  failed job; its `--skip-duplicate` push skipped the 57, pushed the other 17 and attached the SBOM.
+  Not filed as an issue: the push step has a fixed 300-second timeout that a slow nuget.org can hit.
+- **#1137** merged as d28fe171, closes #1132: one shared internal `DocumentLocks.Shared` for the
+  ingestor and both `ReindexStaleAsync` overloads. Its `build-test (ubuntu-latest)` hung once in
+  GraphRag.Tests on net11 and passed on the operator-approved re-run; 25 local runs of that
+  project passed. If it hangs again on another PR, suspect the shared lock table first.
+- **#1138** filed from CodeRabbit's finding on #1137: a delete that finishes after the stamp
+  snapshot but before the re-index takes the lock can be re-stored when the ingestor has no data
+  manager. Needs a design choice; options are in the issue.
+
 
 **#1135 merged** on 2026-12-01 as 7d038937 and closes #1129: PR 2, the store-held graph version.
 Design and build decisions are in `docs/plans/2026-11-30-graph-publication-version-design.md`,
