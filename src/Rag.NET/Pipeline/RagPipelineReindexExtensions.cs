@@ -26,6 +26,9 @@ public static class RagPipelineReindexExtensions
     /// re-parse or re-chunk) and re-stored via <paramref name="vectorStore"/> (which
     /// replaces by <c>(DocumentId, ChunkIndex)</c>), then re-stamped. Without a data
     /// manager, stale documents are only reported (<see cref="ReindexResult.ReportedStale"/>).
+    /// Documents with no stamp, ingested before versioning was on, are listed in
+    /// <see cref="ReindexResult.Unstamped"/>, or re-indexed when
+    /// <see cref="EmbeddingVersioningOptions.IncludeUnstamped"/> is set; both need a data manager.
     /// Per-document failures are collected in <see cref="ReindexResult.Failed"/> and the
     /// loop continues. When <paramref name="sparseGenerator"/> is supplied and the store is
     /// <see cref="ISparseSearchable"/>, sparse vectors are regenerated too (a sparse
@@ -64,38 +67,103 @@ public static class RagPipelineReindexExtensions
                 "exposes no EmbeddingGeneratorMetadata with a model id — set EmbeddingVersioningOptions.ModelId " +
                 "explicitly (UseEmbeddingVersioning(o => o.ModelId = \"...\")).");
 
-        var log = logger ?? NullLogger.Instance;
-        var batchOptions = ingestionOptions ?? new IngestionOptions();
-        var entries = await versionStore.GetAllAsync(cancellationToken).ConfigureAwait(false);
+        var run = new ReindexRun(
+            versionStore, embedder, vectorStore, dataManager, sparseGenerator, modelId,
+            options?.IncludeUnstamped == true, ingestionOptions ?? new IngestionOptions(),
+            logger ?? NullLogger.Instance);
+        return await run.ExecuteAsync(cancellationToken).ConfigureAwait(false);
+    }
 
-        var reindexed = new List<string>();
-        var reportedStale = new List<string>();
-        var failed = new List<(string DocumentId, string Error)>();
-        int? currentDimension = null;
+    /// <summary>The state of one <c>ReindexStaleAsync</c> run: what it reads, and what it collects.</summary>
+    private sealed class ReindexRun(
+        IEmbeddingVersionStore versionStore,
+        IEmbeddingGenerator<string, Embedding<float>> embedder,
+        IVectorStore vectorStore,
+        IRagDataManager? dataManager,
+        ISparseEmbeddingGenerator? sparseGenerator,
+        string modelId,
+        bool includeUnstamped,
+        IngestionOptions batchOptions,
+        ILogger log)
+    {
+        private readonly List<string> _reindexed = [];
+        private readonly List<string> _reportedStale = [];
+        private readonly List<(string DocumentId, string Error)> _failed = [];
+        private readonly List<string> _unstamped = [];
 
-        foreach (var entry in entries)
+        public async Task<ReindexResult> ExecuteAsync(CancellationToken ct)
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            var entries = await versionStore.GetAllAsync(ct).ConfigureAwait(false);
+            await ReindexStampedAsync(entries, ct).ConfigureAwait(false);
 
-            if (string.Equals(entry.ModelId, modelId, StringComparison.Ordinal))
+            // A document ingested before versioning was on has no stamp, so the pass above never
+            // saw it. Only the data manager knows which documents exist; without one there is
+            // nothing to list (#1114).
+            if (dataManager is not null)
+                await ReindexUnstampedAsync(dataManager, entries, ct).ConfigureAwait(false);
+
+            return new ReindexResult
             {
-                currentDimension ??= await ProbeDimensionAsync(embedder, cancellationToken).ConfigureAwait(false);
-                if (entry.Dimension == currentDimension.Value)
-                    continue; // fresh
-            }
+                Reindexed = _reindexed,
+                ReportedStale = _reportedStale,
+                Failed = _failed,
+                Unstamped = _unstamped,
+            };
+        }
 
-            if (dataManager is null)
+        private async Task ReindexStampedAsync(IReadOnlyList<EmbeddingVersionStamp> entries, CancellationToken ct)
+        {
+            int? currentDimension = null;
+
+            foreach (var entry in entries)
             {
-                reportedStale.Add(entry.DocumentId);
-                continue;
-            }
+                ct.ThrowIfCancellationRequested();
 
+                if (string.Equals(entry.ModelId, modelId, StringComparison.Ordinal))
+                {
+                    currentDimension ??= await ProbeDimensionAsync(embedder, ct).ConfigureAwait(false);
+                    if (entry.Dimension == currentDimension.Value)
+                        continue; // fresh
+                }
+
+                if (dataManager is null)
+                {
+                    _reportedStale.Add(entry.DocumentId);
+                    continue;
+                }
+
+                await TryReindexAsync(dataManager, entry.DocumentId, ct).ConfigureAwait(false);
+            }
+        }
+
+        private async Task ReindexUnstampedAsync(
+            IRagDataManager manager, IReadOnlyList<EmbeddingVersionStamp> entries, CancellationToken ct)
+        {
+            var stamped = new HashSet<string>(entries.Select(e => e.DocumentId), StringComparer.Ordinal);
+            var documents = await manager.GetDocumentsAsync(ct).ConfigureAwait(false);
+            foreach (var document in documents ?? [])
+            {
+                ct.ThrowIfCancellationRequested();
+
+                var documentId = document.DocumentId.Value;
+                if (stamped.Contains(documentId))
+                    continue;
+
+                if (includeUnstamped)
+                    await TryReindexAsync(manager, documentId, ct).ConfigureAwait(false);
+                else
+                    _unstamped.Add(documentId);
+            }
+        }
+
+        private async Task TryReindexAsync(IRagDataManager manager, string documentId, CancellationToken ct)
+        {
             try
             {
                 await ReindexAndStampAsync(
-                    versionStore, dataManager, embedder, vectorStore, sparseGenerator, entry.DocumentId,
-                    modelId, batchOptions, log, cancellationToken).ConfigureAwait(false);
-                reindexed.Add(entry.DocumentId);
+                    versionStore, manager, embedder, vectorStore, sparseGenerator, documentId,
+                    modelId, batchOptions, log, ct).ConfigureAwait(false);
+                _reindexed.Add(documentId);
             }
             catch (OperationCanceledException)
             {
@@ -103,12 +171,10 @@ public static class RagPipelineReindexExtensions
             }
             catch (Exception ex)
             {
-                RagPipelineLog.ReindexDocumentFailed(log, entry.DocumentId, ex);
-                failed.Add((entry.DocumentId, ex.Message));
+                RagPipelineLog.ReindexDocumentFailed(log, documentId, ex);
+                _failed.Add((documentId, ex.Message));
             }
         }
-
-        return new ReindexResult { Reindexed = reindexed, ReportedStale = reportedStale, Failed = failed };
     }
 
     /// <summary>

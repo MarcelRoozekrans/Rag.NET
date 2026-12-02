@@ -543,4 +543,83 @@ public class ReindexStaleTests
         Assert.DoesNotContain(vectorStore.Stored.Keys, k => string.Equals(k.DocId, "doc-gone", StringComparison.Ordinal));
         Assert.False(versionStore.Rows.ContainsKey("doc-gone"));
     }
+
+    // ── #1114: documents with no stamp ────────────────────────────────────────
+
+    private static IRagDataManager WithDocuments(IRagDataManager dataManager, params string[] documentIds)
+    {
+        dataManager.GetDocumentsAsync(Arg.Any<CancellationToken>()).Returns(
+            (IReadOnlyList<DocumentSummary>)documentIds
+                .Select(id => new DocumentSummary { DocumentId = new DocumentId(id), FileName = $"{id}.txt", ChunkCount = 1, IngestedAt = DateTimeOffset.UtcNow })
+                .ToList());
+        return dataManager;
+    }
+
+    [Fact]
+    public async Task UnstampedDocument_IsReportedNotReindexed_ByDefault()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var versionStore = new FakeVersionStore();
+        versionStore.Rows["doc-stamped"] = (CurrentModel, 3);
+        var vectorStore = Substitute.For<IVectorStore>();
+        var dataManager = WithDocuments(
+            MakeDataManager(("doc-legacy", ["old text"])), "doc-stamped", "doc-legacy");
+
+        var result = await Pipeline().ReindexStaleAsync(
+            versionStore, CurrentEmbedder(), vectorStore, dataManager, cancellationToken: ct);
+
+        Assert.Equal(["doc-legacy"], result.Unstamped);
+        Assert.Empty(result.Reindexed);
+        await vectorStore.DidNotReceiveWithAnyArgs().StoreAsync(default!, Arg.Any<CancellationToken>());
+        Assert.False(versionStore.Rows.ContainsKey("doc-legacy"));
+    }
+
+    [Fact]
+    public async Task UnstampedDocument_IsReindexedAndStamped_WhenIncluded()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var versionStore = new FakeVersionStore();
+        var vectorStore = Substitute.For<IVectorStore>();
+        var dataManager = WithDocuments(
+            MakeDataManager(("doc-legacy", ["old text"])), "doc-legacy");
+
+        var result = await Pipeline().ReindexStaleAsync(
+            versionStore, CurrentEmbedder(), vectorStore, dataManager,
+            new EmbeddingVersioningOptions { IncludeUnstamped = true }, cancellationToken: ct);
+
+        Assert.Equal(["doc-legacy"], result.Reindexed);
+        Assert.Empty(result.Unstamped);
+        Assert.Equal((CurrentModel, 3), versionStore.Rows["doc-legacy"]);
+    }
+
+    [Fact]
+    public async Task UnstampedDocument_WithNoStoredChunks_LandsInFailed_WhenIncluded()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var versionStore = new FakeVersionStore();
+        var dataManager = WithDocuments(Substitute.For<IRagDataManager>(), "doc-empty");
+        dataManager.GetChunksAsync("doc-empty", Arg.Any<CancellationToken>())
+            .Returns((IReadOnlyList<TextChunk>)[]);
+
+        var result = await Pipeline().ReindexStaleAsync(
+            versionStore, CurrentEmbedder(), Substitute.For<IVectorStore>(), dataManager,
+            new EmbeddingVersioningOptions { IncludeUnstamped = true }, cancellationToken: ct);
+
+        Assert.Equal("doc-empty", Assert.Single(result.Failed).DocumentId);
+        Assert.Empty(result.Reindexed);
+    }
+
+    [Fact]
+    public async Task WithoutDataManager_NothingIsReportedUnstamped()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var versionStore = new FakeVersionStore();
+        versionStore.Rows["doc-1"] = (CurrentModel, 3);
+
+        var result = await Pipeline().ReindexStaleAsync(
+            versionStore, CurrentEmbedder(), Substitute.For<IVectorStore>(), dataManager: null,
+            new EmbeddingVersioningOptions { IncludeUnstamped = true }, cancellationToken: ct);
+
+        Assert.Empty(result.Unstamped);
+    }
 }
