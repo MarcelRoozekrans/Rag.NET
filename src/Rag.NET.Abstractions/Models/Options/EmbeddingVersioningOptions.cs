@@ -13,4 +13,13 @@ public sealed class EmbeddingVersioningOptions
 
     /// <summary>Path to the SQLite database file. Created if it does not exist.</summary>
     public string DatabasePath { get; set; } = "rag-embedding-versions.db";
+
+    /// <summary>
+    /// Whether <c>ReindexStaleAsync</c> also re-indexes documents that have no version stamp,
+    /// because they were ingested before versioning was on. Off by default: a first run on a large
+    /// corpus would re-embed all of it. Either way the run lists them in
+    /// <c>ReindexResult.Unstamped</c> when it is not re-indexing them. Needs an
+    /// <c>IRagDataManager</c>, the only place that knows which documents exist.
+    /// </summary>
+    public bool IncludeUnstamped { get; set; }
 }

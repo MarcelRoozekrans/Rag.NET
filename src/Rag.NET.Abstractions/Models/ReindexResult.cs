@@ -15,4 +15,12 @@ public sealed record ReindexResult
 
     /// <summary>Documents whose re-indexing failed, with the failure message.</summary>
     public required IReadOnlyList<(string DocumentId, string Error)> Failed { get; init; }
+
+    /// <summary>
+    /// Documents the data manager holds that have no embedding version stamp, because they were
+    /// ingested before versioning was on, and that this run did not re-index. Their vectors may
+    /// come from any model. Set <c>EmbeddingVersioningOptions.IncludeUnstamped</c> to re-index
+    /// them. Empty when no <c>IRagDataManager</c> is available to list the documents.
+    /// </summary>
+    public IReadOnlyList<string> Unstamped { get; init; } = [];
 }
