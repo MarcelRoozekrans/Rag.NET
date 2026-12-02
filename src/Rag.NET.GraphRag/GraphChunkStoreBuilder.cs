@@ -1,5 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Rag.NET.Abstractions;
 using Rag.NET.Storage;
 
@@ -21,7 +23,7 @@ namespace Rag.NET.GraphRag;
 /// </para>
 /// </remarks>
 /// <param name="services">The collection to register into.</param>
-public sealed class GraphChunkStoreBuilder(IServiceCollection services)
+public sealed partial class GraphChunkStoreBuilder(IServiceCollection services)
 {
     /// <summary>Stores the graph's chunks in the given store.</summary>
     /// <param name="store">A store of its own — not the one holding your documents.</param>
@@ -48,6 +50,32 @@ public sealed class GraphChunkStoreBuilder(IServiceCollection services)
     }
 
     /// <summary>Falls back to a separate in-memory store when nothing else was configured.</summary>
-    internal void UseInMemoryIfUnset() =>
-        services.TryAddSingleton(_ => new GraphChunkStore(new InMemoryVectorStore()));
+    /// <remarks>
+    /// Logged at resolution, not registration, because registration has no logger; the factory runs
+    /// once per container. Only a default beside a persisted graph warns: with an in-memory graph
+    /// both halves are discarded together and agree.
+    /// </remarks>
+    /// <param name="graphPersists">Whether the graph store survives the process.</param>
+    internal void UseInMemoryIfUnset(bool graphPersists) =>
+        services.TryAddSingleton(sp =>
+        {
+            if (graphPersists)
+            {
+                LogInMemoryChunkStore(
+                    sp.GetService<ILogger<GraphChunkStoreBuilder>>()
+                    ?? NullLogger<GraphChunkStoreBuilder>.Instance);
+            }
+
+            return new GraphChunkStore(new InMemoryVectorStore());
+        });
+
+    [LoggerMessage(
+        EventId = 1502773642,
+        EventName = "log_in_memory_graph_chunk_store",
+        Level = LogLevel.Warning,
+        Message = "GraphRAG keeps the graph in a persisted store but its chunks in memory. The chunks " +
+                  "are discarded when this process exits, so after a restart the graph and its chunks " +
+                  "disagree and global search returns nothing until the next ingest. Call " +
+                  "UseGraphRag(chunks: c => c.Use(store)) with a persistent vector store to keep them.")]
+    private static partial void LogInMemoryChunkStore(ILogger logger);
 }
