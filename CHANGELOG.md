@@ -1,5 +1,13 @@
 # Changelog
 
+## [3.0.3](https://github.com/MarcelRoozekrans/Rag.NET/compare/v3.0.2...v3.0.3) (2026-12-02)
+
+
+### Bug Fixes
+
+* **graphrag:** warn when a persisted graph gets the in-memory chunk store ([7e56984](https://github.com/MarcelRoozekrans/Rag.NET/commit/7e5698489da13ccb4fe8d0cc8e32f6f11f6629e6))
+* **graph:** serialise access to the SqliteGraphStore connection ([6b059ae](https://github.com/MarcelRoozekrans/Rag.NET/commit/6b059ae1af999284f5a592a63cfaf0c59ab78ebb))
+
 ## [3.0.2](https://github.com/MarcelRoozekrans/Rag.NET/compare/v3.0.1...v3.0.2) (2026-12-02)
 
 
