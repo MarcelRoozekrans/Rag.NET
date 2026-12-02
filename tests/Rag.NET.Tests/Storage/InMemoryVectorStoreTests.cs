@@ -87,8 +87,10 @@ public class InMemoryVectorStoreTests
     }
 
     [Fact]
-    public async Task Search_DimensionMismatch_ScoresZero()
+    public async Task Search_DimensionMismatch_IsSkippedWhateverTheMinScore()
     {
+        // #1114: an entry of another width used to score 0 and, under the default MinScore of 0,
+        // came back as a result. It cannot be compared with the query, so it is not one.
         var ct = TestContext.Current.CancellationToken;
         using var store = new InMemoryVectorStore();
 
@@ -98,19 +100,13 @@ public class InMemoryVectorStoreTests
             MakeChunk("doc-3d", 0, [1f, 0f, 0f]), // dimension differs from the query
         ], ct);
 
-        // EmbeddingMath.CosineSimilarity pins mismatched dimensions to 0: included with
-        // score 0 under the default MinScore of 0.0 ...
         var all = await store.SearchAsync(new float[] { 1f, 0f }, new SearchOptions { TopK = 10 }, ct);
-        Assert.Equal(2, all.Count);
-        Assert.Equal("doc-2d", all[0].Chunk.DocumentId.Value);
-        var mismatched = all.Single(r => string.Equals(r.Chunk.DocumentId.Value, "doc-3d", StringComparison.Ordinal));
-        Assert.Equal(0.0, mismatched.Score);
+        var onlyMatch = Assert.Single(all);
+        Assert.Equal("doc-2d", onlyMatch.Chunk.DocumentId.Value);
 
-        // ... and excluded by any positive MinScore.
-        var filtered = await store.SearchAsync(
-            new float[] { 1f, 0f }, new SearchOptions { TopK = 10, MinScore = 0.1 }, ct);
-        Assert.Single(filtered);
-        Assert.Equal("doc-2d", filtered[0].Chunk.DocumentId.Value);
+        var negative = await store.SearchAsync(
+            new float[] { 1f, 0f }, new SearchOptions { TopK = 10, MinScore = -1.0 }, ct);
+        Assert.Single(negative);
     }
 
     [Fact]

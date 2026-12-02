@@ -81,8 +81,11 @@ public sealed class InMemoryVectorStore : IVectorStore, ISparseSearchable, IChun
                 if (!MetadataFilterMatcher.Matches(entry.Embedded.Chunk, options.MetadataFilter))
                     continue;
 
-                // Shared cosine helper: a dimension mismatch scores 0 (excluded whenever
-                // MinScore > 0; included with score 0 under the default MinScore of 0).
+                // An entry of another width cannot be compared with the query. Scoring it 0 let it
+                // through under the default MinScore of 0, so it is skipped instead (#1114).
+                if (entry.Embedded.Embedding.Length != query.Length)
+                    continue;
+
                 double score = EmbeddingMath.CosineSimilarity(
                     query, queryNorm, entry.Embedded.Embedding.Span, entry.Norm);
                 if (score < options.MinScore)
