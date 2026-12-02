@@ -120,6 +120,8 @@ public class ServiceCollectionExtensionsTests
 
         hydeGenerator.GenerateAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
             .Returns("hypothetical document");
+        hydeGenerator.GenerateManyAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<IReadOnlyList<string>>(["hypothetical document"]));
         embedder.GenerateAsync(Arg.Any<IEnumerable<string>>(), Arg.Any<EmbeddingGenerationOptions?>(), Arg.Any<CancellationToken>())
             .Returns(new GeneratedEmbeddings<Embedding<float>>([new Embedding<float>(new float[] { 0.1f })]));
         vectorStore.SearchAsync(Arg.Any<ReadOnlyMemory<float>>(), Arg.Any<SearchOptions>(), Arg.Any<CancellationToken>())
@@ -132,7 +134,9 @@ public class ServiceCollectionExtensionsTests
 
         _ = await pipeline.RetrieveAsync("query", cancellationToken: TestContext.Current.CancellationToken);
 
-        await hydeGenerator.Received(1).GenerateAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
+        // No HydeOptions are registered, so the options default of several hypotheses applies (#1114).
+        await hydeGenerator.Received(1).GenerateManyAsync(
+            Arg.Any<string>(), new HydeOptions().HypothesisCount, Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -153,6 +157,8 @@ public class ServiceCollectionExtensionsTests
 
         hydeGenerator.GenerateAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
             .Returns("hypothetical document");
+        hydeGenerator.GenerateManyAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<IReadOnlyList<string>>(["hypothetical document"]));
         embedder.GenerateAsync(Arg.Any<IEnumerable<string>>(), Arg.Any<EmbeddingGenerationOptions?>(), Arg.Any<CancellationToken>())
             .Returns(new GeneratedEmbeddings<Embedding<float>>([new Embedding<float>(new float[] { 0.1f })]));
         vectorStore.SearchAsync(Arg.Any<ReadOnlyMemory<float>>(), Arg.Any<SearchOptions>(), Arg.Any<CancellationToken>())
@@ -178,7 +184,7 @@ public class ServiceCollectionExtensionsTests
 
         _ = await pipeline.RetrieveAsync("query", opts, TestContext.Current.CancellationToken);
 
-        await hydeGenerator.Received().GenerateAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
+        await hydeGenerator.Received().GenerateManyAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<CancellationToken>());
         await queryExpander.Received(1).ExpandAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<CancellationToken>());
         await reranker.Received(1).RerankAsync(Arg.Any<string>(), Arg.Any<IReadOnlyList<SearchResult>>(), Arg.Any<CancellationToken>());
     }

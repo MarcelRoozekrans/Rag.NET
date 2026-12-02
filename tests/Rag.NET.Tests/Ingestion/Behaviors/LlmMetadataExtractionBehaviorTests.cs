@@ -314,4 +314,53 @@ public class LlmMetadataExtractionBehaviorTests
 
         Assert.Same(refusal, ex);
     }
+
+    // ── #1114: scalar values and an empty schema ──────────────────────────────
+
+    [Fact]
+    public async Task WhenLlmReturnsScalarNonStringValues_TheyAreKeptAsStrings()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var chatClient = Substitute.For<IChatClient>();
+        chatClient.GetResponseAsync(Arg.Any<IEnumerable<ChatMessage>>(), Arg.Any<ChatOptions?>(), Arg.Any<CancellationToken>())
+            .Returns(new ChatResponse([new ChatMessage(ChatRole.Assistant,
+                """{"topic":"security","year":2024,"score":1.5,"draft":false,"owner":null,"tags":["a"],"meta":{"x":1}}""")]));
+
+        var sut = new LlmMetadataExtractionBehavior
+        {
+            ChatClient = chatClient,
+            ExtractionOptions = new LlmMetadataExtractionOptions()
+        };
+        var chunk = MakeChunk("some security document");
+
+        await sut.HandleAsync(MakeContext(chunk), ct, StubNext);
+
+        Assert.Equal<MetadataValue>("security", chunk.Metadata["topic"]);
+        Assert.Equal<MetadataValue>("2024", chunk.Metadata["year"]);
+        Assert.Equal<MetadataValue>("1.5", chunk.Metadata["score"]);
+        Assert.Equal<MetadataValue>("false", chunk.Metadata["draft"]);
+        Assert.False(chunk.Metadata.ContainsKey("owner"));
+        Assert.False(chunk.Metadata.ContainsKey("tags"));
+        Assert.False(chunk.Metadata.ContainsKey("meta"));
+    }
+
+    [Fact]
+    public async Task WhenSchemaIsEmpty_ExtractsFreelyAndKeepsTheKeys()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var chatClient = Substitute.For<IChatClient>();
+        chatClient.GetResponseAsync(Arg.Any<IEnumerable<ChatMessage>>(), Arg.Any<ChatOptions?>(), Arg.Any<CancellationToken>())
+            .Returns(new ChatResponse([new ChatMessage(ChatRole.Assistant, """{"topic":"security"}""")]));
+
+        var sut = new LlmMetadataExtractionBehavior
+        {
+            ChatClient = chatClient,
+            ExtractionOptions = new LlmMetadataExtractionOptions { Schema = [] }
+        };
+        var chunk = MakeChunk("some security document");
+
+        await sut.HandleAsync(MakeContext(chunk), ct, StubNext);
+
+        Assert.Equal<MetadataValue>("security", chunk.Metadata["topic"]);
+    }
 }

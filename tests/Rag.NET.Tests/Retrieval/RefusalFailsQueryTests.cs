@@ -31,6 +31,7 @@ public class RefusalFailsQueryTests
             services.AddSingleton(Substitute.For<IChatClient>());
 
         hydeGenerator.GenerateAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).ThrowsAsync(refusal);
+        hydeGenerator.GenerateManyAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<CancellationToken>()).ThrowsAsync(refusal);
         embedder.GenerateAsync(Arg.Any<IEnumerable<string>>(), Arg.Any<EmbeddingGenerationOptions?>(), Arg.Any<CancellationToken>())
             .Returns(new GeneratedEmbeddings<Embedding<float>>([new Embedding<float>(new float[] { 0.1f })]));
         vectorStore.SearchAsync(Arg.Any<ReadOnlyMemory<float>>(), Arg.Any<SearchOptions>(), Arg.Any<CancellationToken>())

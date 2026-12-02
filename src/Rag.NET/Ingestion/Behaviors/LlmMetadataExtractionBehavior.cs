@@ -60,7 +60,9 @@ public sealed class LlmMetadataExtractionBehavior : IIngestionBehavior
 
     private bool IsKeyAllowed(string key)
     {
-        if (ExtractionOptions!.Schema is null)
+        // An empty schema is the free-form case, as BuildPrompt reads it: the prompt does not name
+        // fields, so no key can be checked against them (#1114).
+        if (ExtractionOptions!.Schema is not { Count: > 0 })
             return true;
 
         foreach (var attribute in ExtractionOptions.Schema)
@@ -84,9 +86,28 @@ public sealed class LlmMetadataExtractionBehavior : IIngestionBehavior
             // extraction; the per-chunk warning was the only trace.
             var json = LlmJsonExtractor.Extract(response.Text ?? "{}", LlmJsonPayloadKind.Object);
 
-            var parsed = JsonSerializer.Deserialize<Dictionary<string, string>>(json);
-            if (parsed is null)
+            using var document = JsonDocument.Parse(json);
+            if (document.RootElement.ValueKind != JsonValueKind.Object)
                 return Result<IReadOnlyDictionary<string, string>>.Failure("LLM returned null JSON");
+
+            // The prompt asks for strings, but a model answers {"year": 2024} often enough that one
+            // number lost every value of the chunk. Scalars are kept as their JSON text; a null, an
+            // array or an object has no single string value and is skipped on its own (#1114).
+            var parsed = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var property in document.RootElement.EnumerateObject())
+            {
+                switch (property.Value.ValueKind)
+                {
+                    case JsonValueKind.String:
+                        parsed[property.Name] = property.Value.GetString()!;
+                        break;
+                    case JsonValueKind.Number:
+                    case JsonValueKind.True:
+                    case JsonValueKind.False:
+                        parsed[property.Name] = property.Value.GetRawText();
+                        break;
+                }
+            }
 
             return Result<IReadOnlyDictionary<string, string>>.Success(parsed);
         }

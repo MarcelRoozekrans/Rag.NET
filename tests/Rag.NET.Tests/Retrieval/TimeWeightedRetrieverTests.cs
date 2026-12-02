@@ -367,4 +367,25 @@ public class TimeWeightedRetrieverTests
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
             => Entries.Add((logLevel, formatter(state, exception)));
     }
+
+    [Theory]
+    [InlineData("2026-01-01T00:00:00+02:00", "2025-12-31T22:00:00Z")]
+    [InlineData("2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z")]
+    [InlineData("2026-01-01T00:00:00", "2026-01-01T00:00:00Z")]
+    public void TryParseTimestamp_ReturnsTheInstantAsUtc_WhateverTheMachineZone(string raw, string expectedUtc)
+    {
+        // #1114: RoundtripKind turned an offset value into a local DateTime, and the age is then
+        // taken against DateTime.UtcNow, which ignores the kind. A value without an offset is read
+        // as UTC, as it always was.
+        Assert.True(TimeWeightedRetriever.TryParseTimestamp(raw, out var parsed));
+
+        Assert.Equal(DateTimeKind.Utc, parsed.Kind);
+        Assert.Equal(DateTime.Parse(expectedUtc, null, System.Globalization.DateTimeStyles.RoundtripKind), parsed);
+    }
+
+    [Fact]
+    public void TryParseTimestamp_RejectsText_ThatIsNotADate()
+    {
+        Assert.False(TimeWeightedRetriever.TryParseTimestamp("yesterday-ish", out _));
+    }
 }
