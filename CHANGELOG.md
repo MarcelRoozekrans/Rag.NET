@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.0.2](https://github.com/MarcelRoozekrans/Rag.NET/compare/v3.0.1...v3.0.2) (2026-12-02)
+
+
+### Bug Fixes
+
+* **ingestion:** order a re-index against a delete of the same document ([d28fe17](https://github.com/MarcelRoozekrans/Rag.NET/commit/d28fe1718af086d42f488015a084f465e416a673)), closes [#1132](https://github.com/MarcelRoozekrans/Rag.NET/issues/1132)
+
 ## [3.0.1](https://github.com/MarcelRoozekrans/Rag.NET/compare/v3.0.0...v3.0.1) (2026-12-01)
 
 
