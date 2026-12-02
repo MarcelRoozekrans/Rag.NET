@@ -9,6 +9,17 @@ public sealed class SqliteGraphStore : IGraphStore
 {
     private readonly SqliteConnection _connection;
 
+    /// <summary>
+    /// Serialises every operation on <see cref="_connection"/> (#1113). The store is a singleton, so
+    /// concurrent ingests and queries reach one <see cref="SqliteConnection"/>, which is not
+    /// thread-safe: overlapping <c>BeginTransaction</c> calls throw, and a command can run inside
+    /// another operation's transaction. A connection per operation would give an in-memory database
+    /// one empty database per call, so the access is serialised instead. Every public member takes
+    /// the lock for its whole body; the operations are synchronous, so it is never held across an
+    /// await.
+    /// </summary>
+    private readonly Lock _gate = new();
+
     public SqliteGraphStore(string connectionStringOrPath)
     {
         var connectionString = string.Equals(connectionStringOrPath, ":memory:", StringComparison.Ordinal)
@@ -387,19 +398,22 @@ public sealed class SqliteGraphStore : IGraphStore
 
     public Task AddEntitiesAsync(IReadOnlyList<GraphEntity> entities, CancellationToken ct = default)
     {
-        ArgumentNullException.ThrowIfNull(entities);
-
-        using var transaction = _connection.BeginTransaction();
-
-        foreach (var entity in entities)
+        lock (_gate)
         {
-            ct.ThrowIfCancellationRequested();
-            UpsertEntity(entity);
-        }
+            ArgumentNullException.ThrowIfNull(entities);
 
-        BumpGraphVersion();
-        transaction.Commit();
-        return Task.CompletedTask;
+            using var transaction = _connection.BeginTransaction();
+
+            foreach (var entity in entities)
+            {
+                ct.ThrowIfCancellationRequested();
+                UpsertEntity(entity);
+            }
+
+            BumpGraphVersion();
+            transaction.Commit();
+            return Task.CompletedTask;
+        }
     }
 
     /// <summary>Inserts or merges one entity, inside whatever transaction the caller holds.</summary>
@@ -657,134 +671,146 @@ public sealed class SqliteGraphStore : IGraphStore
     public Task SetPageRankScoresAsync(
         IReadOnlyDictionary<string, double> scores, CancellationToken ct = default)
     {
-        ArgumentNullException.ThrowIfNull(scores);
-
-        using var transaction = _connection.BeginTransaction();
-
-        foreach (var (name, score) in scores)
+        lock (_gate)
         {
-            ct.ThrowIfCancellationRequested();
+            ArgumentNullException.ThrowIfNull(scores);
 
-            using var cmd = _connection.CreateCommand();
-            cmd.CommandText = "UPDATE entities SET page_rank = $pageRank WHERE name = $name";
-            cmd.Parameters.Add(new SqliteParameter("$pageRank", SqliteType.Real) { Value = score });
-            cmd.Parameters.Add(new SqliteParameter("$name", Fold(name)));
-            cmd.ExecuteNonQuery();
+            using var transaction = _connection.BeginTransaction();
+
+            foreach (var (name, score) in scores)
+            {
+                ct.ThrowIfCancellationRequested();
+
+                using var cmd = _connection.CreateCommand();
+                cmd.CommandText = "UPDATE entities SET page_rank = $pageRank WHERE name = $name";
+                cmd.Parameters.Add(new SqliteParameter("$pageRank", SqliteType.Real) { Value = score });
+                cmd.Parameters.Add(new SqliteParameter("$name", Fold(name)));
+                cmd.ExecuteNonQuery();
+            }
+
+            transaction.Commit();
+            return Task.CompletedTask;
         }
-
-        transaction.Commit();
-        return Task.CompletedTask;
     }
 
     public Task AddRelationshipsAsync(IReadOnlyList<GraphRelationship> relationships, CancellationToken ct = default)
     {
-        using var transaction = _connection.BeginTransaction();
-
-        foreach (var rel in relationships)
+        lock (_gate)
         {
-            ct.ThrowIfCancellationRequested();
+            using var transaction = _connection.BeginTransaction();
 
-            using var cmd = _connection.CreateCommand();
-            cmd.CommandText = """
-                INSERT INTO relationships (source_entity, target_entity, source_display, target_display, description, weight, source_document_id, source_chunk_ids)
-                VALUES ($source, $target, $sourceDisplay, $targetDisplay, $description, $weight, $sourceDocumentId, $sourceChunkIds)
-                """;
-            // Folded, because these are joined against entities.name and walked by
-            // GetNeighborsAsync. An unfolded endpoint is an edge to an entity that cannot be found.
-            //
-            // The caller's spelling is kept alongside, per endpoint, because reads must not hand
-            // back the folded key — an existing test caught exactly that, expecting "Microsoft" and
-            // receiving "MICROSOFT".
-            //
-            // Resolving the spelling by joining to entities.display_name was tried first and does
-            // not work: an endpoint need not be an entity. In that same test "GraphRAG" appears only
-            // as a relationship target and has no entities row, so the join found nothing and fell
-            // back to the folded key. The relationship has to carry its own.
-            cmd.Parameters.Add(new SqliteParameter("$source", Fold(rel.SourceEntity)));
-            cmd.Parameters.Add(new SqliteParameter("$target", Fold(rel.TargetEntity)));
-            cmd.Parameters.Add(new SqliteParameter("$sourceDisplay", rel.SourceEntity));
-            cmd.Parameters.Add(new SqliteParameter("$targetDisplay", rel.TargetEntity));
-            cmd.Parameters.Add(new SqliteParameter("$description", rel.Description));
-            cmd.Parameters.Add(new SqliteParameter("$weight", SqliteType.Real) { Value = rel.Weight });
-            cmd.Parameters.Add(new SqliteParameter("$sourceDocumentId", rel.SourceDocumentId ?? (object)DBNull.Value));
-            cmd.Parameters.Add(new SqliteParameter("$sourceChunkIds", rel.SourceChunkIds.Count > 0
-                ? FormatChunkIds(rel.SourceChunkIds)
-                : (object)DBNull.Value));
-            cmd.ExecuteNonQuery();
+            foreach (var rel in relationships)
+            {
+                ct.ThrowIfCancellationRequested();
+
+                using var cmd = _connection.CreateCommand();
+                cmd.CommandText = """
+                    INSERT INTO relationships (source_entity, target_entity, source_display, target_display, description, weight, source_document_id, source_chunk_ids)
+                    VALUES ($source, $target, $sourceDisplay, $targetDisplay, $description, $weight, $sourceDocumentId, $sourceChunkIds)
+                    """;
+                // Folded, because these are joined against entities.name and walked by
+                // GetNeighborsAsync. An unfolded endpoint is an edge to an entity that cannot be found.
+                //
+                // The caller's spelling is kept alongside, per endpoint, because reads must not hand
+                // back the folded key — an existing test caught exactly that, expecting "Microsoft" and
+                // receiving "MICROSOFT".
+                //
+                // Resolving the spelling by joining to entities.display_name was tried first and does
+                // not work: an endpoint need not be an entity. In that same test "GraphRAG" appears only
+                // as a relationship target and has no entities row, so the join found nothing and fell
+                // back to the folded key. The relationship has to carry its own.
+                cmd.Parameters.Add(new SqliteParameter("$source", Fold(rel.SourceEntity)));
+                cmd.Parameters.Add(new SqliteParameter("$target", Fold(rel.TargetEntity)));
+                cmd.Parameters.Add(new SqliteParameter("$sourceDisplay", rel.SourceEntity));
+                cmd.Parameters.Add(new SqliteParameter("$targetDisplay", rel.TargetEntity));
+                cmd.Parameters.Add(new SqliteParameter("$description", rel.Description));
+                cmd.Parameters.Add(new SqliteParameter("$weight", SqliteType.Real) { Value = rel.Weight });
+                cmd.Parameters.Add(new SqliteParameter("$sourceDocumentId", rel.SourceDocumentId ?? (object)DBNull.Value));
+                cmd.Parameters.Add(new SqliteParameter("$sourceChunkIds", rel.SourceChunkIds.Count > 0
+                    ? FormatChunkIds(rel.SourceChunkIds)
+                    : (object)DBNull.Value));
+                cmd.ExecuteNonQuery();
+            }
+
+            BumpGraphVersion();
+            transaction.Commit();
+            return Task.CompletedTask;
         }
-
-        BumpGraphVersion();
-        transaction.Commit();
-        return Task.CompletedTask;
     }
 
     public Task<IReadOnlyList<GraphEntity>> GetNeighborsAsync(string entityName, int depth, CancellationToken ct = default)
     {
-        var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { entityName };
-        var frontier = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { entityName };
-        var result = new List<GraphEntity>();
-
-        for (int i = 0; i < depth; i++)
+        lock (_gate)
         {
-            ct.ThrowIfCancellationRequested();
-            var nextFrontier = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { entityName };
+            var frontier = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { entityName };
+            var result = new List<GraphEntity>();
 
-            foreach (var node in frontier)
+            for (int i = 0; i < depth; i++)
             {
-                using var cmd = _connection.CreateCommand();
-                cmd.CommandText = """
-                    SELECT CASE WHEN source_entity = $name THEN target_entity ELSE source_entity END AS neighbor
-                    FROM relationships
-                    WHERE source_entity = $name OR target_entity = $name
-                    """;
-                cmd.Parameters.Add(new SqliteParameter("$name", Fold(node)));
+                ct.ThrowIfCancellationRequested();
+                var nextFrontier = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-                using var reader = cmd.ExecuteReader();
-                while (reader.Read())
+                foreach (var node in frontier)
                 {
-                    var neighbor = reader.GetString(0);
-                    if (visited.Add(neighbor))
+                    using var cmd = _connection.CreateCommand();
+                    cmd.CommandText = """
+                        SELECT CASE WHEN source_entity = $name THEN target_entity ELSE source_entity END AS neighbor
+                        FROM relationships
+                        WHERE source_entity = $name OR target_entity = $name
+                        """;
+                    cmd.Parameters.Add(new SqliteParameter("$name", Fold(node)));
+
+                    using var reader = cmd.ExecuteReader();
+                    while (reader.Read())
                     {
-                        nextFrontier.Add(neighbor);
+                        var neighbor = reader.GetString(0);
+                        if (visited.Add(neighbor))
+                        {
+                            nextFrontier.Add(neighbor);
+                        }
                     }
                 }
-            }
 
-            foreach (var neighbor in nextFrontier)
-            {
-                var entity = LoadEntity(neighbor);
-                if (entity is not null)
+                foreach (var neighbor in nextFrontier)
                 {
-                    result.Add(entity);
+                    var entity = LoadEntity(neighbor);
+                    if (entity is not null)
+                    {
+                        result.Add(entity);
+                    }
                 }
+
+                frontier = nextFrontier;
             }
 
-            frontier = nextFrontier;
+            return Task.FromResult<IReadOnlyList<GraphEntity>>(result);
         }
-
-        return Task.FromResult<IReadOnlyList<GraphEntity>>(result);
     }
 
     public Task<IReadOnlyList<GraphRelationship>> GetRelationshipsAsync(string entityName, CancellationToken ct = default)
     {
-        var result = new List<GraphRelationship>();
-        using var cmd = _connection.CreateCommand();
-        cmd.CommandText = """
-            SELECT COALESCE(source_display, source_entity),
-                   COALESCE(target_display, target_entity),
-                   description, weight, source_document_id, source_chunk_ids
-            FROM relationships
-            WHERE source_entity = $name OR target_entity = $name
-            """;
-        cmd.Parameters.Add(new SqliteParameter("$name", Fold(entityName)));
-
-        using var reader = cmd.ExecuteReader();
-        while (reader.Read())
+        lock (_gate)
         {
-            result.Add(ReadRelationship(reader));
-        }
+            var result = new List<GraphRelationship>();
+            using var cmd = _connection.CreateCommand();
+            cmd.CommandText = """
+                SELECT COALESCE(source_display, source_entity),
+                       COALESCE(target_display, target_entity),
+                       description, weight, source_document_id, source_chunk_ids
+                FROM relationships
+                WHERE source_entity = $name OR target_entity = $name
+                """;
+            cmd.Parameters.Add(new SqliteParameter("$name", Fold(entityName)));
 
-        return Task.FromResult<IReadOnlyList<GraphRelationship>>(result);
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+            {
+                result.Add(ReadRelationship(reader));
+            }
+
+            return Task.FromResult<IReadOnlyList<GraphRelationship>>(result);
+        }
     }
 
     /// <inheritdoc/>
@@ -796,11 +822,14 @@ public sealed class SqliteGraphStore : IGraphStore
     /// </remarks>
     public Task SetCommunitiesAsync(IReadOnlyList<Community> communities, CancellationToken ct = default)
     {
-        using var transaction = _connection.BeginTransaction();
-        WriteCommunities(communities, generation: 0, ct);
-        WriteState("current_generation", 0);
-        transaction.Commit();
-        return Task.CompletedTask;
+        lock (_gate)
+        {
+            using var transaction = _connection.BeginTransaction();
+            WriteCommunities(communities, generation: 0, ct);
+            WriteState("current_generation", 0);
+            transaction.Commit();
+            return Task.CompletedTask;
+        }
     }
 
     /// <summary>Replaces the communities, inside the caller's transaction.</summary>
@@ -852,27 +881,30 @@ public sealed class SqliteGraphStore : IGraphStore
 
     public Task<IReadOnlyList<Community>> GetCommunitiesForEntityAsync(string entityName, CancellationToken ct = default)
     {
-        var result = new List<Community>();
-        using var cmd = _connection.CreateCommand();
-        cmd.CommandText = """
-            SELECT c.id, c.level, c.report_summary, c.generation
-            FROM communities c
-            INNER JOIN community_members cm ON cm.community_id = c.id
-            WHERE cm.entity_name = $name
-            """;
-        cmd.Parameters.Add(new SqliteParameter("$name", Fold(entityName)));
-
-        using var reader = cmd.ExecuteReader();
-        while (reader.Read())
+        lock (_gate)
         {
-            var communityId = reader.GetInt32(0);
-            var level = reader.GetInt32(1);
-            var reportSummary = reader.IsDBNull(2) ? null : reader.GetString(2);
-            var members = LoadCommunityMembers(communityId);
-            result.Add(new Community(communityId, level, members, reportSummary) { Generation = reader.GetInt64(3) });
-        }
+            var result = new List<Community>();
+            using var cmd = _connection.CreateCommand();
+            cmd.CommandText = """
+                SELECT c.id, c.level, c.report_summary, c.generation
+                FROM communities c
+                INNER JOIN community_members cm ON cm.community_id = c.id
+                WHERE cm.entity_name = $name
+                """;
+            cmd.Parameters.Add(new SqliteParameter("$name", Fold(entityName)));
 
-        return Task.FromResult<IReadOnlyList<Community>>(result);
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+            {
+                var communityId = reader.GetInt32(0);
+                var level = reader.GetInt32(1);
+                var reportSummary = reader.IsDBNull(2) ? null : reader.GetString(2);
+                var members = LoadCommunityMembers(communityId);
+                result.Add(new Community(communityId, level, members, reportSummary) { Generation = reader.GetInt64(3) });
+            }
+
+            return Task.FromResult<IReadOnlyList<Community>>(result);
+        }
     }
 
     /// <inheritdoc/>
@@ -882,56 +914,59 @@ public sealed class SqliteGraphStore : IGraphStore
     /// </remarks>
     public Task<GraphSnapshot> GetFullGraphAsync(CancellationToken ct = default)
     {
-        using var transaction = _connection.BeginTransaction(deferred: true);
-        var entities = new List<GraphEntity>();
-        using (var cmd = _connection.CreateCommand())
+        lock (_gate)
         {
-            cmd.CommandText = "SELECT COALESCE(display_name, name), type, description, page_rank, source_document_id, source_chunk_ids FROM entities";
-            using var reader = cmd.ExecuteReader();
-            while (reader.Read())
+            using var transaction = _connection.BeginTransaction(deferred: true);
+            var entities = new List<GraphEntity>();
+            using (var cmd = _connection.CreateCommand())
             {
-                entities.Add(ReadEntity(reader));
+                cmd.CommandText = "SELECT COALESCE(display_name, name), type, description, page_rank, source_document_id, source_chunk_ids FROM entities";
+                using var reader = cmd.ExecuteReader();
+                while (reader.Read())
+                {
+                    entities.Add(ReadEntity(reader));
+                }
             }
-        }
 
-        var relationships = new List<GraphRelationship>();
-        using (var cmd = _connection.CreateCommand())
-        {
-            cmd.CommandText = """
-                SELECT COALESCE(source_display, source_entity),
-                       COALESCE(target_display, target_entity),
-                       description, weight, source_document_id, source_chunk_ids
-                FROM relationships
-                """;
-            using var reader = cmd.ExecuteReader();
-            while (reader.Read())
+            var relationships = new List<GraphRelationship>();
+            using (var cmd = _connection.CreateCommand())
             {
-                relationships.Add(ReadRelationship(reader));
+                cmd.CommandText = """
+                    SELECT COALESCE(source_display, source_entity),
+                           COALESCE(target_display, target_entity),
+                           description, weight, source_document_id, source_chunk_ids
+                    FROM relationships
+                    """;
+                using var reader = cmd.ExecuteReader();
+                while (reader.Read())
+                {
+                    relationships.Add(ReadRelationship(reader));
+                }
             }
-        }
 
-        var communityMap = new Dictionary<int, (int Level, string? ReportSummary, long Generation)>();
-        using (var cmd = _connection.CreateCommand())
-        {
-            cmd.CommandText = "SELECT id, level, report_summary, generation FROM communities";
-            using var reader = cmd.ExecuteReader();
-            while (reader.Read())
+            var communityMap = new Dictionary<int, (int Level, string? ReportSummary, long Generation)>();
+            using (var cmd = _connection.CreateCommand())
             {
-                communityMap[reader.GetInt32(0)] = (
-                    reader.GetInt32(1), reader.IsDBNull(2) ? null : reader.GetString(2), reader.GetInt64(3));
+                cmd.CommandText = "SELECT id, level, report_summary, generation FROM communities";
+                using var reader = cmd.ExecuteReader();
+                while (reader.Read())
+                {
+                    communityMap[reader.GetInt32(0)] = (
+                        reader.GetInt32(1), reader.IsDBNull(2) ? null : reader.GetString(2), reader.GetInt64(3));
+                }
             }
-        }
 
-        var communities = new List<Community>();
-        foreach (var (id, (level, reportSummary, generation)) in communityMap)
-        {
-            var members = LoadCommunityMembers(id);
-            communities.Add(new Community(id, level, members, reportSummary) { Generation = generation });
-        }
+            var communities = new List<Community>();
+            foreach (var (id, (level, reportSummary, generation)) in communityMap)
+            {
+                var members = LoadCommunityMembers(id);
+                communities.Add(new Community(id, level, members, reportSummary) { Generation = generation });
+            }
 
-        var version = ReadState("graph_version") ?? 0;
-        transaction.Commit();
-        return Task.FromResult(new GraphSnapshot(entities, relationships, communities) { Version = version });
+            var version = ReadState("graph_version") ?? 0;
+            transaction.Commit();
+            return Task.FromResult(new GraphSnapshot(entities, relationships, communities) { Version = version });
+        }
     }
 
     /// <remarks>
@@ -950,43 +985,46 @@ public sealed class SqliteGraphStore : IGraphStore
     /// </remarks>
     public Task<IReadOnlyList<int>> RemoveDocumentAsync(string documentId, CancellationToken ct = default)
     {
-        ArgumentException.ThrowIfNullOrEmpty(documentId);
-
-        using var transaction = _connection.BeginTransaction();
-
-        var dropped = DropTouchedReports(documentId);
-
-        var entities = new List<string>();
-        using (var read = _connection.CreateCommand())
+        lock (_gate)
         {
-            read.CommandText = "SELECT entity_name FROM entity_contributions WHERE document_id = $document";
-            read.Parameters.Add(new SqliteParameter("$document", documentId));
-            using var reader = read.ExecuteReader();
-            while (reader.Read())
+            ArgumentException.ThrowIfNullOrEmpty(documentId);
+
+            using var transaction = _connection.BeginTransaction();
+
+            var dropped = DropTouchedReports(documentId);
+
+            var entities = new List<string>();
+            using (var read = _connection.CreateCommand())
             {
-                entities.Add(reader.GetString(0));
+                read.CommandText = "SELECT entity_name FROM entity_contributions WHERE document_id = $document";
+                read.Parameters.Add(new SqliteParameter("$document", documentId));
+                using var reader = read.ExecuteReader();
+                while (reader.Read())
+                {
+                    entities.Add(reader.GetString(0));
+                }
             }
-        }
 
-        using (var delete = _connection.CreateCommand())
-        {
-            delete.CommandText = """
-                DELETE FROM entity_contributions WHERE document_id = $document;
-                DELETE FROM relationships WHERE source_document_id = $document;
-                """;
-            delete.Parameters.Add(new SqliteParameter("$document", documentId));
-            delete.ExecuteNonQuery();
-        }
+            using (var delete = _connection.CreateCommand())
+            {
+                delete.CommandText = """
+                    DELETE FROM entity_contributions WHERE document_id = $document;
+                    DELETE FROM relationships WHERE source_document_id = $document;
+                    """;
+                delete.Parameters.Add(new SqliteParameter("$document", documentId));
+                delete.ExecuteNonQuery();
+            }
 
-        foreach (var entity in entities)
-        {
-            ct.ThrowIfCancellationRequested();
-            RebuildEntity(entity);
-        }
+            foreach (var entity in entities)
+            {
+                ct.ThrowIfCancellationRequested();
+                RebuildEntity(entity);
+            }
 
-        BumpGraphVersion();
-        transaction.Commit();
-        return Task.FromResult<IReadOnlyList<int>>(dropped);
+            BumpGraphVersion();
+            transaction.Commit();
+            return Task.FromResult<IReadOnlyList<int>>(dropped);
+        }
     }
 
     /// <summary>Clears the report of every community holding an entity or edge the document wrote.</summary>
@@ -1108,7 +1146,11 @@ public sealed class SqliteGraphStore : IGraphStore
 
     public ValueTask DisposeAsync()
     {
-        _connection.Dispose();
+        lock (_gate)
+        {
+            _connection.Dispose();
+        }
+
         return ValueTask.CompletedTask;
     }
 
@@ -1121,27 +1163,30 @@ public sealed class SqliteGraphStore : IGraphStore
     public Task<IReadOnlyList<GraphEntity>> GetEntitiesAsync(
         IReadOnlyList<string> names, CancellationToken ct = default)
     {
-        ArgumentNullException.ThrowIfNull(names);
-
-        var found = new List<GraphEntity>(names.Count);
-        if (names.Count == 0)
+        lock (_gate)
         {
+            ArgumentNullException.ThrowIfNull(names);
+
+            var found = new List<GraphEntity>(names.Count);
+            if (names.Count == 0)
+            {
+                return Task.FromResult<IReadOnlyList<GraphEntity>>(found);
+            }
+
+            using var cmd = _connection.CreateCommand();
+            cmd.CommandText =
+                "SELECT COALESCE(display_name, name), type, description, page_rank, source_document_id, source_chunk_ids " +
+                "FROM entities WHERE name IN (" + BindNames(cmd, names) + ")";
+
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+            {
+                ct.ThrowIfCancellationRequested();
+                found.Add(ReadEntity(reader));
+            }
+
             return Task.FromResult<IReadOnlyList<GraphEntity>>(found);
         }
-
-        using var cmd = _connection.CreateCommand();
-        cmd.CommandText =
-            "SELECT COALESCE(display_name, name), type, description, page_rank, source_document_id, source_chunk_ids " +
-            "FROM entities WHERE name IN (" + BindNames(cmd, names) + ")";
-
-        using var reader = cmd.ExecuteReader();
-        while (reader.Read())
-        {
-            ct.ThrowIfCancellationRequested();
-            found.Add(ReadEntity(reader));
-        }
-
-        return Task.FromResult<IReadOnlyList<GraphEntity>>(found);
     }
 
     /// <inheritdoc/>
@@ -1159,21 +1204,24 @@ public sealed class SqliteGraphStore : IGraphStore
     public Task<IReadOnlyDictionary<string, int>> GetDegreesAsync(
         IReadOnlyList<string> names, CancellationToken ct = default)
     {
-        ArgumentNullException.ThrowIfNull(names);
-
-        var degrees = new Dictionary<string, int>(names.Count, StringComparer.OrdinalIgnoreCase);
-        for (var i = 0; i < names.Count; i++)
+        lock (_gate)
         {
-            degrees[names[i]] = 0;
-        }
+            ArgumentNullException.ThrowIfNull(names);
 
-        if (names.Count > 0)
-        {
-            AddDegrees(degrees, "source_entity", names, ct);
-            AddDegrees(degrees, "target_entity", names, ct);
-        }
+            var degrees = new Dictionary<string, int>(names.Count, StringComparer.OrdinalIgnoreCase);
+            for (var i = 0; i < names.Count; i++)
+            {
+                degrees[names[i]] = 0;
+            }
 
-        return Task.FromResult<IReadOnlyDictionary<string, int>>(degrees);
+            if (names.Count > 0)
+            {
+                AddDegrees(degrees, "source_entity", names, ct);
+                AddDegrees(degrees, "target_entity", names, ct);
+            }
+
+            return Task.FromResult<IReadOnlyDictionary<string, int>>(degrees);
+        }
     }
 
     /// <inheritdoc/>
@@ -1184,31 +1232,34 @@ public sealed class SqliteGraphStore : IGraphStore
     public Task<IReadOnlyList<GraphRelationship>> GetRelationshipsAsync(
         IReadOnlyList<string> names, CancellationToken ct = default)
     {
-        ArgumentNullException.ThrowIfNull(names);
-
-        var result = new List<GraphRelationship>();
-        if (names.Count == 0)
+        lock (_gate)
         {
+            ArgumentNullException.ThrowIfNull(names);
+
+            var result = new List<GraphRelationship>();
+            if (names.Count == 0)
+            {
+                return Task.FromResult<IReadOnlyList<GraphRelationship>>(result);
+            }
+
+            using var cmd = _connection.CreateCommand();
+            var bound = BindNames(cmd, names);
+            cmd.CommandText =
+                "SELECT COALESCE(source_display, source_entity), " +
+                "COALESCE(target_display, target_entity), " +
+                "description, weight, source_document_id, source_chunk_ids " +
+                "FROM relationships " +
+                "WHERE source_entity IN (" + bound + ") OR target_entity IN (" + bound + ")";
+
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+            {
+                ct.ThrowIfCancellationRequested();
+                result.Add(ReadRelationship(reader));
+            }
+
             return Task.FromResult<IReadOnlyList<GraphRelationship>>(result);
         }
-
-        using var cmd = _connection.CreateCommand();
-        var bound = BindNames(cmd, names);
-        cmd.CommandText =
-            "SELECT COALESCE(source_display, source_entity), " +
-            "COALESCE(target_display, target_entity), " +
-            "description, weight, source_document_id, source_chunk_ids " +
-            "FROM relationships " +
-            "WHERE source_entity IN (" + bound + ") OR target_entity IN (" + bound + ")";
-
-        using var reader = cmd.ExecuteReader();
-        while (reader.Read())
-        {
-            ct.ThrowIfCancellationRequested();
-            result.Add(ReadRelationship(reader));
-        }
-
-        return Task.FromResult<IReadOnlyList<GraphRelationship>>(result);
     }
 
     /// <inheritdoc/>
@@ -1219,40 +1270,43 @@ public sealed class SqliteGraphStore : IGraphStore
     public Task<IReadOnlyList<Community>> GetCommunitiesForEntitiesAsync(
         IReadOnlyList<string> names, CancellationToken ct = default)
     {
-        ArgumentNullException.ThrowIfNull(names);
-
-        var result = new List<Community>();
-        if (names.Count == 0)
+        lock (_gate)
         {
+            ArgumentNullException.ThrowIfNull(names);
+
+            var result = new List<Community>();
+            if (names.Count == 0)
+            {
+                return Task.FromResult<IReadOnlyList<Community>>(result);
+            }
+
+            var found = new List<(int Id, int Level, string? Report, long Generation)>();
+            using (var cmd = _connection.CreateCommand())
+            {
+                cmd.CommandText =
+                    "SELECT DISTINCT c.id, c.level, c.report_summary, c.generation FROM communities c " +
+                    "INNER JOIN community_members cm ON cm.community_id = c.id " +
+                    "WHERE cm.entity_name IN (" + BindNames(cmd, names) + ")";
+
+                using var reader = cmd.ExecuteReader();
+                while (reader.Read())
+                {
+                    ct.ThrowIfCancellationRequested();
+                    found.Add((reader.GetInt32(0), reader.GetInt32(1), reader.IsDBNull(2) ? null : reader.GetString(2), reader.GetInt64(3)));
+                }
+            }
+
+            for (var i = 0; i < found.Count; i++)
+            {
+                result.Add(new Community(
+                    found[i].Id, found[i].Level, LoadCommunityMembers(found[i].Id), found[i].Report)
+                {
+                    Generation = found[i].Generation,
+                });
+            }
+
             return Task.FromResult<IReadOnlyList<Community>>(result);
         }
-
-        var found = new List<(int Id, int Level, string? Report, long Generation)>();
-        using (var cmd = _connection.CreateCommand())
-        {
-            cmd.CommandText =
-                "SELECT DISTINCT c.id, c.level, c.report_summary, c.generation FROM communities c " +
-                "INNER JOIN community_members cm ON cm.community_id = c.id " +
-                "WHERE cm.entity_name IN (" + BindNames(cmd, names) + ")";
-
-            using var reader = cmd.ExecuteReader();
-            while (reader.Read())
-            {
-                ct.ThrowIfCancellationRequested();
-                found.Add((reader.GetInt32(0), reader.GetInt32(1), reader.IsDBNull(2) ? null : reader.GetString(2), reader.GetInt64(3)));
-            }
-        }
-
-        for (var i = 0; i < found.Count; i++)
-        {
-            result.Add(new Community(
-                found[i].Id, found[i].Level, LoadCommunityMembers(found[i].Id), found[i].Report)
-            {
-                Generation = found[i].Generation,
-            });
-        }
-
-        return Task.FromResult<IReadOnlyList<Community>>(result);
     }
 
     /// <inheritdoc/>
@@ -1260,47 +1314,50 @@ public sealed class SqliteGraphStore : IGraphStore
     public Task<IReadOnlyList<Community>> GetCommunitiesAsync(
         IReadOnlyCollection<int> ids, CancellationToken ct = default)
     {
-        ArgumentNullException.ThrowIfNull(ids);
-
-        var result = new List<Community>();
-        if (ids.Count == 0)
+        lock (_gate)
         {
+            ArgumentNullException.ThrowIfNull(ids);
+
+            var result = new List<Community>();
+            if (ids.Count == 0)
+            {
+                return Task.FromResult<IReadOnlyList<Community>>(result);
+            }
+
+            var found = new List<(int Id, int Level, string? Report, long Generation)>();
+            using (var cmd = _connection.CreateCommand())
+            {
+                var placeholders = new List<string>(ids.Count);
+                foreach (var id in ids)
+                {
+                    var name = "$c" + placeholders.Count.ToString(CultureInfo.InvariantCulture);
+                    placeholders.Add(name);
+                    cmd.Parameters.Add(new SqliteParameter(name, SqliteType.Integer) { Value = id });
+                }
+
+                cmd.CommandText =
+                    "SELECT id, level, report_summary, generation FROM communities WHERE id IN (" +
+                    string.Join(",", placeholders) + ")";
+
+                using var reader = cmd.ExecuteReader();
+                while (reader.Read())
+                {
+                    ct.ThrowIfCancellationRequested();
+                    found.Add((reader.GetInt32(0), reader.GetInt32(1), reader.IsDBNull(2) ? null : reader.GetString(2), reader.GetInt64(3)));
+                }
+            }
+
+            for (var i = 0; i < found.Count; i++)
+            {
+                result.Add(new Community(
+                    found[i].Id, found[i].Level, LoadCommunityMembers(found[i].Id), found[i].Report)
+                {
+                    Generation = found[i].Generation,
+                });
+            }
+
             return Task.FromResult<IReadOnlyList<Community>>(result);
         }
-
-        var found = new List<(int Id, int Level, string? Report, long Generation)>();
-        using (var cmd = _connection.CreateCommand())
-        {
-            var placeholders = new List<string>(ids.Count);
-            foreach (var id in ids)
-            {
-                var name = "$c" + placeholders.Count.ToString(CultureInfo.InvariantCulture);
-                placeholders.Add(name);
-                cmd.Parameters.Add(new SqliteParameter(name, SqliteType.Integer) { Value = id });
-            }
-
-            cmd.CommandText =
-                "SELECT id, level, report_summary, generation FROM communities WHERE id IN (" +
-                string.Join(",", placeholders) + ")";
-
-            using var reader = cmd.ExecuteReader();
-            while (reader.Read())
-            {
-                ct.ThrowIfCancellationRequested();
-                found.Add((reader.GetInt32(0), reader.GetInt32(1), reader.IsDBNull(2) ? null : reader.GetString(2), reader.GetInt64(3)));
-            }
-        }
-
-        for (var i = 0; i < found.Count; i++)
-        {
-            result.Add(new Community(
-                found[i].Id, found[i].Level, LoadCommunityMembers(found[i].Id), found[i].Report)
-            {
-                Generation = found[i].Generation,
-            });
-        }
-
-        return Task.FromResult<IReadOnlyList<Community>>(result);
     }
 
     /// <summary>Adds degrees counted over one endpoint column into the running totals.</summary>
@@ -1414,7 +1471,7 @@ public sealed class SqliteGraphStore : IGraphStore
 
     /// <inheritdoc/>
     public Task<long?> GetGraphVersionAsync(CancellationToken ct = default) =>
-        Task.FromResult<long?>(ReadState("graph_version") ?? 0);
+        Task.FromResult<long?>(ReadLocked("graph_version") ?? 0);
 
     /// <inheritdoc/>
     /// <remarks>
@@ -1424,119 +1481,134 @@ public sealed class SqliteGraphStore : IGraphStore
     public Task<CommunityCommit> CommitCommunitiesAsync(
         IReadOnlyList<Community> communities, long builtFromVersion, long checkedAtVersion, CancellationToken ct = default)
     {
-        ArgumentNullException.ThrowIfNull(communities);
-
-        using var transaction = _connection.BeginTransaction(deferred: false);
-        var current = ReadState("current_generation") ?? 0;
-        if (current > 0 && BuiltFrom(current) is { } builtFrom && builtFrom > builtFromVersion)
+        lock (_gate)
         {
-            return Task.FromResult(new CommunityCommit(CommunityCommitOutcome.Superseded, 0));
-        }
+            ArgumentNullException.ThrowIfNull(communities);
 
-        if ((ReadState("graph_version") ?? 0) != checkedAtVersion)
-        {
-            return Task.FromResult(new CommunityCommit(CommunityCommitOutcome.GraphChanged, 0));
-        }
+            using var transaction = _connection.BeginTransaction(deferred: false);
+            var current = ReadState("current_generation") ?? 0;
+            if (current > 0 && BuiltFrom(current) is { } builtFrom && builtFrom > builtFromVersion)
+            {
+                return Task.FromResult(new CommunityCommit(CommunityCommitOutcome.Superseded, 0));
+            }
 
-        var generation = (ReadState("last_generation") ?? 0) + 1;
-        WriteState("last_generation", generation);
-        WriteState("current_generation", generation);
-        WriteCommunities(communities, generation, ct);
-        using (var record = _connection.CreateCommand())
-        {
-            record.CommandText = """
-                INSERT INTO report_publications (generation, built_from, state)
-                VALUES ($generation, $builtFrom, 'committed')
-                """;
-            record.Parameters.Add(new SqliteParameter("$generation", SqliteType.Integer) { Value = generation });
-            record.Parameters.Add(new SqliteParameter("$builtFrom", SqliteType.Integer) { Value = builtFromVersion });
-            record.ExecuteNonQuery();
-        }
+            if ((ReadState("graph_version") ?? 0) != checkedAtVersion)
+            {
+                return Task.FromResult(new CommunityCommit(CommunityCommitOutcome.GraphChanged, 0));
+            }
 
-        transaction.Commit();
-        return Task.FromResult(new CommunityCommit(CommunityCommitOutcome.Committed, generation));
+            var generation = (ReadState("last_generation") ?? 0) + 1;
+            WriteState("last_generation", generation);
+            WriteState("current_generation", generation);
+            WriteCommunities(communities, generation, ct);
+            using (var record = _connection.CreateCommand())
+            {
+                record.CommandText = """
+                    INSERT INTO report_publications (generation, built_from, state)
+                    VALUES ($generation, $builtFrom, 'committed')
+                    """;
+                record.Parameters.Add(new SqliteParameter("$generation", SqliteType.Integer) { Value = generation });
+                record.Parameters.Add(new SqliteParameter("$builtFrom", SqliteType.Integer) { Value = builtFromVersion });
+                record.ExecuteNonQuery();
+            }
+
+            transaction.Commit();
+            return Task.FromResult(new CommunityCommit(CommunityCommitOutcome.Committed, generation));
+        }
     }
 
     /// <inheritdoc/>
     public Task<ReportPublicationState?> GetReportPublicationAsync(CancellationToken ct = default)
     {
-        using var transaction = _connection.BeginTransaction(deferred: true);
-        var current = ReadState("current_generation") ?? 0;
-        var mark = ReadState("retry_mark");
-        bool due;
-        if (current == 0)
+        lock (_gate)
         {
-            // Communities written before versioning, or by SetCommunitiesAsync, have no record of
-            // a published report set, so the next ingest publishes one.
-            using var count = _connection.CreateCommand();
-            count.CommandText = "SELECT EXISTS (SELECT 1 FROM communities)";
-            due = Convert.ToInt64(count.ExecuteScalar(), CultureInfo.InvariantCulture) != 0 || mark is not null;
-        }
-        else
-        {
-            var (builtFrom, state) = Publication(current);
-            due = !string.Equals(state, "published", StringComparison.Ordinal) || (mark is not null && mark > builtFrom);
-        }
-
-        var unretired = new List<long>();
-        using (var read = _connection.CreateCommand())
-        {
-            read.CommandText = "SELECT generation FROM report_publications WHERE state <> 'retired' ORDER BY generation";
-            using var reader = read.ExecuteReader();
-            while (reader.Read())
+            using var transaction = _connection.BeginTransaction(deferred: true);
+            var current = ReadState("current_generation") ?? 0;
+            var mark = ReadState("retry_mark");
+            bool due;
+            if (current == 0)
             {
-                unretired.Add(reader.GetInt64(0));
+                // Communities written before versioning, or by SetCommunitiesAsync, have no record of
+                // a published report set, so the next ingest publishes one.
+                using var count = _connection.CreateCommand();
+                count.CommandText = "SELECT EXISTS (SELECT 1 FROM communities)";
+                due = Convert.ToInt64(count.ExecuteScalar(), CultureInfo.InvariantCulture) != 0 || mark is not null;
             }
-        }
+            else
+            {
+                var (builtFrom, state) = Publication(current);
+                due = !string.Equals(state, "published", StringComparison.Ordinal) || (mark is not null && mark > builtFrom);
+            }
 
-        transaction.Commit();
-        return Task.FromResult<ReportPublicationState?>(new ReportPublicationState(current, due, unretired));
+            var unretired = new List<long>();
+            using (var read = _connection.CreateCommand())
+            {
+                read.CommandText = "SELECT generation FROM report_publications WHERE state <> 'retired' ORDER BY generation";
+                using var reader = read.ExecuteReader();
+                while (reader.Read())
+                {
+                    unretired.Add(reader.GetInt64(0));
+                }
+            }
+
+            transaction.Commit();
+            return Task.FromResult<ReportPublicationState?>(new ReportPublicationState(current, due, unretired));
+        }
     }
 
     /// <inheritdoc/>
     public Task<bool> MarkReportsPublishedAsync(long generation, CancellationToken ct = default)
     {
-        using var transaction = _connection.BeginTransaction(deferred: false);
-        if ((ReadState("current_generation") ?? 0) != generation)
+        lock (_gate)
         {
-            return Task.FromResult(false);
-        }
+            using var transaction = _connection.BeginTransaction(deferred: false);
+            if ((ReadState("current_generation") ?? 0) != generation)
+            {
+                return Task.FromResult(false);
+            }
 
-        var (builtFrom, _) = Publication(generation);
-        SetPublicationState([generation], "published");
-        if (ReadState("retry_mark") is { } mark && builtFrom >= mark)
-        {
-            using var clear = _connection.CreateCommand();
-            clear.CommandText = "DELETE FROM graph_state WHERE key = 'retry_mark'";
-            clear.ExecuteNonQuery();
-        }
+            var (builtFrom, _) = Publication(generation);
+            SetPublicationState([generation], "published");
+            if (ReadState("retry_mark") is { } mark && builtFrom >= mark)
+            {
+                using var clear = _connection.CreateCommand();
+                clear.CommandText = "DELETE FROM graph_state WHERE key = 'retry_mark'";
+                clear.ExecuteNonQuery();
+            }
 
-        transaction.Commit();
-        return Task.FromResult(true);
+            transaction.Commit();
+            return Task.FromResult(true);
+        }
     }
 
     /// <inheritdoc/>
     public Task MarkReportsRetiredAsync(IReadOnlyList<long> generations, CancellationToken ct = default)
     {
-        ArgumentNullException.ThrowIfNull(generations);
+        lock (_gate)
+        {
+            ArgumentNullException.ThrowIfNull(generations);
 
-        using var transaction = _connection.BeginTransaction(deferred: false);
-        SetPublicationState(generations, "retired");
-        transaction.Commit();
-        return Task.CompletedTask;
+            using var transaction = _connection.BeginTransaction(deferred: false);
+            SetPublicationState(generations, "retired");
+            transaction.Commit();
+            return Task.CompletedTask;
+        }
     }
 
     /// <inheritdoc/>
     public Task MarkReportsDueAsync(long version, CancellationToken ct = default)
     {
-        using var transaction = _connection.BeginTransaction(deferred: false);
-        if (ReadState("retry_mark") is not { } mark || version > mark)
+        lock (_gate)
         {
-            WriteState("retry_mark", version);
-        }
+            using var transaction = _connection.BeginTransaction(deferred: false);
+            if (ReadState("retry_mark") is not { } mark || version > mark)
+            {
+                WriteState("retry_mark", version);
+            }
 
-        transaction.Commit();
-        return Task.CompletedTask;
+            transaction.Commit();
+            return Task.CompletedTask;
+        }
     }
 
     /// <summary>Moves the graph version on, inside the caller's write transaction.</summary>
@@ -1553,6 +1625,14 @@ public sealed class SqliteGraphStore : IGraphStore
     /// <summary>Reads one value of <c>graph_state</c>.</summary>
     /// <param name="key">The key.</param>
     /// <returns>The value, or <see langword="null"/> when it was never written.</returns>
+    private long? ReadLocked(string key)
+    {
+        lock (_gate)
+        {
+            return ReadState(key);
+        }
+    }
+
     private long? ReadState(string key)
     {
         using var cmd = _connection.CreateCommand();
