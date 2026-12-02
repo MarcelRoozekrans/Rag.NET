@@ -2,6 +2,7 @@ using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 using Rag.NET.Abstractions;
+using Rag.NET.Ingestion;
 using Rag.NET.Models;
 using Rag.NET.Models.Options;
 using Rag.NET.Pipeline;
@@ -135,6 +136,38 @@ public class ReindexStaleTests
             foreach (var key in toRemove)
                 Stored.Remove(key);
             return Task.CompletedTask;
+        }
+    }
+
+    /// <summary>Holds an embedding call until released, and says when one started.</summary>
+    private sealed class GatedEmbedder(int dimension) : IEmbeddingGenerator<string, Embedding<float>>
+    {
+        private readonly TaskCompletionSource _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task Started => _started.Task;
+
+        public void Release() => _release.TrySetResult();
+
+        public async Task<GeneratedEmbeddings<Embedding<float>>> GenerateAsync(
+            IEnumerable<string> values,
+            EmbeddingGenerationOptions? options = null,
+            CancellationToken cancellationToken = default)
+        {
+            var list = values.ToList();
+            _started.TrySetResult();
+            await _release.Task.WaitAsync(cancellationToken);
+            return new GeneratedEmbeddings<Embedding<float>>(
+                list.Select(_ => new Embedding<float>(new float[dimension])).ToList());
+        }
+
+        public object? GetService(Type serviceType, object? serviceKey = null) =>
+            serviceType == typeof(EmbeddingGeneratorMetadata)
+                ? new EmbeddingGeneratorMetadata("openai", defaultModelId: "text-embedding-3-small")
+                : null;
+
+        public void Dispose()
+        {
         }
     }
 
@@ -475,5 +508,39 @@ public class ReindexStaleTests
             Pipeline().ReindexStaleAsync(services, cancellationToken: TestContext.Current.CancellationToken));
 
         Assert.Contains("UseEmbeddingVersioning", ex.Message, StringComparison.Ordinal);
+    }
+    [Fact]
+    public async Task ADeleteOfTheDocumentWhileItIsReindexed_RemovesWhatTheReindexStores()
+    {
+        // #1132: the reindex read the chunks, embedded them for as long as the model took, and then
+        // stored the vectors and stamped the document. A delete landing in between removed nothing
+        // yet, so the deleted document's vectors came back and its stamp made it look live.
+        var ct = TestContext.Current.CancellationToken;
+        var versionStore = new FakeVersionStore();
+        versionStore.Rows["doc-gone"] = ("legacy-model", 3);
+        var vectorStore = new RecordingVectorStore();
+        var embedder = new GatedEmbedder(dimension: 3);
+        var dataManager = MakeDataManager(("doc-gone", ["alpha", "beta"]));
+        var ingestor = new PipelineIngestor
+        {
+            Pipeline = new Pipeline<IngestionContext, IngestionResult>(
+                (c, _) => ValueTask.FromResult(
+                    new IngestionResult { DocumentId = c.Metadata.DocumentId, ChunksStored = 0 })),
+            VectorStore = vectorStore,
+            Bm25Index = Substitute.For<IBm25Index>(),
+            ChunkingOptions = new ChunkingOptions(),
+            VersionStore = versionStore,
+        };
+
+        var reindex = Pipeline().ReindexStaleAsync(
+            versionStore, embedder, vectorStore, dataManager, cancellationToken: ct);
+        await embedder.Started.WaitAsync(ct);
+        var delete = ingestor.DeleteAsync("doc-gone", ct);
+        await Task.Delay(50, ct);
+        embedder.Release();
+        await Task.WhenAll(reindex, delete);
+
+        Assert.DoesNotContain(vectorStore.Stored.Keys, k => string.Equals(k.DocId, "doc-gone", StringComparison.Ordinal));
+        Assert.False(versionStore.Rows.ContainsKey("doc-gone"));
     }
 }

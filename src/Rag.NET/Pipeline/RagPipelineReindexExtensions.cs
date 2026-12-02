@@ -92,10 +92,9 @@ public static class RagPipelineReindexExtensions
 
             try
             {
-                var dimension = await ReindexDocumentAsync(
-                    dataManager, embedder, vectorStore, sparseGenerator, entry.DocumentId,
-                    batchOptions, log, cancellationToken).ConfigureAwait(false);
-                await versionStore.SetAsync(entry.DocumentId, modelId, dimension, cancellationToken).ConfigureAwait(false);
+                await ReindexAndStampAsync(
+                    versionStore, dataManager, embedder, vectorStore, sparseGenerator, entry.DocumentId,
+                    modelId, batchOptions, log, cancellationToken).ConfigureAwait(false);
                 reindexed.Add(entry.DocumentId);
             }
             catch (OperationCanceledException)
@@ -145,6 +144,29 @@ public static class RagPipelineReindexExtensions
             services.GetService<ISparseEmbeddingGenerator>(),
             services.GetService<ILoggerFactory>()?.CreateLogger(typeof(RagPipelineReindexExtensions)),
             cancellationToken);
+    }
+
+    /// <summary>
+    /// Re-embeds one document and stamps it, holding the document's lock from the chunk read to the
+    /// stamp, so an ingest or a delete of it waits, and a delete that ran first is not undone by
+    /// vectors embedded from chunks read before it (#1132).
+    /// </summary>
+    private static async Task ReindexAndStampAsync(
+        IEmbeddingVersionStore versionStore,
+        IRagDataManager dataManager,
+        IEmbeddingGenerator<string, Embedding<float>> embedder,
+        IVectorStore vectorStore,
+        ISparseEmbeddingGenerator? sparseGenerator,
+        string documentId,
+        string modelId,
+        IngestionOptions options,
+        ILogger logger,
+        CancellationToken ct)
+    {
+        using var held = await DocumentLocks.Shared.AcquireAsync(documentId, ct).ConfigureAwait(false);
+        var dimension = await ReindexDocumentAsync(
+            dataManager, embedder, vectorStore, sparseGenerator, documentId, options, logger, ct).ConfigureAwait(false);
+        await versionStore.SetAsync(documentId, modelId, dimension, ct).ConfigureAwait(false);
     }
 
     /// <summary>Learns the current model's output dimension by embedding one probe text.</summary>
