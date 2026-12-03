@@ -544,6 +544,96 @@ public class ReindexStaleTests
         Assert.False(versionStore.Rows.ContainsKey("doc-gone"));
     }
 
+    /// <summary>Runs <see cref="AfterFirstRead"/> once, right after the first stamp read returns.</summary>
+    private sealed class SnapshotThenActVersionStore : IEmbeddingVersionStore
+    {
+        private readonly FakeVersionStore _inner = new();
+        private bool _read;
+
+        public Dictionary<string, (string ModelId, int Dimension)> Rows => _inner.Rows;
+
+        public Func<Task>? AfterFirstRead { get; set; }
+
+        public int Reads { get; private set; }
+
+        public Task InitializeAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+        public Task SetAsync(string documentId, string modelId, int dimension, CancellationToken cancellationToken = default) =>
+            _inner.SetAsync(documentId, modelId, dimension, cancellationToken);
+
+        public async Task<IReadOnlyList<EmbeddingVersionStamp>> GetAllAsync(CancellationToken cancellationToken = default)
+        {
+            Reads++;
+            var snapshot = await _inner.GetAllAsync(cancellationToken);
+            if (!_read && AfterFirstRead is not null)
+            {
+                _read = true;
+                await AfterFirstRead();
+            }
+
+            return snapshot;
+        }
+
+        public Task RemoveAsync(string documentId, CancellationToken cancellationToken = default) =>
+            _inner.RemoveAsync(documentId, cancellationToken);
+    }
+
+    [Fact]
+    public async Task ADocumentDeletedAfterTheStampSnapshot_IsNotRestored()
+    {
+        // #1138: the delete finished after the run read the stamps but before it took the document's
+        // lock. The ingestor had no data manager, so the chunks the re-index reads were still there,
+        // and the re-index stored the vectors again and recreated the stamp.
+        var ct = TestContext.Current.CancellationToken;
+        var versionStore = new SnapshotThenActVersionStore();
+        versionStore.Rows["doc-gone"] = ("legacy-model", 3);
+        versionStore.Rows["doc-live"] = ("legacy-model", 3);
+        var vectorStore = new RecordingVectorStore();
+        var embedder = CurrentEmbedder(dimension: 3);
+        var dataManager = MakeDataManager(("doc-gone", ["alpha", "beta"]), ("doc-live", ["gamma"]));
+        var ingestor = new PipelineIngestor
+        {
+            Pipeline = new Pipeline<IngestionContext, IngestionResult>(
+                (c, _) => ValueTask.FromResult(
+                    new IngestionResult { DocumentId = c.Metadata.DocumentId, ChunksStored = 0 })),
+            VectorStore = vectorStore,
+            Bm25Index = Substitute.For<IBm25Index>(),
+            ChunkingOptions = new ChunkingOptions(),
+            VersionStore = versionStore,
+        };
+        versionStore.AfterFirstRead = () => ingestor.DeleteAsync("doc-gone", ct);
+
+        var result = await Pipeline().ReindexStaleAsync(
+            versionStore, embedder, vectorStore, dataManager, cancellationToken: ct);
+
+        Assert.DoesNotContain(vectorStore.Stored.Keys, k => string.Equals(k.DocId, "doc-gone", StringComparison.Ordinal));
+        Assert.False(versionStore.Rows.ContainsKey("doc-gone"));
+        Assert.Equal(["doc-live"], result.Reindexed);
+        Assert.Empty(result.Failed);
+        Assert.Equal((CurrentModel, 3), versionStore.Rows["doc-live"]);
+        // The deleted document is not embedded either: the check comes before the embedding call.
+        Assert.DoesNotContain(embedder.Calls, call => call.Contains("alpha", StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task ADocumentWithNoStoredChunks_DoesNotCostAnExtraStampRead()
+    {
+        // The usual delete also removes the chunks; that document fails on the chunk read, so the
+        // stamps are read again only for a document whose chunks are still there.
+        var ct = TestContext.Current.CancellationToken;
+        var versionStore = new SnapshotThenActVersionStore();
+        versionStore.Rows["doc-empty"] = ("legacy-model", 3);
+        var dataManager = Substitute.For<IRagDataManager>();
+        dataManager.GetChunksAsync("doc-empty", Arg.Any<CancellationToken>())
+            .Returns((IReadOnlyList<TextChunk>)[]);
+
+        var result = await Pipeline().ReindexStaleAsync(
+            versionStore, CurrentEmbedder(), new RecordingVectorStore(), dataManager, cancellationToken: ct);
+
+        Assert.Equal("doc-empty", Assert.Single(result.Failed).DocumentId);
+        Assert.Equal(1, versionStore.Reads);
+    }
+
     // ── #1114: documents with no stamp ────────────────────────────────────────
 
     private static IRagDataManager WithDocuments(IRagDataManager dataManager, params string[] documentIds)

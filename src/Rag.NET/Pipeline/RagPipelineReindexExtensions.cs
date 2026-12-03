@@ -29,6 +29,10 @@ public static class RagPipelineReindexExtensions
     /// Documents with no stamp, ingested before versioning was on, are listed in
     /// <see cref="ReindexResult.Unstamped"/>, or re-indexed when
     /// <see cref="EmbeddingVersioningOptions.IncludeUnstamped"/> is set; both need a data manager.
+    /// A stamped document whose stamp is gone by the time the run takes its lock was deleted during
+    /// the run: it is skipped and left out of the result, so the run does not restore it. That check
+    /// needs the ingestor to share <paramref name="versionStore"/>; a document with no stamp has
+    /// nothing to check.
     /// Per-document failures are collected in <see cref="ReindexResult.Failed"/> and the
     /// loop continues. When <paramref name="sparseGenerator"/> is supplied and the store is
     /// <see cref="ISparseSearchable"/>, sparse vectors are regenerated too (a sparse
@@ -132,7 +136,7 @@ public static class RagPipelineReindexExtensions
                     continue;
                 }
 
-                await TryReindexAsync(dataManager, entry.DocumentId, ct).ConfigureAwait(false);
+                await TryReindexAsync(dataManager, entry.DocumentId, requireStamp: true, ct).ConfigureAwait(false);
             }
         }
 
@@ -150,20 +154,21 @@ public static class RagPipelineReindexExtensions
                     continue;
 
                 if (includeUnstamped)
-                    await TryReindexAsync(manager, documentId, ct).ConfigureAwait(false);
+                    await TryReindexAsync(manager, documentId, requireStamp: false, ct).ConfigureAwait(false);
                 else
                     _unstamped.Add(documentId);
             }
         }
 
-        private async Task TryReindexAsync(IRagDataManager manager, string documentId, CancellationToken ct)
+        private async Task TryReindexAsync(
+            IRagDataManager manager, string documentId, bool requireStamp, CancellationToken ct)
         {
             try
             {
-                await ReindexAndStampAsync(
-                    versionStore, manager, embedder, vectorStore, sparseGenerator, documentId,
-                    modelId, batchOptions, log, ct).ConfigureAwait(false);
-                _reindexed.Add(documentId);
+                if (await ReindexAndStampAsync(manager, documentId, requireStamp, ct).ConfigureAwait(false))
+                    _reindexed.Add(documentId);
+                else
+                    RagPipelineLog.ReindexDocumentDeleted(log, documentId);
             }
             catch (OperationCanceledException)
             {
@@ -174,6 +179,37 @@ public static class RagPipelineReindexExtensions
                 RagPipelineLog.ReindexDocumentFailed(log, documentId, ex);
                 _failed.Add((documentId, ex.Message));
             }
+        }
+
+        /// <summary>
+        /// Re-embeds one document and stamps it, holding the document's lock from the chunk read to
+        /// the stamp, so an ingest or a delete of it waits, and a delete that ran first is not undone
+        /// by vectors embedded from chunks read before it (#1132). A delete that finished before the
+        /// lock was taken but after the run read the stamps removed the stamp; when
+        /// <paramref name="requireStamp"/> is set, such a document is skipped and this returns
+        /// <see langword="false"/> (#1138).
+        /// </summary>
+        private async Task<bool> ReindexAndStampAsync(
+            IRagDataManager manager, string documentId, bool requireStamp, CancellationToken ct)
+        {
+            using var held = await DocumentLocks.Shared.AcquireAsync(documentId, ct).ConfigureAwait(false);
+            var chunks = await ReadChunksAsync(manager, documentId, ct).ConfigureAwait(false);
+
+            // Read after the chunks: a delete that also removed the chunks has already failed the
+            // document above, so only a document that still has chunks costs this read.
+            if (requireStamp && !await IsStampedAsync(documentId, ct).ConfigureAwait(false))
+                return false;
+
+            var dimension = await ReindexChunksAsync(
+                embedder, vectorStore, sparseGenerator, chunks, documentId, batchOptions, log, ct).ConfigureAwait(false);
+            await versionStore.SetAsync(documentId, modelId, dimension, ct).ConfigureAwait(false);
+            return true;
+        }
+
+        private async Task<bool> IsStampedAsync(string documentId, CancellationToken ct)
+        {
+            var stamps = await versionStore.GetAllAsync(ct).ConfigureAwait(false);
+            return stamps.Any(s => string.Equals(s.DocumentId, documentId, StringComparison.Ordinal));
         }
     }
 
@@ -212,29 +248,6 @@ public static class RagPipelineReindexExtensions
             cancellationToken);
     }
 
-    /// <summary>
-    /// Re-embeds one document and stamps it, holding the document's lock from the chunk read to the
-    /// stamp, so an ingest or a delete of it waits, and a delete that ran first is not undone by
-    /// vectors embedded from chunks read before it (#1132).
-    /// </summary>
-    private static async Task ReindexAndStampAsync(
-        IEmbeddingVersionStore versionStore,
-        IRagDataManager dataManager,
-        IEmbeddingGenerator<string, Embedding<float>> embedder,
-        IVectorStore vectorStore,
-        ISparseEmbeddingGenerator? sparseGenerator,
-        string documentId,
-        string modelId,
-        IngestionOptions options,
-        ILogger logger,
-        CancellationToken ct)
-    {
-        using var held = await DocumentLocks.Shared.AcquireAsync(documentId, ct).ConfigureAwait(false);
-        var dimension = await ReindexDocumentAsync(
-            dataManager, embedder, vectorStore, sparseGenerator, documentId, options, logger, ct).ConfigureAwait(false);
-        await versionStore.SetAsync(documentId, modelId, dimension, ct).ConfigureAwait(false);
-    }
-
     /// <summary>Learns the current model's output dimension by embedding one probe text.</summary>
     private static async Task<int> ProbeDimensionAsync(
         IEmbeddingGenerator<string, Embedding<float>> embedder, CancellationToken ct)
@@ -249,20 +262,9 @@ public static class RagPipelineReindexExtensions
         return generated[0].Vector.Length;
     }
 
-    /// <summary>
-    /// Re-embeds one document's stored chunks (batched by
-    /// <see cref="IngestionOptions.EmbedBatchSize"/>), re-stores dense (and, when
-    /// available, sparse) vectors, and returns the new dense dimension.
-    /// </summary>
-    private static async Task<int> ReindexDocumentAsync(
-        IRagDataManager dataManager,
-        IEmbeddingGenerator<string, Embedding<float>> embedder,
-        IVectorStore vectorStore,
-        ISparseEmbeddingGenerator? sparseGenerator,
-        string documentId,
-        IngestionOptions options,
-        ILogger logger,
-        CancellationToken ct)
+    /// <summary>Reads one document's stored chunks; a document with none cannot be re-embedded.</summary>
+    private static async Task<IReadOnlyList<TextChunk>> ReadChunksAsync(
+        IRagDataManager dataManager, string documentId, CancellationToken ct)
     {
         var chunks = await dataManager.GetChunksAsync(documentId, ct).ConfigureAwait(false);
         if (chunks.Count == 0)
@@ -271,6 +273,24 @@ public static class RagPipelineReindexExtensions
                 $"The data manager returned no stored chunks for document '{documentId}'; re-ingest it from its source.");
         }
 
+        return chunks;
+    }
+
+    /// <summary>
+    /// Re-embeds one document's stored chunks (batched by
+    /// <see cref="IngestionOptions.EmbedBatchSize"/>), re-stores dense (and, when
+    /// available, sparse) vectors, and returns the new dense dimension.
+    /// </summary>
+    private static async Task<int> ReindexChunksAsync(
+        IEmbeddingGenerator<string, Embedding<float>> embedder,
+        IVectorStore vectorStore,
+        ISparseEmbeddingGenerator? sparseGenerator,
+        IReadOnlyList<TextChunk> chunks,
+        string documentId,
+        IngestionOptions options,
+        ILogger logger,
+        CancellationToken ct)
+    {
         var vectors = await EmbedInBatchesAsync(embedder, chunks, options, documentId, ct).ConfigureAwait(false);
 
         var embedded = new List<EmbeddedChunk>(chunks.Count);
