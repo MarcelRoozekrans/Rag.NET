@@ -239,8 +239,17 @@ jobs:
         # without activity the extension prints the tests still running, writes a mini dump,
         # kills the app and fails the run. A whole suite takes about 1.5 minutes per target
         # framework, so 10 minutes is no squeeze, and it leaves the job time to report the rest.
+        # The dump holds the heap: a mini dump of the #1128 hang showed every thread idle and no
+        # way to tell which await never finished.
+        #
+        # TESTCONTAINERS_WAIT_STRATEGY_TIMEOUT bounds every container wait that sets no timeout of
+        # its own, #1128. Testcontainers' default is one hour, so a container that never logged its
+        # ready message hung the suite until the hang dump above killed it, naming a test rather
+        # than the container. The slowest start here, SQL Server for the Service Bus emulator,
+        # takes well under a minute.
         env:
-          TestingPlatformCommandLineArguments: --coverage --coverage-output-format cobertura --coverage-settings ${{ github.workspace }}/coverage.config.xml --hangdump --hangdump-timeout 10m --hangdump-type Mini
+          TestingPlatformCommandLineArguments: --coverage --coverage-output-format cobertura --coverage-settings ${{ github.workspace }}/coverage.config.xml --hangdump --hangdump-timeout 10m --hangdump-type Heap
+          TESTCONTAINERS_WAIT_STRATEGY_TIMEOUT: "00:03:00"
         shell: bash
         run: |
           projects=$(grep -l '<RequiresDocker>true</RequiresDocker>' tests/*/*.csproj \
@@ -282,7 +291,8 @@ jobs:
             exit 1
           fi
 
-      # The dumps the hang timeout above writes, for a debugger. A mini dump is about 20 MB.
+      # The dumps the hang timeout above writes, for a debugger. A heap dump holds the managed heap,
+      # so it is larger than the 20 MB of a mini dump; it is uploaded only when a step fails.
       - name: Upload hang dumps
         if: failure() && matrix.os == 'ubuntu-latest'
         uses: actions/upload-artifact@v7
