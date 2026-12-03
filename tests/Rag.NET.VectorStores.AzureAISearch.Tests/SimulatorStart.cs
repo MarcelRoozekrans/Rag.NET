@@ -14,21 +14,43 @@ internal static class SimulatorStart
 {
     private const int TailLines = 60;
 
-    internal static async Task StartAsync(IContainer container, CancellationToken ct)
+    internal static Task StartAsync(IContainer container, CancellationToken ct) =>
+        StartAsync(
+            container.StartAsync,
+            // The caller's token may be what ran out; the logs are read regardless.
+            () => container.GetLogsAsync(timestampsEnabled: true, ct: CancellationToken.None),
+            // Read only after the start: a container that was never created has no Id.
+            () => $"Container {container.Id} of {container.Image.FullName}",
+            ct);
+
+    /// <summary>The same, with the start and the log read passed in, so a failing read can be tested.</summary>
+    internal static async Task StartAsync(
+        Func<CancellationToken, Task> start,
+        Func<Task<(string Stdout, string Stderr)>> readLogs,
+        Func<string> describe,
+        CancellationToken ct)
     {
         try
         {
-            await container.StartAsync(ct);
+            await start(ct);
         }
         catch (TimeoutException timeout)
         {
-            // The caller's token may be what ran out; the logs are read regardless.
-            var (stdout, stderr) = await container.GetLogsAsync(timestampsEnabled: true, ct: CancellationToken.None);
-            throw new TimeoutException(
-                $"Container {container.Id} of {container.Image.FullName} never became ready.{Environment.NewLine}" +
-                $"Last {TailLines} lines of stdout:{Environment.NewLine}{Tail(stdout)}{Environment.NewLine}" +
-                $"Last {TailLines} lines of stderr:{Environment.NewLine}{Tail(stderr)}",
-                timeout);
+            string logs;
+            try
+            {
+                var (stdout, stderr) = await readLogs();
+                logs =
+                    $"Last {TailLines} lines of stdout:{Environment.NewLine}{Tail(stdout)}{Environment.NewLine}" +
+                    $"Last {TailLines} lines of stderr:{Environment.NewLine}{Tail(stderr)}";
+            }
+            // The read is Docker I/O as well. Whatever it throws, the timeout stays the failure.
+            catch (Exception readFailure)
+            {
+                logs = $"Its logs could not be read: {readFailure}";
+            }
+
+            throw new TimeoutException($"{describe()} never became ready.{Environment.NewLine}{logs}", timeout);
         }
     }
 

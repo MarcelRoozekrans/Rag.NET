@@ -25,4 +25,22 @@ public sealed class SimulatorStartTests
         Assert.Contains("Starting Azure AI Search Simulator", ex.Message, StringComparison.Ordinal);
         Assert.IsType<TimeoutException>(ex.InnerException);
     }
+
+    [Fact]
+    public async Task ALogReadThatFails_KeepsTheTimeoutAsTheFailure()
+    {
+        // The log read is Docker I/O too. When it fails, the startup timeout is still what went
+        // wrong, so it must not be replaced by the log read's exception.
+        var timeout = new TimeoutException("The operation has timed out.");
+
+        var ex = await Assert.ThrowsAsync<TimeoutException>(() => SimulatorStart.StartAsync(
+            _ => Task.FromException(timeout),
+            () => Task.FromException<(string Stdout, string Stderr)>(new HttpRequestException("Docker is gone")),
+            () => "container abc of simulator:pinned",
+            TestContext.Current.CancellationToken));
+
+        Assert.Same(timeout, ex.InnerException);
+        Assert.Contains("container abc of simulator:pinned", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("System.Net.Http.HttpRequestException: Docker is gone", ex.Message, StringComparison.Ordinal);
+    }
 }
