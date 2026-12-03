@@ -35,12 +35,54 @@ public sealed class SimulatorStartTests
 
         var ex = await Assert.ThrowsAsync<TimeoutException>(() => SimulatorStart.StartAsync(
             _ => Task.FromException(timeout),
-            () => Task.FromException<(string Stdout, string Stderr)>(new HttpRequestException("Docker is gone")),
+            _ => Task.FromException<(string Stdout, string Stderr)>(new HttpRequestException("Docker is gone")),
             () => "container abc of simulator:pinned",
+            TimeSpan.FromSeconds(30),
             TestContext.Current.CancellationToken));
 
         Assert.Same(timeout, ex.InnerException);
         Assert.Contains("container abc of simulator:pinned", ex.Message, StringComparison.Ordinal);
         Assert.Contains("System.Net.Http.HttpRequestException: Docker is gone", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ALogReadThatHangs_IsCutOffAndTheTimeoutStillThrown()
+    {
+        // The wait is bounded; the log read after it must be too, or a stalled Docker daemon turns
+        // a three-minute failure back into a hang.
+        var timeout = new TimeoutException("The operation has timed out.");
+
+        var ex = await Assert.ThrowsAsync<TimeoutException>(() => SimulatorStart.StartAsync(
+            _ => Task.FromException(timeout),
+            async ct =>
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+                return ("", "");
+            },
+            () => "container abc of simulator:pinned",
+            TimeSpan.FromMilliseconds(100),
+            TestContext.Current.CancellationToken));
+
+        Assert.Same(timeout, ex.InnerException);
+        Assert.Contains("TaskCanceledException", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ADescriptionThatFails_KeepsTheTimeoutAsTheFailure()
+    {
+        // A container whose creation never happened, such as one waiting on Ryuk when Ryuk timed
+        // out, has no Id; reading it throws. The timeout must still be what is thrown.
+        var timeout = new TimeoutException("The operation has timed out.");
+
+        var ex = await Assert.ThrowsAsync<TimeoutException>(() => SimulatorStart.StartAsync(
+            _ => Task.FromException(timeout),
+            _ => Task.FromResult(("booting", "")),
+            () => throw new InvalidOperationException("Could not find resource 'DockerContainer'."),
+            TimeSpan.FromSeconds(30),
+            TestContext.Current.CancellationToken));
+
+        Assert.Same(timeout, ex.InnerException);
+        Assert.Contains("Could not find resource 'DockerContainer'.", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("booting", ex.Message, StringComparison.Ordinal);
     }
 }

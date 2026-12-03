@@ -14,20 +14,24 @@ internal static class SimulatorStart
 {
     private const int TailLines = 60;
 
+    /// <summary>How long the log read after a timeout may take; Docker I/O can stall as well.</summary>
+    internal static readonly TimeSpan LogReadTimeout = TimeSpan.FromSeconds(30);
+
     internal static Task StartAsync(IContainer container, CancellationToken ct) =>
         StartAsync(
             container.StartAsync,
-            // The caller's token may be what ran out; the logs are read regardless.
-            () => container.GetLogsAsync(timestampsEnabled: true, ct: CancellationToken.None),
-            // Read only after the start: a container that was never created has no Id.
+            // The caller's token may be what ran out, so the read gets its own bound instead.
+            readCt => container.GetLogsAsync(timestampsEnabled: true, ct: readCt),
             () => $"Container {container.Id} of {container.Image.FullName}",
+            LogReadTimeout,
             ct);
 
-    /// <summary>The same, with the start and the log read passed in, so a failing read can be tested.</summary>
+    /// <summary>The same, with each step passed in, so a failing step can be tested.</summary>
     internal static async Task StartAsync(
         Func<CancellationToken, Task> start,
-        Func<Task<(string Stdout, string Stderr)>> readLogs,
+        Func<CancellationToken, Task<(string Stdout, string Stderr)>> readLogs,
         Func<string> describe,
+        TimeSpan logReadTimeout,
         CancellationToken ct)
     {
         try
@@ -36,21 +40,35 @@ internal static class SimulatorStart
         }
         catch (TimeoutException timeout)
         {
+            // Every step below is diagnosis. Whatever any of them throws, the timeout stays the
+            // failure, with what went wrong in the diagnosis added to its message.
+            string description;
+            try
+            {
+                description = describe();
+            }
+            catch (Exception describeFailure)
+            {
+                // A container that was never created, such as one waiting on Ryuk when Ryuk timed
+                // out, has no Id to name.
+                description = $"A container that was never created: {describeFailure}";
+            }
+
             string logs;
             try
             {
-                var (stdout, stderr) = await readLogs();
+                using var readTimeout = new CancellationTokenSource(logReadTimeout);
+                var (stdout, stderr) = await readLogs(readTimeout.Token);
                 logs =
                     $"Last {TailLines} lines of stdout:{Environment.NewLine}{Tail(stdout)}{Environment.NewLine}" +
                     $"Last {TailLines} lines of stderr:{Environment.NewLine}{Tail(stderr)}";
             }
-            // The read is Docker I/O as well. Whatever it throws, the timeout stays the failure.
             catch (Exception readFailure)
             {
                 logs = $"Its logs could not be read: {readFailure}";
             }
 
-            throw new TimeoutException($"{describe()} never became ready.{Environment.NewLine}{logs}", timeout);
+            throw new TimeoutException($"{description} never became ready.{Environment.NewLine}{logs}", timeout);
         }
     }
 

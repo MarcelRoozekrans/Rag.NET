@@ -839,10 +839,13 @@ suite used up the job's 45 minutes and named no test. A heap dump, not a mini du
 dump holds no managed heap: the one from #1128 showed every thread idle and could not show which
 await never finished.
 
-**A container that never becomes ready fails after 3 minutes.** The Docker tier and the nightly
-LLM tier set `TESTCONTAINERS_WAIT_STRATEGY_TIMEOUT` to `00:03:00`, which bounds every wait strategy
-that sets no timeout of its own. Testcontainers' default is one hour, so before #1128 such a
-container hung the suite until the hang dump fired. `ContainerWaitTimeoutTests` pins both settings.
+**A container's readiness wait gives up after 3 minutes.** The Docker tier and the nightly LLM
+tier set `TESTCONTAINERS_WAIT_STRATEGY_TIMEOUT` to `00:03:00`, which bounds every wait strategy that
+sets no timeout of its own. Testcontainers' default is one hour, so before #1128 such a container
+hung the suite until the hang dump fired. The Azure AI Search tests then spend at most 30 seconds
+reading the container's log into the failure, so their start fails within three and a half
+minutes. Anything else that stalls is left to the hang dump. `ContainerWaitTimeoutTests` pins both
+settings.
 
 **If your new suite reads a `RAGNET_*` environment variable** it must declare:
 
