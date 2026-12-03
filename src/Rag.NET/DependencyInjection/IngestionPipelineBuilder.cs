@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using Microsoft.Extensions.DependencyInjection;
 using Rag.NET.Ingestion;
 using Rag.NET.Ingestion.Behaviors;
@@ -89,8 +90,9 @@ public sealed class IngestionPipelineBuilder
     /// How a host overrides the position a <c>Use*</c> call chose, from
     /// <see cref="RagBuilder.ConfigureIngestionPipeline"/>: <see cref="Add{T}"/> is idempotent and
     /// keeps the first position. A behaviour not yet in the chain is inserted as
-    /// <see cref="Add{T}"/> would. When the anchor is missing, the behaviour stays where it is and a
-    /// warning is logged on the first build; from 4.0 that throws.
+    /// <see cref="Add{T}"/> would. When the anchor is missing, a behaviour already in the chain
+    /// stays where it is and one that is not is placed innermost; either way a warning is logged on
+    /// the first build, and from 4.0 it throws.
     /// </remarks>
     public IngestionPipelineBuilder Move<T>(Type? after = null, Type? before = null)
         where T : IIngestionBehavior
@@ -133,6 +135,7 @@ public sealed class IngestionPipelineBuilder
 
     private readonly Queue<Action<IngestionPipelineBuilder>> _hooks = new();
     private readonly Lock _hooksLock = new();
+    private ExceptionDispatchInfo? _hookFailure;
 
     /// <summary>Queues a hook from <see cref="RagBuilder.ConfigureIngestionPipeline"/>.</summary>
     /// <param name="hook">The hook to run once the chain is final.</param>
@@ -148,24 +151,59 @@ public sealed class IngestionPipelineBuilder
     /// Runs every queued hook once, in the order they were queued.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// <c>AddRagNet</c> calls this after <c>configure</c> and its <c>Wire*</c> steps, so the hooks
     /// see the chain every <c>Use*</c> call placed. <see cref="Build"/> calls it again for a hook
     /// registered after <c>AddRagNet</c> returned, so none is lost.
+    /// </para>
+    /// <para>
+    /// The whole drain holds the lock, and <see cref="Build"/> holds it across composition too, so
+    /// no build composes the chain while another caller's hook is still changing it. The lock is
+    /// re-entrant, so a hook may register another hook. A hook that throws leaves the chain half
+    /// changed; its exception is kept and thrown by every later call, so no later build returns that
+    /// chain.
+    /// </para>
     /// </remarks>
     internal void RunHooks()
     {
-        while (true)
+        lock (_hooksLock)
         {
-            Action<IngestionPipelineBuilder> hook;
-            lock (_hooksLock)
+            _hookFailure?.Throw();
+            while (_hooks.TryDequeue(out var hook))
             {
-                if (!_hooks.TryDequeue(out hook!))
+                try
                 {
-                    return;
+                    hook(this);
+                }
+                catch (Exception ex)
+                {
+                    _hookFailure = ExceptionDispatchInfo.Capture(ex);
+                    throw;
                 }
             }
+        }
+    }
 
-            hook(this);
+    /// <summary>
+    /// Brackets <c>AddRagNet</c>'s delegate, so a later <c>Add</c> of a behaviour it placed is
+    /// reported: from 4.0 the delegate runs last and that <c>Add</c> throws.
+    /// </summary>
+    /// <param name="configure">The delegate passed to <c>AddRagNet</c>, or <see langword="null"/>.</param>
+    internal void RunAddRagNetDelegate(Action<IngestionPipelineBuilder>? configure)
+    {
+        if (configure is null)
+        {
+            return;
+        }
+
+        _chain.BeginDelegatePhase(nameof(RagBuilder.ConfigureIngestionPipeline));
+        try
+        {
+            configure(this);
+        }
+        finally
+        {
+            _chain.EndDelegatePhase();
         }
     }
 
@@ -187,20 +225,23 @@ public sealed class IngestionPipelineBuilder
 
     public Pipeline<IngestionContext, IngestionResult> Build(IServiceProvider sp)
     {
-        RunHooks();
-        _chain.LogWarnings(sp, typeof(IngestionPipelineBuilder));
-        var types = _chain.Types;
-        Func<IngestionContext, CancellationToken, ValueTask<IngestionResult>> chain =
-            static (ctx, _) => ValueTask.FromResult(
-                new IngestionResult { DocumentId = ctx.Metadata.DocumentId, ChunksStored = 0 });
-
-        for (var i = types.Count - 1; i >= 0; i--)
+        lock (_hooksLock)
         {
-            var behavior = (IIngestionBehavior)sp.GetRequiredService(types[i]);
-            var next = chain;
-            chain = (ctx, ct) => behavior.HandleAsync(ctx, ct, next);
-        }
+            RunHooks();
+            _chain.LogWarnings(sp, typeof(IngestionPipelineBuilder));
+            var types = _chain.Types;
+            Func<IngestionContext, CancellationToken, ValueTask<IngestionResult>> chain =
+                static (ctx, _) => ValueTask.FromResult(
+                    new IngestionResult { DocumentId = ctx.Metadata.DocumentId, ChunksStored = 0 });
 
-        return new Pipeline<IngestionContext, IngestionResult>(chain);
+            for (var i = types.Count - 1; i >= 0; i--)
+            {
+                var behavior = (IIngestionBehavior)sp.GetRequiredService(types[i]);
+                var next = chain;
+                chain = (ctx, ct) => behavior.HandleAsync(ctx, ct, next);
+            }
+
+            return new Pipeline<IngestionContext, IngestionResult>(chain);
+        }
     }
 }

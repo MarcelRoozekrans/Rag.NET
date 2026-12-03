@@ -41,12 +41,12 @@ public static class ServiceCollectionExtensions
         // enabled nothing — issue #191. Build runs lazily on first resolution, so a Use* method
         // running later in configure still changes what the container composes.
         var ingestionBuilder = new IngestionPipelineBuilder();
-        ingestion?.Invoke(ingestionBuilder);
+        ingestionBuilder.RunAddRagNetDelegate(ingestion);
         services.AddSingleton(ingestionBuilder);
         services.AddSingleton(sp => ingestionBuilder.Build(sp));
 
         var retrievalBuilder = new RetrievalPipelineBuilder();
-        retrieval?.Invoke(retrievalBuilder);
+        retrievalBuilder.RunAddRagNetDelegate(retrieval);
         services.AddSingleton(retrievalBuilder);
         services.AddSingleton(sp => retrievalBuilder.Build(sp));
 

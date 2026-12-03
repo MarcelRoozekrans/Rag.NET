@@ -19,7 +19,7 @@ logs a warning or carries `[Obsolete]`, and the docs name the 4.0 behaviour.
 |------|------------------------|-----------------|
 | #1102 delegate order | `RagBuilder.ConfigureIngestionPipeline` and `ConfigureRetrievalPipeline`, run last | `AddRagNet`'s `ingestion:` and `retrieval:` delegates run last too |
 | #1102 strict anchors | A missing anchor, or `after:` and `before:` together, logs a warning on the first build | `Add`, `Move` and `Replace` throw `InvalidOperationException`, or `ArgumentException` for both anchors |
-| #1102 moving a placed behaviour | `Move<T>(after:, before:)` | `Add` of a behaviour already placed elsewhere throws and names `Move` |
+| #1102 moving a placed behaviour | `Move<T>(after:, before:)`; a `Use*` call's `Add` of a behaviour the `ingestion:` or `retrieval:` delegate placed logs a warning naming `Move` | `Add` of a behaviour already placed elsewhere throws and names `Move` |
 | #1068 deny-by-default | The opt-in for RBAC and the trust-level guard, with the startup count | Untagged chunks are denied by default; the option opts out |
 | Obsolete forwarders | Already `[Obsolete]` | Delete `SettlePolicy.For` and the one-argument `GraphChunkRoutingBehavior` constructor |
 | #1082 compatibility files | None | Delete `CompatibilitySuppressions.1.x.xml` in `Rag.NET.Api` and `Rag.NET.Api.Grpc`, and `2.x` in `Rag.NET.GraphRag`, once `pack-validate` warns about them |
@@ -42,15 +42,19 @@ with an anchor that is missing appends innermost, `Replace` of a missing type do
 - **`RagBuilder.ConfigureIngestionPipeline(Action<IngestionPipelineBuilder>)`** and
   **`ConfigureRetrievalPipeline(Action<RetrievalPipelineBuilder>)`**. `AddRagNet` runs them after
   `configure` and after the `Wire*` steps, in the order they were registered. They see the final
-  chain.
+  chain. `Build` runs a hook registered later, under the lock it composes under, so no build
+  composes while a hook runs. A hook that throws fails every later build with its exception.
 - **`Move<T>(after:, before:)`** places a behaviour that is already in the chain. A behaviour not
   in the chain is inserted, as `Add` would. This is how a host overrides a `Use*` default from a
   hook; `Add` stays idempotent, so it cannot.
 - **`TryAdd<T>(after:, before:)`** and **`TryReplace<TOld, TNew>()`** do nothing when the anchor
   or the old type is missing. They are for an anchor the caller knows may be absent, and do not
   warn about one. `TryAdd` without an anchor behaves as `Add`.
-- **Warnings.** `Add`, `Move` and `Replace` record a missing anchor, a missing replaced type and
-  `after:` with `before:`. `Build` logs each one once through the container's `ILoggerFactory`,
+- **Warnings.** `Add` of a behaviour not yet in the chain and `Move` record a missing anchor;
+  `Add` of a behaviour already in the chain returns before it looks at the anchor. `Replace`
+  records a missing replaced type, and every method records `after:` with `before:`. A `Use*`
+  call's `Add` of a behaviour that `AddRagNet`'s delegate placed is recorded too: that is the
+  override the guides taught, and the one 4.0 turns into a throw. `Build` logs each one once through the container's `ILoggerFactory`,
   naming the behaviour, the anchor and the 4.0 behaviour. The chain is built as today.
 - **Docs.** `docs/guide/architecture.md` shows the full default chains, outermost first, as
   `GetBehaviorTypes()` returns them; today it misses seven behaviours and calls behaviours optional

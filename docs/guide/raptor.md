@@ -181,11 +181,10 @@ From 4.0 those delegates run after `configure`, and this form stops overriding `
 ```csharp
 services.AddRagNet(rag => rag
     .UseRaptor(leafStorePath: "raptor-leaves.db")
-    .ConfigureIngestionPipeline(p => p.Move<RaptorIngestionBehavior>(after: typeof(SparseEmbeddingBehavior)))
-    .ConfigureRetrievalPipeline(p => p.Move<RaptorRetrievalBehavior>(before: typeof(VectorStoreBehavior))));
+    .ConfigureRetrievalPipeline(p => p.Move<RaptorRetrievalBehavior>(after: typeof(RerankingBehavior))));
 ```
 
-`Move` places a behaviour that is already in the chain; `Add` would keep the first position. See [Changing the chain](architecture.md#changing-the-chain) for `Replace`, `TryAdd` and the warnings a missing anchor logs.
+`Move` places a behaviour that is already in the chain; `Add` would keep the first position. Keep `RaptorRetrievalBehavior` outside `EnsembleBehavior`, which answers hybrid queries without calling the behaviours inside it. Keep `RaptorIngestionBehavior` between `EmbeddingBehavior` and `SparseEmbeddingBehavior`: the summaries it adds need their dense vectors, and `StorageBehavior` stores no sparse vectors for a document whose sparse and dense counts differ. See [Changing the chain](architecture.md#changing-the-chain) for `Replace`, `TryAdd` and the warnings a missing anchor logs.
 
 `UseRaptor` throws `InvalidOperationException` if it is called on a `RagBuilder` that did not come from `AddRagNet`, since there is no pipeline to place anything in. It no longer returns quietly having enabled nothing.
 

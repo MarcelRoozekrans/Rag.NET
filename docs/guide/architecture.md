@@ -263,10 +263,13 @@ Every behavior in both default chains is always listed. One whose service is not
 `AddRagNet`'s `ingestion:` and `retrieval:` delegates run **before** `configure`, so they cannot see a behavior a `Use*` call places. To change the final chain, register a hook in `configure`. Hooks run after every `Use*` call and in the order they were registered:
 
 ```csharp
+// The builder resolves every behavior in the chain by its concrete type, so register a
+// replacement before placing it.
+services.AddSingleton<MyRaptorBehavior>();
 services.AddRagNet(rag => rag
     .UseRaptor(leafStorePath: "raptor-leaves.db")
     .ConfigureIngestionPipeline(p => p.Replace<RaptorIngestionBehavior, MyRaptorBehavior>())
-    .ConfigureRetrievalPipeline(p => p.Move<RaptorRetrievalBehavior>(before: typeof(VectorStoreBehavior))));
+    .ConfigureRetrievalPipeline(p => p.Move<RaptorRetrievalBehavior>(after: typeof(RerankingBehavior))));
 
 public sealed class MyRaptorBehavior : IIngestionBehavior
 {
@@ -286,7 +289,17 @@ public sealed class MyRaptorBehavior : IIngestionBehavior
 | `TryAdd<T>(...)`, `TryReplace<TOld, TNew>()` | The same, for an anchor or a type that may be absent: nothing happens when it is. |
 | `AddFirst<T>()` | Retrieval only: inserts `T` outermost. |
 
-An anchor that is not in the chain, a `Replace` of a type that is not there, and `after:` given together with `before:` are each logged as a warning when the pipeline is first built. The chain is built as before: the behavior is placed innermost, nothing is replaced, or only `after:` is used. From 4.0 each of these throws, and the `ingestion:` and `retrieval:` delegates run at the same point as the hooks. See [issue #1157](https://github.com/MarcelRoozekrans/Rag.NET/issues/1157).
+Keep a behavior that searches outside `EnsembleBehavior`: with hybrid search on, `EnsembleBehavior` answers the query itself and never calls the behaviors inside it. Keep a behavior that adds chunks at ingestion, such as `RaptorIngestionBehavior`, before `SparseEmbeddingBehavior`, so its chunks get sparse vectors too.
+
+Each of these is logged as a warning when the pipeline is first built, and the chain is built as it always was:
+
+- `Add` of a behavior not yet in the chain, with an anchor that is not there: the behavior is placed innermost. `Add` of a behavior already in the chain returns before it looks at the anchor.
+- `Move` with an anchor that is not there: a behavior already in the chain stays where it is, and one that is not is placed innermost.
+- `Replace` of a type that is not in the chain: nothing is replaced.
+- `after:` given together with `before:`: only `after:` is used.
+- A `Use*` call's `Add` of a behavior that an `ingestion:` or `retrieval:` delegate already placed: the delegate's position is kept.
+
+From 4.0 each of these throws, and the `ingestion:` and `retrieval:` delegates run at the same point as the hooks. See [issue #1157](https://github.com/MarcelRoozekrans/Rag.NET/issues/1157).
 
 Behaviors catch non-cancellation exceptions and fall back gracefully. `RetrievalOptions` is a `sealed record` so behaviors can use `with` expressions to modify options (e.g., over-fetch `TopK`) without mutating the caller's instance.
 

@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using Microsoft.Extensions.DependencyInjection;
 using Rag.NET.Models;
 using Rag.NET.Pipeline;
@@ -98,8 +99,9 @@ public sealed class RetrievalPipelineBuilder
     /// How a host overrides the position a <c>Use*</c> call chose, from
     /// <see cref="RagBuilder.ConfigureRetrievalPipeline"/>: <see cref="Add{T}"/> is idempotent and
     /// keeps the first position. A behaviour not yet in the chain is inserted as
-    /// <see cref="Add{T}"/> would. When the anchor is missing, the behaviour stays where it is and a
-    /// warning is logged on the first build; from 4.0 that throws.
+    /// <see cref="Add{T}"/> would. When the anchor is missing, a behaviour already in the chain
+    /// stays where it is and one that is not is placed innermost; either way a warning is logged on
+    /// the first build, and from 4.0 it throws.
     /// </remarks>
     public RetrievalPipelineBuilder Move<T>(Type? after = null, Type? before = null)
         where T : IRetrievalBehavior
@@ -166,6 +168,7 @@ public sealed class RetrievalPipelineBuilder
 
     private readonly Queue<Action<RetrievalPipelineBuilder>> _hooks = new();
     private readonly Lock _hooksLock = new();
+    private ExceptionDispatchInfo? _hookFailure;
 
     /// <summary>Queues a hook from <see cref="RagBuilder.ConfigureRetrievalPipeline"/>.</summary>
     /// <param name="hook">The hook to run once the chain is final.</param>
@@ -181,24 +184,59 @@ public sealed class RetrievalPipelineBuilder
     /// Runs every queued hook once, in the order they were queued.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// <c>AddRagNet</c> calls this after <c>configure</c> and its <c>Wire*</c> steps, so the hooks
     /// see the chain every <c>Use*</c> call placed. <see cref="Build"/> calls it again for a hook
     /// registered after <c>AddRagNet</c> returned, so none is lost.
+    /// </para>
+    /// <para>
+    /// The whole drain holds the lock, and <see cref="Build"/> holds it across composition too, so
+    /// no build composes the chain while another caller's hook is still changing it. The lock is
+    /// re-entrant, so a hook may register another hook. A hook that throws leaves the chain half
+    /// changed; its exception is kept and thrown by every later call, so no later build returns that
+    /// chain.
+    /// </para>
     /// </remarks>
     internal void RunHooks()
     {
-        while (true)
+        lock (_hooksLock)
         {
-            Action<RetrievalPipelineBuilder> hook;
-            lock (_hooksLock)
+            _hookFailure?.Throw();
+            while (_hooks.TryDequeue(out var hook))
             {
-                if (!_hooks.TryDequeue(out hook!))
+                try
                 {
-                    return;
+                    hook(this);
+                }
+                catch (Exception ex)
+                {
+                    _hookFailure = ExceptionDispatchInfo.Capture(ex);
+                    throw;
                 }
             }
+        }
+    }
 
-            hook(this);
+    /// <summary>
+    /// Brackets <c>AddRagNet</c>'s delegate, so a later <c>Add</c> of a behaviour it placed is
+    /// reported: from 4.0 the delegate runs last and that <c>Add</c> throws.
+    /// </summary>
+    /// <param name="configure">The delegate passed to <c>AddRagNet</c>, or <see langword="null"/>.</param>
+    internal void RunAddRagNetDelegate(Action<RetrievalPipelineBuilder>? configure)
+    {
+        if (configure is null)
+        {
+            return;
+        }
+
+        _chain.BeginDelegatePhase(nameof(RagBuilder.ConfigureRetrievalPipeline));
+        try
+        {
+            configure(this);
+        }
+        finally
+        {
+            _chain.EndDelegatePhase();
         }
     }
 
@@ -220,19 +258,22 @@ public sealed class RetrievalPipelineBuilder
 
     public Pipeline<RetrievalContext, IReadOnlyList<SearchResult>> Build(IServiceProvider sp)
     {
-        RunHooks();
-        _chain.LogWarnings(sp, typeof(RetrievalPipelineBuilder));
-        var types = _chain.Types;
-        Func<RetrievalContext, CancellationToken, ValueTask<IReadOnlyList<SearchResult>>> chain =
-            static (_, _) => ValueTask.FromResult<IReadOnlyList<SearchResult>>([]);
-
-        for (var i = types.Count - 1; i >= 0; i--)
+        lock (_hooksLock)
         {
-            var behavior = (IRetrievalBehavior)sp.GetRequiredService(types[i]);
-            var next = chain;
-            chain = (ctx, ct) => behavior.HandleAsync(ctx, ct, next);
-        }
+            RunHooks();
+            _chain.LogWarnings(sp, typeof(RetrievalPipelineBuilder));
+            var types = _chain.Types;
+            Func<RetrievalContext, CancellationToken, ValueTask<IReadOnlyList<SearchResult>>> chain =
+                static (_, _) => ValueTask.FromResult<IReadOnlyList<SearchResult>>([]);
 
-        return new Pipeline<RetrievalContext, IReadOnlyList<SearchResult>>(chain);
+            for (var i = types.Count - 1; i >= 0; i--)
+            {
+                var behavior = (IRetrievalBehavior)sp.GetRequiredService(types[i]);
+                var next = chain;
+                chain = (ctx, ct) => behavior.HandleAsync(ctx, ct, next);
+            }
+
+            return new Pipeline<RetrievalContext, IReadOnlyList<SearchResult>>(chain);
+        }
     }
 }

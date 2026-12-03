@@ -26,18 +26,49 @@ internal sealed class BehaviorChain(string pipelineName, IEnumerable<Type> defau
     private readonly List<Type> _types = [.. defaults];
     private readonly List<string> _warnings = [];
     private readonly Lock _warningsLock = new();
+    private readonly HashSet<Type> _placedByDelegate = [];
+    private bool _inDelegatePhase;
 
     public IReadOnlyList<Type> Types => _types.AsReadOnly();
+
+    /// <summary>
+    /// Marks the behaviours placed from here to <see cref="EndDelegatePhase"/> as placed by
+    /// <c>AddRagNet</c>'s <c>ingestion:</c> or <c>retrieval:</c> delegate.
+    /// </summary>
+    /// <remarks>
+    /// The guides taught that a delegate's <c>Add</c> overrides a <c>Use*</c> default because the
+    /// delegate runs first and <c>Add</c> keeps the first position. From 4.0 the delegate runs last
+    /// and such an <c>Add</c> throws, so <see cref="Add"/> warns when a later call meets a
+    /// behaviour a delegate placed.
+    /// </remarks>
+    public void BeginDelegatePhase(string pipelineMethod)
+    {
+        _inDelegatePhase = true;
+        _delegatePipelineMethod = pipelineMethod;
+    }
+
+    /// <summary>Ends the phase <see cref="BeginDelegatePhase"/> started.</summary>
+    public void EndDelegatePhase() => _inDelegatePhase = false;
+
+    private string _delegatePipelineMethod = string.Empty;
 
     public void Add(Type behavior, Type? after, Type? before, string addMethod)
     {
         WarnOnBothAnchors(behavior, after, before, addMethod);
         if (_types.Contains(behavior))
         {
+            if (!_inDelegatePhase && _placedByDelegate.Remove(behavior))
+            {
+                Warn($"{addMethod}<{behavior.Name}>: {behavior.Name} was already placed by AddRagNet's " +
+                     $"delegate for the {pipelineName}, which keeps that position over this call's. From " +
+                     "4.0 that delegate runs last and an Add of a behaviour placed elsewhere throws; place it " +
+                     $"with Move inside {_delegatePipelineMethod} instead.");
+            }
+
             return;
         }
 
-        _types.Insert(InsertionIndex(behavior, after, before, addMethod, warn: true), behavior);
+        Insert(InsertionIndex(behavior, after, before, addMethod, warn: true), behavior);
     }
 
     public void TryAdd(Type behavior, Type? after, Type? before)
@@ -48,7 +79,7 @@ internal sealed class BehaviorChain(string pipelineName, IEnumerable<Type> defau
             return;
         }
 
-        _types.Insert(InsertionIndex(behavior, after, before, "TryAdd", warn: false), behavior);
+        Insert(InsertionIndex(behavior, after, before, "TryAdd", warn: false), behavior);
     }
 
     public void Move(Type behavior, Type? after, Type? before)
@@ -74,7 +105,7 @@ internal sealed class BehaviorChain(string pipelineName, IEnumerable<Type> defau
         }
 
         _ = _types.Remove(behavior);
-        _types.Insert(InsertionIndex(behavior, after, before, "Move", warn: false), behavior);
+        Insert(InsertionIndex(behavior, after, before, "Move", warn: false), behavior);
     }
 
     public void Replace(Type old, Type replacement, bool warn)
@@ -92,7 +123,14 @@ internal sealed class BehaviorChain(string pipelineName, IEnumerable<Type> defau
         }
     }
 
-    public void Insert(int index, Type behavior) => _types.Insert(index, behavior);
+    public void Insert(int index, Type behavior)
+    {
+        _types.Insert(index, behavior);
+        if (_inDelegatePhase)
+        {
+            _ = _placedByDelegate.Add(behavior);
+        }
+    }
 
     public bool Contains(Type behavior) => _types.Contains(behavior);
 

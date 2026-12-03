@@ -106,13 +106,10 @@ From 4.0 those delegates run after `configure`, and this form stops overriding `
 ```csharp
 services.AddRagNet(rag => rag
     .UseGraphRag(graph: store => store.UseSqlite("graphrag.db"))
-    .ConfigureIngestionPipeline(p => p
-        .Move<GraphEntityExtractionBehavior>(after: typeof(SparseEmbeddingBehavior))
-        .Move<CommunityDetectionBehavior>(after: typeof(GraphEntityExtractionBehavior)))
     .ConfigureRetrievalPipeline(p => p.Add<GraphGlobalSearchBehavior>(before: typeof(RerankingBehavior))));
 ```
 
-`Move` places a behavior that is already in the chain; `Add` would keep the first position. Moving `GraphEntityExtractionBehavior` leaves `CommunityDetectionBehavior` where it was, so move both together. `UseGraphRag` does not place `GraphGlobalSearchBehavior`, so `Add` is enough for it. See [Changing the chain](architecture.md#changing-the-chain) for `Replace`, `TryAdd` and the warnings a missing anchor logs.
+`UseGraphRag` does not place `GraphGlobalSearchBehavior`, so `Add` is enough for it. To change a position `UseGraphRag` chose, use `Move`: `Add` keeps the first position. Moving `GraphEntityExtractionBehavior` leaves `CommunityDetectionBehavior` where it was, so move both together. See [Changing the chain](architecture.md#changing-the-chain) for `Replace`, `TryAdd` and the warnings a missing anchor logs.
 
 `UseGraphRag` throws `InvalidOperationException` if it is called on a `RagBuilder` that did not come from `AddRagNet`, since there is no pipeline to place anything in. It no longer returns quietly having enabled nothing.
 

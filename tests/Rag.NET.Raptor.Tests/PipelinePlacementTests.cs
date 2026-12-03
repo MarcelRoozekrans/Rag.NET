@@ -129,13 +129,13 @@ public sealed class PipelinePlacementTests
         services.AddRagNet(rag =>
         {
             rag.UseRaptor(o => o.TreeScope = RaptorTreeScope.PerDocument);
-            rag.ConfigureRetrievalPipeline(p => p.Move<RaptorRetrievalBehavior>(before: typeof(VectorStoreBehavior)));
+            rag.ConfigureRetrievalPipeline(p => p.Move<RaptorRetrievalBehavior>(after: typeof(RerankingBehavior)));
         });
 
         var retrieval = RetrievalChain(services);
 
         Assert.Equal(1, retrieval.Count(t => t == typeof(RaptorRetrievalBehavior)));
-        Assert.Equal(retrieval.IndexOf(typeof(VectorStoreBehavior)) - 1, retrieval.IndexOf(typeof(RaptorRetrievalBehavior)));
+        Assert.Equal(retrieval.IndexOf(typeof(RerankingBehavior)) + 1, retrieval.IndexOf(typeof(RaptorRetrievalBehavior)));
     }
 
     /// <summary>

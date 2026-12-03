@@ -205,6 +205,86 @@ public sealed class PipelineOrderTests
         Assert.Empty(BuildAndCollectWarnings(services.RagRetrievalPipeline("test")));
     }
 
+    /// <summary>
+    /// The form the RAPTOR and GraphRAG guides taught: a delegate places a behaviour, and the
+    /// <c>Use*</c> call's own <c>Add</c> then keeps the delegate's position. From 4.0 the delegate
+    /// runs last and that <c>Add</c> throws, so 3.x says so.
+    /// </summary>
+    [Fact]
+    public void AddOfABehaviourTheDelegatePlaced_LogsAWarningNamingMove()
+    {
+        var services = new ServiceCollection();
+        services.AddRagNet(
+            configure: rag => rag.Services.RagIngestionPipeline("UseSomething").Add<FirstIngestion>(after: typeof(EmbeddingBehavior)),
+            ingestion: p => p.Add<FirstIngestion>(after: typeof(ParseBehavior)));
+
+        var warning = Assert.Single(BuildAndCollectWarnings(services.RagIngestionPipeline("test")));
+
+        Assert.Contains(nameof(FirstIngestion), warning, StringComparison.Ordinal);
+        Assert.Contains("Move", warning, StringComparison.Ordinal);
+        Assert.Contains("ConfigureIngestionPipeline", warning, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AddOfABehaviourAnotherUseCallPlaced_LogsNothing()
+    {
+        var services = new ServiceCollection();
+        services.AddRagNet(rag =>
+        {
+            rag.Services.RagRetrievalPipeline("UseSomething").Add<FirstRetrieval>(before: typeof(RerankingBehavior));
+            rag.Services.RagRetrievalPipeline("UseSomething").Add<FirstRetrieval>(before: typeof(RerankingBehavior));
+        });
+
+        Assert.Empty(BuildAndCollectWarnings(services.RagRetrievalPipeline("test")));
+    }
+
+    [Fact]
+    public void AHookThatThrows_FailsEveryLaterBuildToo()
+    {
+        var services = new ServiceCollection();
+        services.AddRagNet();
+        var builder = services.RagIngestionPipeline("test");
+        new RagBuilder(services).ConfigureIngestionPipeline(p =>
+        {
+            p.Replace<EmbeddingBehavior, FirstIngestion>();
+            throw new InvalidOperationException("hook failed");
+        });
+        using var provider = ProviderWithFakeLogging(out _);
+
+        var first = Assert.Throws<InvalidOperationException>(() => builder.Build(provider));
+        var second = Assert.Throws<InvalidOperationException>(() => builder.Build(provider));
+
+        Assert.Equal("hook failed", first.Message);
+        Assert.Equal("hook failed", second.Message);
+    }
+
+    [Fact]
+    public async Task Build_WaitsForAHookAnotherBuildIsRunning()
+    {
+        var services = new ServiceCollection();
+        services.AddRagNet();
+        var builder = services.RagRetrievalPipeline("test");
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        new RagBuilder(services).ConfigureRetrievalPipeline(p =>
+        {
+            entered.Set();
+            release.Wait(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+            p.Add<FirstRetrieval>(before: typeof(RerankingBehavior));
+        });
+        using var provider = ProviderWithFakeLogging(out _);
+
+        var first = Task.Run(() => builder.Build(provider), TestContext.Current.CancellationToken);
+        Assert.True(entered.Wait(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken));
+        var second = Task.Run(() => builder.Build(provider), TestContext.Current.CancellationToken);
+        var finishedEarly = await Task.WhenAny(second, Task.Delay(TimeSpan.FromMilliseconds(300), TestContext.Current.CancellationToken)) == second;
+        release.Set();
+        await Task.WhenAll(first, second);
+
+        Assert.False(finishedEarly, "A second Build composed the chain while the first was still running a hook.");
+        Assert.Contains(typeof(FirstRetrieval), builder.GetBehaviorTypes());
+    }
+
     // ── Helpers ──────────────────────────────────────────────────────────
 
     private static List<string> BuildAndCollectWarnings(IngestionPipelineBuilder builder)
