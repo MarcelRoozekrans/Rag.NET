@@ -29,14 +29,18 @@ public static class TestChatClientFactory
     // when a model is delisted there is one line to change, and the comment above records what
     // happens when that line is spread around instead.
     //
-    // qwen/qwen3.7-flash, chosen over the several :free vision models on the catalogue on purpose:
-    // probed 2026-08-17, google/gemma-4-31b-it:free answered HTTP 429 "temporarily rate-limited
-    // upstream" on the first call, which is a flaky suite rather than a cheap one. This model read
-    // the fixture correctly for $0.00018 a call, so the free tier buys nothing worth its
-    // unreliability.
+    // The model must have an endpoint with zero data retention: the OpenRouter account excludes every
+    // other endpoint, and a model with none fails with HTTP 404 "ZDR violation", not with a skip.
+    // qwen/qwen3.7-flash, the default until 2026-12-03, has only an Alibaba endpoint, which is not
+    // ZDR, and failed every nightly from 2026-11-27 for that reason. google/gemma-3-12b-it is served
+    // with ZDR; probed 2026-12-03, it read the fixture for $0.00009 a call.
+    //
+    // Not a :free model, on purpose: probed 2026-08-17, google/gemma-4-31b-it:free answered HTTP 429
+    // "temporarily rate-limited upstream" on the first call, which is a flaky suite rather than a
+    // cheap one.
     private static readonly string VisionModel =
         Environment.GetEnvironmentVariable("OPENROUTER_VISION_MODEL")
-        ?? "qwen/qwen3.7-flash";
+        ?? "google/gemma-3-12b-it";
 
     public static bool IsOpenRouterAvailable => !string.IsNullOrEmpty(ApiKey);
 
