@@ -481,7 +481,7 @@ jobs:
             echo "::error::artifacts/packages contains no .nupkg, so the push would rehearse nothing while exiting 0. The pack output directory and this step's glob have drifted apart."
             exit 1
           fi
-          dotnet nuget push "artifacts/packages/*.nupkg" --source "$feed" --skip-duplicate
+          dotnet nuget push "artifacts/packages/*.nupkg" --source "$feed" --skip-duplicate --timeout 1200
           for package in "${packages[@]}"; do
             if [ ! -f "$feed/$(basename "$package")" ]; then
               echo "::error::$(basename "$package") was pushed and did not arrive in the local feed — the push no-opped silently, which is exactly the failure this step exists to surface."
@@ -501,7 +501,7 @@ jobs:
         run: |
           feed="$RUNNER_TEMP/local-feed"
           before=$(find "$feed" -type f | wc -l)
-          dotnet nuget push "artifacts/packages/*.nupkg" --source "$feed" --skip-duplicate
+          dotnet nuget push "artifacts/packages/*.nupkg" --source "$feed" --skip-duplicate --timeout 1200
           after=$(find "$feed" -type f | wc -l)
           if [ "$before" -ne "$after" ]; then
             echo "::error::The duplicate push changed the feed from $before to $after files. A repeated push must be idempotent — if it is not, a 6.3 retry after a partial failure does something other than complete the release."
@@ -640,7 +640,9 @@ jobs:
       # ProducedPackageTests asserts on every shipped assembly. --skip-duplicate is the duplicate
       # policy chosen and rehearsed in pack-validate: nuget.org never forgets a published version,
       # so a push that dies partway must be re-runnable, and without the flag the retry fails on
-      # whatever already arrived.
+      # whatever already arrived. --timeout 1200 because the default gives one package 300 seconds,
+      # and two releases stopped partway on it: 3.0.1 on Rag.NET.Parsers.Pdf, 3.1.1 on
+      # Rag.NET.Mcp.Tool. The rehearsal pushes in pack-validate carry the same flags.
       # Trusted Publishing, not a stored key. NuGet deprecated long-lived API keys in favour of
       # this; the token minted here lasts minutes and cannot be exfiltrated from the repository
       # because it does not exist there. It requires a matching Trusted Publishing policy on
@@ -668,7 +670,8 @@ jobs:
           dotnet nuget push "artifacts/packages/*.nupkg" \
             --source https://api.nuget.org/v3/index.json \
             --api-key "$NUGET_API_KEY" \
-            --skip-duplicate
+            --skip-duplicate \
+            --timeout 1200
 
       # A CycloneDX SBOM of the solution, attached to the release this run was started for. On the
       # release event and on a dispatch against the tag, github.ref_name is that tag, and the
