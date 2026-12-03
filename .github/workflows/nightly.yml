@@ -111,6 +111,10 @@ jobs:
       # second independent reason this is not on every push.
       - name: Test (LLM tier)
         continue-on-error: true
+        # Bounds every container wait that sets no timeout of its own; the default is one hour.
+        # The model pulls run after the container is ready, so they are outside this bound. #1128.
+        env:
+          TESTCONTAINERS_WAIT_STRATEGY_TIMEOUT: "00:03:00"
         run: |
           projects=$(grep -l '<RequiresLlm>true</RequiresLlm>' tests/*/*.csproj)
           failed=""
