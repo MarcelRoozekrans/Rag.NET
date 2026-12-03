@@ -317,28 +317,32 @@ public sealed class SitemapScopeTests
             responses["https://example.com/" + path] = "<html></html>";
         }
 
+        var handler = new FakeHttpMessageHandler(responses);
         var sut = new SitemapDataProvider(
             SitemapUrl,
-            new HttpClient(new FakeHttpMessageHandler(responses)),
+            new HttpClient(handler),
             new SitemapOptions { MinimumRequestInterval = interval, RespectRobotsTxt = false });
 
-        // The stopwatch starts before the sitemap fetch, because that fetch is what the first page
-        // fetch waits an interval after. Started after it, any setup slower than one interval
-        // already covers the first wait, and a slow runner measured two intervals, not three.
-        var stopwatch = Stopwatch.StartNew();
         var entries = await sut.GetFilesAsync(TestContext.Current.CancellationToken)
             .ToListAsync(TestContext.Current.CancellationToken);
-
         for (var i = 0; i < 3; i++)
         {
             await using var _ = await entries[i].Value.OpenContentAsync(TestContext.Current.CancellationToken);
         }
 
-        // Three page fetches after the sitemap fetch: each waits a full interval. A lower bound
-        // only, so a slow machine cannot fail it.
-        Assert.True(
-            stopwatch.Elapsed >= interval * 3 - TimeSpan.FromMilliseconds(15),
-            $"Three fetches took {stopwatch.Elapsed.TotalMilliseconds} ms; expected at least {interval.TotalMilliseconds * 3} ms.");
+        // The sitemap fetch, then three page fetches, each a full interval after the one before.
+        // Every gap is checked on its own: a total over all of them once measured from after the
+        // sitemap fetch, so slow setup covered the first wait, and measured from before it, slow
+        // setup could cover a wait that never happened. A lower bound only, so a slow machine
+        // cannot fail it.
+        Assert.Equal(4, handler.RequestTimestamps.Count);
+        for (var i = 1; i < handler.RequestTimestamps.Count; i++)
+        {
+            var gap = Stopwatch.GetElapsedTime(handler.RequestTimestamps[i - 1], handler.RequestTimestamps[i]);
+            Assert.True(
+                gap >= interval - TimeSpan.FromMilliseconds(15),
+                $"Request {i + 1} came {gap.TotalMilliseconds} ms after request {i}; expected at least {interval.TotalMilliseconds} ms.");
+        }
     }
 
     /// <remarks>#927: the Crawl-delay of the page host's robots.txt raises the interval. The
