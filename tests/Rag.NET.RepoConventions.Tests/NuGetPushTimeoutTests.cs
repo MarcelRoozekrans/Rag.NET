@@ -25,9 +25,7 @@ public sealed class NuGetPushTimeoutTests
     [Fact]
     public void EveryPushWaitsLongEnoughForTheLargestPackage()
     {
-        var commands = TestProject.ReadWorkflowCommands(TestProject.WorkflowPath("ci.yml"));
-
-        var pushes = commands.Split(Push, StringSplitOptions.None).Skip(1).ToList();
+        var pushes = PushCommands(File.ReadLines(TestProject.WorkflowPath("ci.yml")));
 
         Assert.True(
             pushes.Count >= 3,
@@ -35,10 +33,60 @@ public sealed class NuGetPushTimeoutTests
             "and the nuget.org push. Either the workflow changed shape or this test is stale.");
         foreach (var push in pushes)
         {
-            // The flags of one push end where the next shell statement starts.
-            var flags = push.Split([" if ", " for ", " after=", " echo "], StringSplitOptions.None)[0];
-            Assert.Contains("--skip-duplicate", flags, StringComparison.Ordinal);
-            Assert.Contains("--timeout 1200", flags, StringComparison.Ordinal);
+            Assert.Contains("--skip-duplicate", push, StringComparison.Ordinal);
+            Assert.Contains("--timeout 1200", push, StringComparison.Ordinal);
         }
+    }
+
+    [Fact]
+    public void AFlagInALaterStepDoesNotCountForThePushBeforeIt()
+    {
+        string[] workflow =
+        [
+            "        run: |",
+            "          dotnet nuget push \"artifacts/packages/*.nupkg\" \\",
+            "            --source https://api.nuget.org/v3/index.json \\",
+            "            --skip-duplicate",
+            "      - name: Later step",
+            "        run: printf '%s\\n' '--timeout 1200'",
+        ];
+
+        var push = Assert.Single(PushCommands(workflow));
+
+        Assert.DoesNotContain("--timeout", push, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Returns each <c>dotnet nuget push</c> of <c>artifacts/packages</c> as one command: its line
+    /// joined with the lines a trailing backslash continues it onto, and nothing after.
+    /// </summary>
+    internal static List<string> PushCommands(IEnumerable<string> workflowLines)
+    {
+        var pushes = new List<string>();
+        List<string>? current = null;
+
+        foreach (var line in workflowLines.Select(line => line.Trim()))
+        {
+            if (current is null && !line.StartsWith(Push, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            current ??= [];
+            var continues = line.EndsWith('\\');
+            current.Add((continues ? line[..^1] : line).Trim());
+            if (!continues)
+            {
+                pushes.Add(string.Join(' ', current));
+                current = null;
+            }
+        }
+
+        if (current is not null)
+        {
+            pushes.Add(string.Join(' ', current));
+        }
+
+        return pushes;
     }
 }
