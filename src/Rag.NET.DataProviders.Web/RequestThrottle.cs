@@ -20,6 +20,12 @@ internal sealed class RequestThrottle
     public RequestThrottle(TimeSpan interval) => _intervalTicks = interval.Ticks;
 
     /// <summary>
+    /// Called with each start's timestamp as it is recorded, for tests: the spacing this throttle
+    /// guarantees is between these starts, not between the moments the requests reach a server.
+    /// </summary>
+    internal Action<long>? Claimed { get; set; }
+
+    /// <summary>
     /// Raises the interval to <paramref name="interval"/> when that is longer; never lowers it.
     /// A site's <c>Crawl-delay</c> comes through here (#927).
     /// </summary>
@@ -62,6 +68,7 @@ internal sealed class RequestThrottle
 
             _lastStartTimestamp = TimeProvider.System.GetTimestamp();
             _hasStarted = true;
+            Claimed?.Invoke(_lastStartTimestamp);
         }
         finally
         {
