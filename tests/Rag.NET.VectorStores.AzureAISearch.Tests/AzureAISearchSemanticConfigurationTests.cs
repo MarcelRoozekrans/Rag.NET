@@ -30,7 +30,7 @@ public class AzureAISearchSemanticConfigurationTests : IAsyncLifetime
 
     public async ValueTask InitializeAsync()
     {
-        await _simulator.StartAsync(TestContext.Current.CancellationToken);
+        await SimulatorStart.StartAsync(_simulator, TestContext.Current.CancellationToken);
         var httpsPort = _simulator.GetMappedPublicPort(8443);
 
         var httpHandler = new HttpClientHandler
