@@ -322,10 +322,13 @@ public sealed class SitemapScopeTests
             new HttpClient(new FakeHttpMessageHandler(responses)),
             new SitemapOptions { MinimumRequestInterval = interval, RespectRobotsTxt = false });
 
+        // The stopwatch starts before the sitemap fetch, because that fetch is what the first page
+        // fetch waits an interval after. Started after it, any setup slower than one interval
+        // already covers the first wait, and a slow runner measured two intervals, not three.
+        var stopwatch = Stopwatch.StartNew();
         var entries = await sut.GetFilesAsync(TestContext.Current.CancellationToken)
             .ToListAsync(TestContext.Current.CancellationToken);
 
-        var stopwatch = Stopwatch.StartNew();
         for (var i = 0; i < 3; i++)
         {
             await using var _ = await entries[i].Value.OpenContentAsync(TestContext.Current.CancellationToken);
