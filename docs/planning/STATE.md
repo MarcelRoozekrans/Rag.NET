@@ -1,14 +1,11 @@
-**Last updated:** 2026-12-03. **Next:** merge **#1155** once CodeRabbit approves its head and CI
-is green; then **#1128** when the simulator stalls again. Nothing else is open from this session.
+**Last updated:** 2026-12-03. **Next:** **#1128** when the simulator stalls again, and check that
+the next scheduled nightly is green. Nothing else is open from this session.
 
 **Where we are.** 3.1.0 and 3.1.1 are released. 3.1.1 carries #1150, which closed #1138. Its
 `publish-nuget` stopped after 69 of 74 packages on the 300-second push timeout; the operator
-approved one re-run of that job, which pushed the other 5. #1155 raises the push timeout so it does
-not happen again.
-
-**#1155, open.** `ci: give each nuget.org push 20 minutes`. `--timeout 1200` on the nuget.org push
-and on both rehearsal pushes in `pack-validate`, pinned by `NuGetPushTimeoutTests`, explained in
-`docs/reference/ci.md`. CI green; waiting on its first CodeRabbit review. The operator asked for it.
+approved one re-run of that job, which pushed the other 5. #1155, merged, raises the push timeout
+to 20 minutes so it does not happen again. As a `ci:` commit it opens no release; the next
+release's publish is the first to use it.
 
 **#1128, open.** The Azure AI Search simulator sometimes runs without ever logging `Now listening
 on:`. #1151 bounded every container wait at three minutes, switched the Docker tier to heap dumps,
@@ -42,6 +39,10 @@ approves the head and CI is green. A design choice goes to the operator with Ask
 - **#1154** merged as 9e3de84c: `SitemapScopeTests.MinimumRequestInterval_SpacesOutPageFetches`
   raced on a slow Windows runner. The operator chose an internal timing seam: `RequestThrottle`
   reports each start through an internal `Claimed` callback, and the test checks every gap there.
+- **#1155** merged as 18a1a5d9: every `dotnet nuget push` in `ci.yml` passes `--timeout 1200`,
+  pinned by `NuGetPushTimeoutTests`. One CodeRabbit round: the guard read the flags of the last
+  push up to the end of the file, so a later step could satisfy it; it now reads each push as its
+  own command.
 - The operator merged release PRs #1145, 3.1.0, and #1152, 3.1.1.
 - CodeRabbit's incremental reviews are off; every push needs one `@coderabbitai review`, and its
   limit is one review an hour. A branch update after another merge also needs a new approval of
