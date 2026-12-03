@@ -924,6 +924,12 @@ a published version, so a push that dies partway through 74 packages must be re-
 without the flag the retry fails on the first package that already arrived. Idempotent is the
 only retry-safe shape against an append-only feed.
 
+`--timeout 1200` gives each package 20 minutes instead of the default 300 seconds. Two releases
+stopped partway on the default: 3.0.1 on `Rag.NET.Parsers.Pdf` after 57 of 74 packages, and
+3.1.1 on `Rag.NET.Mcp.Tool` after 69. Both needed a re-run of `publish-nuget` to push the rest.
+The rehearsal pushes in `pack-validate` carry the same flags, and `NuGetPushTimeoutTests` pins
+them.
+
 ### The API compatibility check
 
 Rag.NET publishes its packages under semver, and release-please picks the bump from commit
