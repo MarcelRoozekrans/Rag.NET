@@ -134,14 +134,15 @@ public sealed class IngestionPipelineBuilder
     }
 
     private readonly Queue<Action<IngestionPipelineBuilder>> _hooks = new();
-    private readonly Lock _hooksLock = new();
+    private readonly Lock _queueLock = new();
+    private readonly Lock _buildGate = new();
     private ExceptionDispatchInfo? _hookFailure;
 
     /// <summary>Queues a hook from <see cref="RagBuilder.ConfigureIngestionPipeline"/>.</summary>
     /// <param name="hook">The hook to run once the chain is final.</param>
     internal void AddHook(Action<IngestionPipelineBuilder> hook)
     {
-        lock (_hooksLock)
+        lock (_queueLock)
         {
             _hooks.Enqueue(hook);
         }
@@ -157,19 +158,21 @@ public sealed class IngestionPipelineBuilder
     /// registered after <c>AddRagNet</c> returned, so none is lost.
     /// </para>
     /// <para>
-    /// The whole drain holds the lock, and <see cref="Build"/> holds it across composition too, so
-    /// no build composes the chain while another caller's hook is still changing it. The lock is
-    /// re-entrant, so a hook may register another hook. A hook that throws leaves the chain half
+    /// Two locks. The build gate is held across the whole drain, and <see cref="Build"/> holds it
+    /// across composition too, so no build composes the chain while another caller's hook is still
+    /// changing it; it is re-entrant, so a hook may build or register on its own builder. The queue
+    /// lock guards only the queue and is never held while a hook runs, so a hook that registers on
+    /// the other builder cannot deadlock against a concurrent build of that builder. A hook that throws leaves the chain half
     /// changed; its exception is kept and thrown by every later call, so no later build returns that
     /// chain.
     /// </para>
     /// </remarks>
     internal void RunHooks()
     {
-        lock (_hooksLock)
+        lock (_buildGate)
         {
             _hookFailure?.Throw();
-            while (_hooks.TryDequeue(out var hook))
+            while (TryDequeueHook(out var hook))
             {
                 try
                 {
@@ -181,6 +184,14 @@ public sealed class IngestionPipelineBuilder
                     throw;
                 }
             }
+        }
+    }
+
+    private bool TryDequeueHook(out Action<IngestionPipelineBuilder> hook)
+    {
+        lock (_queueLock)
+        {
+            return _hooks.TryDequeue(out hook!);
         }
     }
 
@@ -225,7 +236,7 @@ public sealed class IngestionPipelineBuilder
 
     public Pipeline<IngestionContext, IngestionResult> Build(IServiceProvider sp)
     {
-        lock (_hooksLock)
+        lock (_buildGate)
         {
             RunHooks();
             _chain.LogWarnings(sp, typeof(IngestionPipelineBuilder));

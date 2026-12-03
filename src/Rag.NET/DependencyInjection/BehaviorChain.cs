@@ -84,12 +84,14 @@ internal sealed class BehaviorChain(string pipelineName, IEnumerable<Type> defau
 
     public void Move(Type behavior, Type? after, Type? before)
     {
-        WarnOnBothAnchors(behavior, after, before, "Move");
         if (!_types.Contains(behavior))
         {
+            // Add records the double-anchor warning itself, so it is not recorded here too.
             Add(behavior, after, before, "Move");
             return;
         }
+
+        WarnOnBothAnchors(behavior, after, before, "Move");
 
         var anchor = after ?? before;
         if (anchor is null || anchor == behavior)

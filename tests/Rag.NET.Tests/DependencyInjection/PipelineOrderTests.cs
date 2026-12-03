@@ -285,6 +285,52 @@ public sealed class PipelineOrderTests
         Assert.Contains(typeof(FirstRetrieval), builder.GetBehaviorTypes());
     }
 
+    [Fact]
+    public void Move_WithBothAnchors_OfABehaviourNotInTheChain_LogsOneWarning()
+    {
+        var builder = new RetrievalPipelineBuilder()
+            .Move<FirstRetrieval>(after: typeof(MmrBehavior), before: typeof(RerankingBehavior));
+
+        Assert.Single(BuildAndCollectWarnings(builder));
+    }
+
+    /// <summary>
+    /// A hook on one builder that registers a hook on the other must not wait for a lock a
+    /// concurrent build of that other builder holds while it runs its own hook.
+    /// </summary>
+    [Fact]
+    public async Task HooksThatRegisterOnTheOtherBuilder_DoNotDeadlockConcurrentBuilds()
+    {
+        var services = new ServiceCollection();
+        services.AddRagNet();
+        var rag = new RagBuilder(services);
+        var ingestion = services.RagIngestionPipeline("test");
+        var retrieval = services.RagRetrievalPipeline("test");
+        using var ingestionHookRunning = new ManualResetEventSlim();
+        using var retrievalHookRunning = new ManualResetEventSlim();
+        var ct = TestContext.Current.CancellationToken;
+        rag.ConfigureIngestionPipeline(_ =>
+        {
+            ingestionHookRunning.Set();
+            retrievalHookRunning.Wait(TimeSpan.FromSeconds(10), ct);
+            rag.ConfigureRetrievalPipeline(static _ => { });
+        });
+        rag.ConfigureRetrievalPipeline(_ =>
+        {
+            retrievalHookRunning.Set();
+            ingestionHookRunning.Wait(TimeSpan.FromSeconds(10), ct);
+            rag.ConfigureIngestionPipeline(static _ => { });
+        });
+        using var provider = ProviderWithFakeLogging(out _);
+
+        var builds = Task.WhenAll(
+            Task.Run(() => ingestion.Build(provider), ct),
+            Task.Run(() => retrieval.Build(provider), ct));
+        var finished = await Task.WhenAny(builds, Task.Delay(TimeSpan.FromSeconds(20), ct)) == builds;
+
+        Assert.True(finished, "Two builds whose hooks register on each other's builder deadlocked.");
+    }
+
     // ── Helpers ──────────────────────────────────────────────────────────
 
     private static List<string> BuildAndCollectWarnings(IngestionPipelineBuilder builder)
