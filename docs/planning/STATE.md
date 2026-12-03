@@ -1,21 +1,35 @@
-**Last updated:** 2026-12-03. **Next:** **#1138**, a fresh branch from main. Also open: **#1128**.
+**Last updated:** 2026-12-03. **Next:** merge **#1158** once CodeRabbit approves its head and CI
+is green; then the next 3.x step toward **4.0.0**, #1157. Also open: **#1128** when the simulator
+stalls again, and check that the next scheduled nightly is green.
 
-**Where we are.** #1113 and #1114 are closed and merged: #1141, #1143, #1144, #1146 and #1148.
-Release PR **#1145** (3.1.0, with a feat from #1148) is open and is the operator's call; never
-merge it. 3.0.3 is released.
+**4.0.0, planned.** The operator chose on 2026-12-03 to collect every breaking change into one
+major release. Each change ships first as a non-breaking 3.x step; the switch-overs wait for 4.0.0.
+`docs/plans/2026-12-03-next-major-design.md` lists them, milestone **4.0.0** holds #1102, #1068 and
+#1082, and **#1157** tracks the switch-overs. #888 is additive and ships in a minor.
 
-**#1138, decided.** The operator chose option 1 of the issue, with no public API change: after
-`ReindexAndStampAsync` takes the document's lock in
-`src/Rag.NET/Pipeline/RagPipelineReindexExtensions.cs`, read the stamps again and skip a document
-whose stamp is gone. Write the failing test first: a document deleted after the stamp snapshot but
-before the lock must not be re-stored. The run state is now the private `ReindexRun` class in that
-file. The check only helps when the ingestor has a version store; say so in the XML docs and in
-`docs/guide/ingestion.md`, "Limitations". Reading every stamp once per stale document is the cost
-the issue names; consider reading it once per document only when the data manager still holds the
-chunks. Take the lock through `DocumentLocks.Shared`, as the existing code does.
+**#1158, open.** The 3.x step of #1102: `RagBuilder.ConfigureIngestionPipeline` and
+`ConfigureRetrievalPipeline` hooks that run after `configure`, `Move`, `TryAdd`, `TryReplace`, and
+a warning on the first build for each missed anchor and for a `Use*` call's `Add` of a behaviour the
+`AddRagNet` delegate placed. One CodeRabbit round with eight findings, all fixed in 85db9c7d;
+waiting on its next review, due about 21:00 UTC. Next 3.x candidates: #1068's opt-in, which needs
+#1071's metadata capability, and #888.
 
-**#1128.** The Azure AI Search Docker-tier hang. Not started. Read the `hang-dumps` artifact of run
-46458067342 for where the class fixture waits, then make it fail fast. Never re-run the red check.
+**Where we are.** 3.1.0 and 3.1.1 are released. 3.1.1 carries #1150, which closed #1138. Its
+`publish-nuget` stopped after 69 of 74 packages on the 300-second push timeout; the operator
+approved one re-run of that job, which pushed the other 5. #1155, merged, raises the push timeout
+to 20 minutes so it does not happen again. As a `ci:` commit it opens no release; the next
+release's publish is the first to use it.
+
+**#1128, open.** The Azure AI Search simulator sometimes runs without ever logging `Now listening
+on:`. #1151 bounded every container wait at three minutes, switched the Docker tier to heap dumps,
+and made the Azure AI Search tests put the simulator's own log into the failure. The issue comment
+of 2026-12-03 has the evidence. Next: when a run fails in `SimulatorStart`, read the simulator log
+in the failure for the cause. Never re-run the red check without the operator's word.
+
+**Nightly.** It failed every scheduled run from 2026-11-27 to 2026-12-03 on
+`Rag.NET.Parsers.Vision.IntegrationTests`: the OpenRouter account allows only zero-data-retention
+endpoints, and the old default vision model had none. #1153 switched the default to
+`google/gemma-3-12b-it`. Check that the next scheduled nightly is green.
 
 **Operator rules for this repo.** Never merge release-please PRs. Never re-run a red check without
 the operator's word; #1128 tracks the Azure AI Search Docker-tier hang. Run one Testcontainers suite
@@ -25,6 +39,30 @@ Co-Authored-By and no session links, no nested parentheses in a commit body. Cod
 one review an hour, across all PRs, and a branch update can bring an incremental approval; validate each finding,
 fix the genuine ones test-first, reply and resolve every thread, merge through ci-watch once it
 approves the head and CI is green. A design choice goes to the operator with AskUserQuestion.
+
+**What happened on 2026-12-03.**
+- **#1149** merged as e031d4cc: the previous handoff.
+- **#1150** merged as ce1dc227, closes #1138: under the document's lock, the re-index reads the
+  chunks, then the stamps again, and skips a stamped document whose stamp is gone. One CodeRabbit
+  round, a doc qualification. Released in 3.1.1.
+- **#1151** merged as e0d8fee0, refs #1128: bounded container waits, heap dumps, and
+  `SimulatorStart`. Seven rounds with the operator's allowance past ci-watch's four: one red-CI
+  fix, four branch updates after other merges, two CodeRabbit rounds with new findings each time.
+- **#1153** merged as b88b91eb: the zero-data-retention vision model for the nightly.
+- **#1154** merged as 9e3de84c: `SitemapScopeTests.MinimumRequestInterval_SpacesOutPageFetches`
+  raced on a slow Windows runner. The operator chose an internal timing seam: `RequestThrottle`
+  reports each start through an internal `Claimed` callback, and the test checks every gap there.
+- **#1155** merged as 18a1a5d9: every `dotnet nuget push` in `ci.yml` passes `--timeout 1200`,
+  pinned by `NuGetPushTimeoutTests`. One CodeRabbit round: the guard read the flags of the last
+  push up to the end of the file, so a later step could satisfy it; it now reads each push as its
+  own command.
+- The operator merged release PRs #1145, 3.1.0, and #1152, 3.1.1.
+- CodeRabbit's incremental reviews are off; every push needs one `@coderabbitai review`, and its
+  limit is one review an hour. A branch update after another merge also needs a new approval of
+  the head, so merge one PR at a time and update the next right after.
+- On the agents host the inotify instance limit can be exhausted. The Azure AI Search simulator
+  then exits at startup unless the container gets DOTNET_USE_POLLING_FILE_WATCHER=1. Locally the
+  suite fails for that reason, not for the change under test.
 
 **What happened on 2026-12-02.**
 - **#1141** merged as 6b059ae1: `SqliteGraphStore` serialises every public member behind one
