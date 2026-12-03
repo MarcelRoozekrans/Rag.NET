@@ -1,5 +1,18 @@
-**Last updated:** 2026-12-03. **Next:** **#1128** when the simulator stalls again, and check that
-the next scheduled nightly is green. Nothing else is open from this session.
+**Last updated:** 2026-12-03. **Next:** merge **#1158** once CodeRabbit approves its head and CI
+is green; then the next 3.x step toward **4.0.0**, #1157. Also open: **#1128** when the simulator
+stalls again, and check that the next scheduled nightly is green.
+
+**4.0.0, planned.** The operator chose on 2026-12-03 to collect every breaking change into one
+major release. Each change ships first as a non-breaking 3.x step; the switch-overs wait for 4.0.0.
+`docs/plans/2026-12-03-next-major-design.md` lists them, milestone **4.0.0** holds #1102, #1068 and
+#1082, and **#1157** tracks the switch-overs. #888 is additive and ships in a minor.
+
+**#1158, open.** The 3.x step of #1102: `RagBuilder.ConfigureIngestionPipeline` and
+`ConfigureRetrievalPipeline` hooks that run after `configure`, `Move`, `TryAdd`, `TryReplace`, and
+a warning on the first build for each missed anchor and for a `Use*` call's `Add` of a behaviour the
+`AddRagNet` delegate placed. One CodeRabbit round with eight findings, all fixed in 85db9c7d;
+waiting on its next review, due about 21:00 UTC. Next 3.x candidates: #1068's opt-in, which needs
+#1071's metadata capability, and #888.
 
 **Where we are.** 3.1.0 and 3.1.1 are released. 3.1.1 carries #1150, which closed #1138. Its
 `publish-nuget` stopped after 69 of 74 packages on the 300-second push timeout; the operator
