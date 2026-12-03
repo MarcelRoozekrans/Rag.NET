@@ -38,16 +38,19 @@ namespace Rag.NET.Parsers.Vision.IntegrationTests;
 /// <para>
 /// <b>The assertions were shown to discriminate, not just to pass.</b> An assertion on a model's
 /// prose is worth very little until something establishes it can fail. A probe sent a blank white
-/// PNG of the same dimensions to the same model on 2026-08-17: it answered "a completely blank,
-/// white rectangle ... there are no shapes", and both content assertions below — the word
-/// "INTEGRATION" and the colour "red" — evaluate false against that reply. The probe is not
+/// PNG of the same dimensions to the then default model on 2026-08-17: it answered "a completely
+/// blank, white rectangle ... there are no shapes", and both content assertions below — the word
+/// "INTEGRATION" and the colour "red" — evaluate false against that reply. The same probe against
+/// <c>google/gemma-3-12b-it</c> on 2026-12-03 answered "a completely white, blank space. There is
+/// no text", and both assertions again evaluate false. The probe is not
 /// committed as a test because it would double the cost of every run to re-establish a fact about
 /// the assertions rather than about the code.
 /// </para>
 /// <para>
-/// <b>Cost, since these tests spend real money.</b> Two calls per run at roughly $0.0002 each on
-/// <c>qwen/qwen3.7-flash</c> — measured, not estimated: the probe that chose this model reported
-/// $0.00018527 for one call. Override with <c>OPENROUTER_VISION_MODEL</c>.
+/// <b>Cost, since these tests spend real money.</b> Two calls per run at roughly $0.0001 each on
+/// <c>google/gemma-3-12b-it</c> — measured, not estimated: the probe that chose this model reported
+/// $0.0000912 for one call. Override with <c>OPENROUTER_VISION_MODEL</c>; the model needs an
+/// endpoint with zero data retention, see <c>TestChatClientFactory</c>.
 /// </para>
 /// <para>
 /// <b>Gated on the key, with no local fallback.</b> <c>TestChatClientFactory.Create</c> falls back
@@ -62,7 +65,7 @@ namespace Rag.NET.Parsers.Vision.IntegrationTests;
 public sealed class RealVisionModelTests
 {
     private const string SkipReason =
-        "Set OPENROUTER_API_KEY to run the real vision model. Roughly $0.0004 per run across two " +
+        "Set OPENROUTER_API_KEY to run the real vision model. Roughly $0.0002 per run across two " +
         "calls. There is no local fallback: TestChatClientFactory.Create's Ollama fallback is a " +
         "text model, and a local vision model is a multi-gigabyte pull.";
 
