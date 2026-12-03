@@ -30,18 +30,10 @@ internal sealed class FakeHttpMessageHandler : HttpMessageHandler
     /// </remarks>
     public int RequestCount { get; private set; }
 
-    /// <summary>When each request reached this handler, as <see cref="System.Diagnostics.Stopwatch"/> timestamps, in order.</summary>
-    /// <remarks>
-    /// Lets a throttle test check every gap between two requests on its own. A total over several
-    /// requests cannot: slow work between them can stand in for a wait that never happened.
-    /// </remarks>
-    public List<long> RequestTimestamps { get; } = [];
-
     protected override Task<HttpResponseMessage> SendAsync(
         HttpRequestMessage request, CancellationToken cancellationToken)
     {
         RequestCount++;
-        RequestTimestamps.Add(System.Diagnostics.Stopwatch.GetTimestamp());
         var url = request.RequestUri!.ToString();
         if (_statuses.TryGetValue(url, out var status))
         {

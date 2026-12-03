@@ -32,6 +32,9 @@ public sealed class SitemapDataProvider : IFileContentProvider
     private readonly IReadOnlyList<Regex> _excludedPatterns;
     private readonly RequestThrottle _throttle;
 
+    /// <summary>The throttle every request of this provider waits on; internal, for tests.</summary>
+    internal RequestThrottle Throttle => _throttle;
+
     public SitemapDataProvider(string sitemapUrl, HttpClient httpClient, SitemapOptions? options = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sitemapUrl);
