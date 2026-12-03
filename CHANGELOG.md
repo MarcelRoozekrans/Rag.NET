@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.1.1](https://github.com/MarcelRoozekrans/Rag.NET/compare/v3.1.0...v3.1.1) (2026-12-03)
+
+
+### Bug Fixes
+
+* **ingestion:** skip a document deleted before re-index takes its lock ([#1150](https://github.com/MarcelRoozekrans/Rag.NET/issues/1150)) ([ce1dc22](https://github.com/MarcelRoozekrans/Rag.NET/commit/ce1dc227d1a8d6eb2f8da3806489e0a87658745c))
+
 ## [3.1.0](https://github.com/MarcelRoozekrans/Rag.NET/compare/v3.0.3...v3.1.0) (2026-12-02)
 
 
