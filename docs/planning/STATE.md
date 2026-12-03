@@ -1,28 +1,47 @@
-**Last updated:** 2026-12-02, 05:00 UTC. **Next:** **#1113**, a fresh branch from main, first item
-only unless the second is trivial. Also open: **#1114**, **#1138** and **#1128**.
+**Last updated:** 2026-12-03. **Next:** **#1138**, a fresh branch from main. Also open: **#1128**.
 
-**Where we are.** #1129 and #1132 are closed. 3.0.1 is released and all 74 packages are on nuget.org.
-Release PR **#1139** (3.0.2, the #1137 fix) is open and is the operator's call; never merge it.
+**Where we are.** #1113 and #1114 are closed and merged: #1141, #1143, #1144, #1146 and #1148.
+Release PR **#1145** (3.1.0, with a feat from #1148) is open and is the operator's call; never
+merge it. 3.0.3 is released.
 
-**#1113, how to start.** Item 1: `SqliteGraphStore` opens one `SqliteConnection` in its constructor
-and is a singleton, so concurrent ingests and queries share it and overlapping `BeginTransaction`
-calls throw. Write a failing test that runs two overlapping writes, then open a connection per
-operation or serialise access. Item 2: `GraphChunkStoreBuilder.UseInMemoryIfUnset` defaults to an
-in-memory chunk store and its doc comment promises a warning that does not exist. Both are in
-`src/Rag.NET.Graph*`; check which project owns each file before editing. This touches the graph
-version commit of #1135, so read `docs/plans/2026-11-30-graph-publication-version-design.md`,
-"Decided during the build", first. A change to a public signature needs the operator's choice.
+**#1138, decided.** The operator chose option 1 of the issue, with no public API change: after
+`ReindexAndStampAsync` takes the document's lock in
+`src/Rag.NET/Pipeline/RagPipelineReindexExtensions.cs`, read the stamps again and skip a document
+whose stamp is gone. Write the failing test first: a document deleted after the stamp snapshot but
+before the lock must not be re-stored. The run state is now the private `ReindexRun` class in that
+file. The check only helps when the ingestor has a version store; say so in the XML docs and in
+`docs/guide/ingestion.md`, "Limitations". Reading every stamp once per stale document is the cost
+the issue names; consider reading it once per document only when the data manager still holds the
+chunks. Take the lock through `DocumentLocks.Shared`, as the existing code does.
+
+**#1128.** The Azure AI Search Docker-tier hang. Not started. Read the `hang-dumps` artifact of run
+46458067342 for where the class fixture waits, then make it fail fast. Never re-run the red check.
 
 **Operator rules for this repo.** Never merge release-please PRs. Never re-run a red check without
 the operator's word; #1128 tracks the Azure AI Search Docker-tier hang. Run one Testcontainers suite
 at a time and prefer `dotnet run --project <project> -f net10.0`. Set DOTNET_USE_POLLING_FILE_WATCHER=1,
 check `df -h /`, build single projects. Commit as Marcel Roozekrans with the repo email, no
 Co-Authored-By and no session links, no nested parentheses in a commit body. CodeRabbit allows about
-one review an hour and reviews on `@coderabbitai full review` after a push; validate each finding,
+one review an hour, across all PRs, and a branch update can bring an incremental approval; validate each finding,
 fix the genuine ones test-first, reply and resolve every thread, merge through ci-watch once it
 approves the head and CI is green. A design choice goes to the operator with AskUserQuestion.
 
-**What happened on 2026-12-01 and 02.**
+**What happened on 2026-12-02.**
+- **#1141** merged as 6b059ae1: `SqliteGraphStore` serialises every public member behind one
+  `Lock`, closes item 1 of #1113. A connection per operation does not work for `:memory:`.
+- **#1143** merged as 7e569848: the default in-memory graph chunk store warns once when the graph
+  is persisted, via `GraphStoreBuilder.PersistsGraph`. The operator chose the registration flag.
+- **#1144** merged as 9f702508: time weighting parses to UTC, HyDE without options uses the
+  options default of three, metadata extraction keeps scalar values. Four older tests stubbed only
+  the single-document HyDE call and now stub the many call.
+- **#1146** merged as bf416e7d: the in-memory store skips an entry of another width.
+- **#1148** merged as 2b949fae: `ReindexResult.Unstamped` and `EmbeddingVersioningOptions.IncludeUnstamped`.
+- A queued, non-required `CodeQL` check held #1144 for 40 minutes; it finished green. A branch
+  update after another merge cost #1146 and #1148 a round each.
+- `NoNet10RestoreGraphHoldsAnElevenLineRuntimePackage` fails in a worktree where only some
+  projects were restored; run `dotnet restore Rag.NET.slnx` first.
+
+**What happened on 2026-12-01.**
 - **#1135** merged as 7d038937, closes #1129. Three CodeRabbit rounds, merged without `--admin`.
   Its feat commit sat only in the squash body, so release-please counted one fix: the release was
   3.0.1, not 3.1.0. The operator chose 3.0.1; #1134 merged as a9bebc04.
