@@ -832,10 +832,17 @@ project that starts containers without declaring `RequiresDocker`, such as `test
 sets `<RagNetUsesContainerImages>true</RagNetUsesContainerImages>` to get the lookup.
 
 **A hung suite fails after 10 minutes.** The Docker tier runs with
-`--hangdump --hangdump-timeout 10m --hangdump-type Mini`. When a test app shows no activity for 10
-minutes, Microsoft.Testing.Platform prints the tests still running, writes a mini dump, kills the
+`--hangdump --hangdump-timeout 10m --hangdump-type Heap`. When a test app shows no activity for 10
+minutes, Microsoft.Testing.Platform prints the tests still running, writes a heap dump, kills the
 app and fails the step. The dumps are uploaded as the `hang-dumps` artifact. Before #1110 one stalled
-suite used up the job's 45 minutes and named no test.
+suite used up the job's 45 minutes and named no test. A heap dump, not a mini dump, because a mini
+dump holds no managed heap: the one from #1128 showed every thread idle and could not show which
+await never finished.
+
+**A container that never becomes ready fails after 3 minutes.** The Docker tier and the nightly
+LLM tier set `TESTCONTAINERS_WAIT_STRATEGY_TIMEOUT` to `00:03:00`, which bounds every wait strategy
+that sets no timeout of its own. Testcontainers' default is one hour, so before #1128 such a
+container hung the suite until the hang dump fired. `ContainerWaitTimeoutTests` pins both settings.
 
 **If your new suite reads a `RAGNET_*` environment variable** it must declare:
 
