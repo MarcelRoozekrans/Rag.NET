@@ -26,6 +26,56 @@ public sealed class RagBuilder(IServiceCollection services) : IRagBuilder
     public IServiceCollection Services { get; } = services;
 
     /// <summary>
+    /// Changes the ingestion pipeline once every <c>Use*</c> call has placed its behaviours.
+    /// </summary>
+    /// <param name="configure">Receives the ingestion pipeline builder.</param>
+    /// <returns>This builder, for chaining.</returns>
+    /// <remarks>
+    /// <para>
+    /// <c>AddRagNet</c> runs the hooks after <c>configure</c> and after its own wiring, in the
+    /// order they were registered, so a hook can <c>Replace</c>, <c>Move</c> or anchor on a
+    /// behaviour that <c>UseRaptor</c>, <c>UseGraphRag</c> or any other <c>Use*</c> call added.
+    /// <c>AddRagNet</c>'s <c>ingestion:</c> delegate cannot: it runs before <c>configure</c>.
+    /// From 4.0 that delegate runs at the same point as these hooks (#1102).
+    /// </para>
+    /// <para>
+    /// A hook registered after <c>AddRagNet</c> returned runs when the pipeline is first built.
+    /// </para>
+    /// </remarks>
+    /// <exception cref="InvalidOperationException"><c>AddRagNet</c> has not been called.</exception>
+    public RagBuilder ConfigureIngestionPipeline(Action<IngestionPipelineBuilder> configure)
+    {
+        ArgumentNullException.ThrowIfNull(configure);
+        Services.RagIngestionPipeline(nameof(ConfigureIngestionPipeline)).AddHook(configure);
+        return this;
+    }
+
+    /// <summary>
+    /// Changes the retrieval pipeline once every <c>Use*</c> call has placed its behaviours.
+    /// </summary>
+    /// <param name="configure">Receives the retrieval pipeline builder.</param>
+    /// <returns>This builder, for chaining.</returns>
+    /// <remarks>
+    /// <para>
+    /// <c>AddRagNet</c> runs the hooks after <c>configure</c> and after its own wiring, in the
+    /// order they were registered, so a hook can <c>Replace</c>, <c>Move</c> or anchor on a
+    /// behaviour that <c>UseRaptor</c>, <c>UseGraphRag</c>, diagnostics, security or any other
+    /// <c>Use*</c> call added. <c>AddRagNet</c>'s <c>retrieval:</c> delegate cannot: it runs before
+    /// <c>configure</c>. From 4.0 that delegate runs at the same point as these hooks (#1102).
+    /// </para>
+    /// <para>
+    /// A hook registered after <c>AddRagNet</c> returned runs when the pipeline is first built.
+    /// </para>
+    /// </remarks>
+    /// <exception cref="InvalidOperationException"><c>AddRagNet</c> has not been called.</exception>
+    public RagBuilder ConfigureRetrievalPipeline(Action<RetrievalPipelineBuilder> configure)
+    {
+        ArgumentNullException.ThrowIfNull(configure);
+        Services.RagRetrievalPipeline(nameof(ConfigureRetrievalPipeline)).AddHook(configure);
+        return this;
+    }
+
+    /// <summary>
     /// Registers a custom chunking strategy. Optionally configures <see cref="ChunkingOptions"/>
     /// (MaxChunkSize and Overlap), which are interpreted as characters by most built-in strategies.
     /// </summary>

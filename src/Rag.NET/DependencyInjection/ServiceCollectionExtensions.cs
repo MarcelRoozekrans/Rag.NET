@@ -68,6 +68,10 @@ public static class ServiceCollectionExtensions
         WireTimeWeighting(services);
         WireTagRetrieval(services);
 
+        // Last, so the hooks see every behaviour a Use* call placed in configure (#1102).
+        ingestionBuilder.RunHooks();
+        retrievalBuilder.RunHooks();
+
         // Default fallback — no-op when UseSqlitePersistence() has already registered IBm25Index.
         services.TryAddSingleton<IBm25Index>(sp => sp.GetRequiredService<InMemoryBm25Index>());
 

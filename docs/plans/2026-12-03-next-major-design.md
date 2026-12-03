@@ -47,8 +47,8 @@ with an anchor that is missing appends innermost, `Replace` of a missing type do
   in the chain is inserted, as `Add` would. This is how a host overrides a `Use*` default from a
   hook; `Add` stays idempotent, so it cannot.
 - **`TryAdd<T>(after:, before:)`** and **`TryReplace<TOld, TNew>()`** do nothing when the anchor
-  or the old type is missing. They are for an anchor the caller knows may be absent, and never
-  warn. `TryAdd` without an anchor behaves as `Add`.
+  or the old type is missing. They are for an anchor the caller knows may be absent, and do not
+  warn about one. `TryAdd` without an anchor behaves as `Add`.
 - **Warnings.** `Add`, `Move` and `Replace` record a missing anchor, a missing replaced type and
   `after:` with `before:`. `Build` logs each one once through the container's `ILoggerFactory`,
   naming the behaviour, the anchor and the 4.0 behaviour. The chain is built as today.
@@ -71,4 +71,5 @@ Acceptance, from the issue: with `UseRaptor` in `configure`, a hook that calls
   change nothing and log nothing.
 - One warning per missing anchor, missing replaced type and double anchor, logged on the first
   build, and none for a chain without them.
-- Each existing `Use*` placement logs nothing over a default `AddRagNet`.
+- A default `AddRagNet` logs nothing. Each existing `Use*` placement test already proves its
+  anchor is found: a missed anchor would put the behaviour innermost, not next to the anchor.

@@ -1,0 +1,170 @@
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Rag.NET.Logging;
+
+namespace Rag.NET.DependencyInjection;
+
+/// <summary>
+/// The ordered behaviour list both pipeline builders keep, with the placement rules they share.
+/// </summary>
+/// <remarks>
+/// <para>
+/// <b>Every miss is recorded, and logged on the first build (#1102).</b> An anchor that is not in
+/// the chain used to put the behaviour innermost, a replace of a type that is not there did
+/// nothing, and <c>after:</c> silently beat <c>before:</c>. A host could not tell, and a
+/// <c>Replace</c> of an anchor a <c>Use*</c> call relies on left that feature's behaviour behind
+/// <c>StorageBehavior</c>, where its chunks are never stored. 3.x keeps the old placement and
+/// warns; 4.0 throws. See <c>docs/plans/2026-12-03-next-major-design.md</c>.
+/// </para>
+/// <para>
+/// The warnings are logged in <see cref="LogWarnings"/>, not when they happen, because the builder
+/// is mutated during registration, before any logger exists.
+/// </para>
+/// </remarks>
+internal sealed class BehaviorChain(string pipelineName, IEnumerable<Type> defaults)
+{
+    private readonly List<Type> _types = [.. defaults];
+    private readonly List<string> _warnings = [];
+    private readonly Lock _warningsLock = new();
+
+    public IReadOnlyList<Type> Types => _types.AsReadOnly();
+
+    public void Add(Type behavior, Type? after, Type? before, string addMethod)
+    {
+        WarnOnBothAnchors(behavior, after, before, addMethod);
+        if (_types.Contains(behavior))
+        {
+            return;
+        }
+
+        _types.Insert(InsertionIndex(behavior, after, before, addMethod, warn: true), behavior);
+    }
+
+    public void TryAdd(Type behavior, Type? after, Type? before)
+    {
+        WarnOnBothAnchors(behavior, after, before, "TryAdd");
+        if (_types.Contains(behavior) || IsMissing(after ?? before))
+        {
+            return;
+        }
+
+        _types.Insert(InsertionIndex(behavior, after, before, "TryAdd", warn: false), behavior);
+    }
+
+    public void Move(Type behavior, Type? after, Type? before)
+    {
+        WarnOnBothAnchors(behavior, after, before, "Move");
+        if (!_types.Contains(behavior))
+        {
+            Add(behavior, after, before, "Move");
+            return;
+        }
+
+        var anchor = after ?? before;
+        if (anchor is null || anchor == behavior)
+        {
+            return;
+        }
+
+        if (IsMissing(anchor))
+        {
+            Warn($"Move<{behavior.Name}>: the anchor {anchor.Name} is not in the {pipelineName}, so " +
+                 $"{behavior.Name} stays where it is. From 4.0 this throws.");
+            return;
+        }
+
+        _ = _types.Remove(behavior);
+        _types.Insert(InsertionIndex(behavior, after, before, "Move", warn: false), behavior);
+    }
+
+    public void Replace(Type old, Type replacement, bool warn)
+    {
+        var idx = _types.IndexOf(old);
+        if (idx >= 0)
+        {
+            _types[idx] = replacement;
+        }
+        else if (warn)
+        {
+            Warn($"Replace<{old.Name}, {replacement.Name}>: {old.Name} is not in the {pipelineName}, so " +
+                 $"nothing was replaced and {replacement.Name} does not run. From 4.0 this throws; use " +
+                 "TryReplace when the type may be absent.");
+        }
+    }
+
+    public void Insert(int index, Type behavior) => _types.Insert(index, behavior);
+
+    public bool Contains(Type behavior) => _types.Contains(behavior);
+
+    /// <summary>Logs every recorded warning once, through the container's logger factory.</summary>
+    /// <param name="services">The provider the pipeline is being built from.</param>
+    /// <param name="category">The builder type, used as the log category.</param>
+    public void LogWarnings(IServiceProvider services, Type category)
+    {
+        string[] pending;
+        lock (_warningsLock)
+        {
+            pending = [.. _warnings];
+            _warnings.Clear();
+        }
+
+        if (pending.Length == 0)
+        {
+            return;
+        }
+
+        var logger = services.GetService<ILoggerFactory>()?.CreateLogger(category);
+        if (logger is null)
+        {
+            return;
+        }
+
+        foreach (var warning in pending)
+        {
+            RagPipelineLog.PipelinePlacementMissed(logger, warning);
+        }
+    }
+
+    private bool IsMissing(Type? anchor) => anchor is not null && !_types.Contains(anchor);
+
+    private int InsertionIndex(Type behavior, Type? after, Type? before, string addMethod, bool warn)
+    {
+        var anchor = after ?? before;
+        if (anchor is null)
+        {
+            return _types.Count;
+        }
+
+        var raw = _types.IndexOf(anchor);
+        if (raw < 0)
+        {
+            if (warn)
+            {
+                Warn($"{addMethod}<{behavior.Name}>: the anchor {anchor.Name} is not in the {pipelineName}, " +
+                     $"so {behavior.Name} was placed innermost. From 4.0 this throws; use TryAdd when the " +
+                     "anchor may be absent.");
+            }
+
+            return _types.Count;
+        }
+
+        return after is not null ? raw + 1 : raw;
+    }
+
+    private void WarnOnBothAnchors(Type behavior, Type? after, Type? before, string method)
+    {
+        if (after is not null && before is not null)
+        {
+            Warn($"{method}<{behavior.Name}>: both after: {after.Name} and before: {before.Name} were " +
+                 "given; only after: is used. From 4.0 this throws ArgumentException.");
+        }
+    }
+
+    private void Warn(string warning)
+    {
+        lock (_warningsLock)
+        {
+            _warnings.Add(warning);
+        }
+    }
+}

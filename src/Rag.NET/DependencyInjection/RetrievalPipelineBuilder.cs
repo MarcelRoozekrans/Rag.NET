@@ -9,30 +9,31 @@ namespace Rag.NET.DependencyInjection;
 
 public sealed class RetrievalPipelineBuilder
 {
-    private readonly List<Type> _types =
-    [
-        typeof(SelfQueryBehavior),
-        typeof(ResultCacheBehavior),
-        typeof(LostInTheMiddleBehavior),
-        // Inside LostInTheMiddle and outside everything that ranks, so the budget drops
-        // from a settled ranking and the reorder then applies to the survivors. The other
-        // way round drops whichever chunk ended up last, which after lost-in-the-middle is
-        // a mid-ranked one.
-        typeof(ContextBudgetBehavior),
-        typeof(MmrBehavior),
-        typeof(RedundancyFilterBehavior),
-        typeof(ParentDocumentRetrievalBehavior),
-        typeof(RerankingBehavior),
-        typeof(RetrievalGuardBehavior),
-        typeof(AdaptiveRetrievalBehavior),
-        typeof(CorrectiveRagBehavior),
-        typeof(MultiQueryBehavior),
-        typeof(HydeBehavior),
-        typeof(EmbeddingCacheBehavior),
-        typeof(FilterBehavior),
-        typeof(EnsembleBehavior),   // hybrid RRF; must run before VectorStoreBehavior
-        typeof(VectorStoreBehavior),
-    ];
+    private readonly BehaviorChain _chain = new(
+        "retrieval pipeline",
+        [
+            typeof(SelfQueryBehavior),
+            typeof(ResultCacheBehavior),
+            typeof(LostInTheMiddleBehavior),
+            // Inside LostInTheMiddle and outside everything that ranks, so the budget drops
+            // from a settled ranking and the reorder then applies to the survivors. The other
+            // way round drops whichever chunk ended up last, which after lost-in-the-middle is
+            // a mid-ranked one.
+            typeof(ContextBudgetBehavior),
+            typeof(MmrBehavior),
+            typeof(RedundancyFilterBehavior),
+            typeof(ParentDocumentRetrievalBehavior),
+            typeof(RerankingBehavior),
+            typeof(RetrievalGuardBehavior),
+            typeof(AdaptiveRetrievalBehavior),
+            typeof(CorrectiveRagBehavior),
+            typeof(MultiQueryBehavior),
+            typeof(HydeBehavior),
+            typeof(EmbeddingCacheBehavior),
+            typeof(FilterBehavior),
+            typeof(EnsembleBehavior),   // hybrid RRF; must run before VectorStoreBehavior
+            typeof(VectorStoreBehavior),
+        ]);
 
     /// <summary>
     /// Inserts <typeparamref name="T"/> into the chain, after or before an anchor type.
@@ -50,23 +51,60 @@ public sealed class RetrievalPipelineBuilder
     /// delegate, as <c>docs/guide/raptor.md</c> and <c>docs/guide/graphrag.md</c> teach.
     /// <b>The first insertion wins the position</b>, and those delegates run before
     /// <c>configure</c> does, so an explicit placement beats the <c>Use*</c> default rather than
-    /// being silently overridden by it.
+    /// being silently overridden by it. To change a position a <c>Use*</c> call already chose, use
+    /// <see cref="Move{T}"/>.
+    /// <para>
+    /// A missing anchor places the behaviour innermost, and both anchors together use only
+    /// <paramref name="after"/>. Each is logged as a warning on the first build; from 4.0 both
+    /// throw. Use <see cref="TryAdd{T}"/> for an anchor that may be absent.
+    /// </para>
     /// </remarks>
     public RetrievalPipelineBuilder Add<T>(Type? after = null, Type? before = null)
         where T : IRetrievalBehavior
     {
-        if (_types.Contains(typeof(T)))
-        {
-            return this;
-        }
+        _chain.Add(typeof(T), after, before, nameof(Add));
+        return this;
+    }
 
-        var raw = after is not null ? _types.IndexOf(after)
-                : before is not null ? _types.IndexOf(before)
-                : _types.Count;
-        var idx = raw < 0 ? _types.Count
-                : after is not null ? raw + 1
-                : raw;
-        _types.Insert(idx, typeof(T));
+    /// <summary>
+    /// Inserts <typeparamref name="T"/> after or before an anchor that may be absent, and does
+    /// nothing when it is.
+    /// </summary>
+    /// <typeparam name="T">The behaviour to insert.</typeparam>
+    /// <param name="after">Insert directly after this type, when it is in the chain.</param>
+    /// <param name="before">Insert directly before this type, when it is in the chain.</param>
+    /// <returns>This builder, for chaining.</returns>
+    /// <remarks>
+    /// For an anchor the caller knows may be missing, such as a behaviour another <c>Use*</c> call
+    /// adds. A missing anchor is not logged: <see cref="Add{T}"/> logs it, and throws from 4.0.
+    /// Without an anchor, and for a behaviour already in the chain, this is <see cref="Add{T}"/>.
+    /// </remarks>
+    public RetrievalPipelineBuilder TryAdd<T>(Type? after = null, Type? before = null)
+        where T : IRetrievalBehavior
+    {
+        _chain.TryAdd(typeof(T), after, before);
+        return this;
+    }
+
+    /// <summary>
+    /// Places <typeparamref name="T"/> after or before an anchor, moving it when it is already in
+    /// the chain.
+    /// </summary>
+    /// <typeparam name="T">The behaviour to place.</typeparam>
+    /// <param name="after">Place directly after this type.</param>
+    /// <param name="before">Place directly before this type. Ignored when <paramref name="after"/> is set.</param>
+    /// <returns>This builder, for chaining.</returns>
+    /// <remarks>
+    /// How a host overrides the position a <c>Use*</c> call chose, from
+    /// <see cref="RagBuilder.ConfigureRetrievalPipeline"/>: <see cref="Add{T}"/> is idempotent and
+    /// keeps the first position. A behaviour not yet in the chain is inserted as
+    /// <see cref="Add{T}"/> would. When the anchor is missing, the behaviour stays where it is and a
+    /// warning is logged on the first build; from 4.0 that throws.
+    /// </remarks>
+    public RetrievalPipelineBuilder Move<T>(Type? after = null, Type? before = null)
+        where T : IRetrievalBehavior
+    {
+        _chain.Move(typeof(T), after, before);
         return this;
     }
 
@@ -86,22 +124,82 @@ public sealed class RetrievalPipelineBuilder
     public RetrievalPipelineBuilder AddFirst<T>()
         where T : IRetrievalBehavior
     {
-        if (_types.Contains(typeof(T)))
+        if (!_chain.Contains(typeof(T)))
         {
-            return this;
+            _chain.Insert(0, typeof(T));
         }
 
-        _types.Insert(0, typeof(T));
         return this;
     }
 
+    /// <summary>Replaces <typeparamref name="TOld"/> with <typeparamref name="TNew"/> in place.</summary>
+    /// <typeparam name="TOld">The behaviour to replace.</typeparam>
+    /// <typeparam name="TNew">The behaviour that takes its position.</typeparam>
+    /// <returns>This builder, for chaining.</returns>
+    /// <remarks>
+    /// When <typeparamref name="TOld"/> is not in the chain nothing changes and a warning is logged
+    /// on the first build; from 4.0 that throws. Use <see cref="TryReplace{TOld, TNew}"/> when it may
+    /// be absent.
+    /// </remarks>
     public RetrievalPipelineBuilder Replace<TOld, TNew>()
         where TOld : IRetrievalBehavior
         where TNew : IRetrievalBehavior
     {
-        var idx = _types.IndexOf(typeof(TOld));
-        if (idx >= 0) _types[idx] = typeof(TNew);
+        _chain.Replace(typeof(TOld), typeof(TNew), warn: true);
         return this;
+    }
+
+    /// <summary>
+    /// Replaces <typeparamref name="TOld"/> with <typeparamref name="TNew"/> when it is in the chain,
+    /// and does nothing when it is not.
+    /// </summary>
+    /// <typeparam name="TOld">The behaviour to replace, which may be absent.</typeparam>
+    /// <typeparam name="TNew">The behaviour that takes its position.</typeparam>
+    /// <returns>This builder, for chaining.</returns>
+    public RetrievalPipelineBuilder TryReplace<TOld, TNew>()
+        where TOld : IRetrievalBehavior
+        where TNew : IRetrievalBehavior
+    {
+        _chain.Replace(typeof(TOld), typeof(TNew), warn: false);
+        return this;
+    }
+
+    private readonly Queue<Action<RetrievalPipelineBuilder>> _hooks = new();
+    private readonly Lock _hooksLock = new();
+
+    /// <summary>Queues a hook from <see cref="RagBuilder.ConfigureRetrievalPipeline"/>.</summary>
+    /// <param name="hook">The hook to run once the chain is final.</param>
+    internal void AddHook(Action<RetrievalPipelineBuilder> hook)
+    {
+        lock (_hooksLock)
+        {
+            _hooks.Enqueue(hook);
+        }
+    }
+
+    /// <summary>
+    /// Runs every queued hook once, in the order they were queued.
+    /// </summary>
+    /// <remarks>
+    /// <c>AddRagNet</c> calls this after <c>configure</c> and its <c>Wire*</c> steps, so the hooks
+    /// see the chain every <c>Use*</c> call placed. <see cref="Build"/> calls it again for a hook
+    /// registered after <c>AddRagNet</c> returned, so none is lost.
+    /// </remarks>
+    internal void RunHooks()
+    {
+        while (true)
+        {
+            Action<RetrievalPipelineBuilder> hook;
+            lock (_hooksLock)
+            {
+                if (!_hooks.TryDequeue(out hook!))
+                {
+                    return;
+                }
+            }
+
+            hook(this);
+        }
     }
 
     /// <summary>
@@ -118,16 +216,19 @@ public sealed class RetrievalPipelineBuilder
     /// #191). The list is a snapshot view, not a handle: mutate the pipeline through
     /// <see cref="Add{T}"/>, <see cref="AddFirst{T}"/> and <see cref="Replace{TOld, TNew}"/>.
     /// </remarks>
-    public IReadOnlyList<Type> GetBehaviorTypes() => _types.AsReadOnly();
+    public IReadOnlyList<Type> GetBehaviorTypes() => _chain.Types;
 
     public Pipeline<RetrievalContext, IReadOnlyList<SearchResult>> Build(IServiceProvider sp)
     {
+        RunHooks();
+        _chain.LogWarnings(sp, typeof(RetrievalPipelineBuilder));
+        var types = _chain.Types;
         Func<RetrievalContext, CancellationToken, ValueTask<IReadOnlyList<SearchResult>>> chain =
             static (_, _) => ValueTask.FromResult<IReadOnlyList<SearchResult>>([]);
 
-        for (var i = _types.Count - 1; i >= 0; i--)
+        for (var i = types.Count - 1; i >= 0; i--)
         {
-            var behavior = (IRetrievalBehavior)sp.GetRequiredService(_types[i]);
+            var behavior = (IRetrievalBehavior)sp.GetRequiredService(types[i]);
             var next = chain;
             chain = (ctx, ct) => behavior.HandleAsync(ctx, ct, next);
         }

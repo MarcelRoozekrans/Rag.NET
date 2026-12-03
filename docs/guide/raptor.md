@@ -176,6 +176,17 @@ services.AddRagNet(
 
 `Add` is idempotent and the `ingestion:` and `retrieval:` delegates run before `configure` does, so your placement lands first and `UseRaptor`'s default is skipped. Each behaviour ends up in the chain exactly once, where you put it.
 
+From 4.0 those delegates run after `configure`, and this form stops overriding `UseRaptor`'s positions. To move a behaviour `UseRaptor` already placed, or to replace it, use a hook instead. It runs after `configure` and works in 3.x too:
+
+```csharp
+services.AddRagNet(rag => rag
+    .UseRaptor(leafStorePath: "raptor-leaves.db")
+    .ConfigureIngestionPipeline(p => p.Move<RaptorIngestionBehavior>(after: typeof(SparseEmbeddingBehavior)))
+    .ConfigureRetrievalPipeline(p => p.Move<RaptorRetrievalBehavior>(before: typeof(VectorStoreBehavior))));
+```
+
+`Move` places a behaviour that is already in the chain; `Add` would keep the first position. See [Changing the chain](architecture.md#changing-the-chain) for `Replace`, `TryAdd` and the warnings a missing anchor logs.
+
 `UseRaptor` throws `InvalidOperationException` if it is called on a `RagBuilder` that did not come from `AddRagNet`, since there is no pipeline to place anything in. It no longer returns quietly having enabled nothing.
 
 ## Configuration
