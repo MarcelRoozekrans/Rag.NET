@@ -30,9 +30,10 @@ public static class RagPipelineReindexExtensions
     /// <see cref="ReindexResult.Unstamped"/>, or re-indexed when
     /// <see cref="EmbeddingVersioningOptions.IncludeUnstamped"/> is set; both need a data manager.
     /// A stamped document whose stamp is gone by the time the run takes its lock was deleted during
-    /// the run: it is skipped and left out of the result, so the run does not restore it. That check
-    /// needs the ingestor to share <paramref name="versionStore"/>; a document with no stamp has
-    /// nothing to check.
+    /// the run. When its chunks are gone too, it lands in <see cref="ReindexResult.Failed"/> as any
+    /// document without chunks does; when its chunks survive, it is skipped and left out of the
+    /// result, so the run does not restore it. That check needs the ingestor to share
+    /// <paramref name="versionStore"/>; a document with no stamp has nothing to check.
     /// Per-document failures are collected in <see cref="ReindexResult.Failed"/> and the
     /// loop continues. When <paramref name="sparseGenerator"/> is supplied and the store is
     /// <see cref="ISparseSearchable"/>, sparse vectors are regenerated too (a sparse
