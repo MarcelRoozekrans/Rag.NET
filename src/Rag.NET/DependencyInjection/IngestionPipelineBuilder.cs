@@ -184,6 +184,10 @@ public sealed class IngestionPipelineBuilder
                     throw;
                 }
             }
+
+            // A hook may build this pipeline itself and catch a later hook's failure there; the
+            // drain then ends normally, so the stored failure is checked once more.
+            _hookFailure?.Throw();
         }
     }
 

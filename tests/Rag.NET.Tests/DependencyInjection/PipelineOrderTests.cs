@@ -329,6 +329,41 @@ public sealed class PipelineOrderTests
         var finished = await Task.WhenAny(builds, Task.Delay(TimeSpan.FromSeconds(20), ct)) == builds;
 
         Assert.True(finished, "Two builds whose hooks register on each other's builder deadlocked.");
+        await builds;
+    }
+
+    /// <summary>
+    /// A hook that builds its own pipeline and catches the failure of a later hook must not let
+    /// the outer build return the chain that failed hook left half changed.
+    /// </summary>
+    [Fact]
+    public void AHookFailureCaughtInsideAnotherHook_StillFailsTheOuterBuild()
+    {
+        var services = new ServiceCollection();
+        services.AddRagNet();
+        var rag = new RagBuilder(services);
+        var builder = services.RagIngestionPipeline("test");
+        using var provider = ProviderWithFakeLogging(out _);
+        rag.ConfigureIngestionPipeline(p =>
+        {
+            try
+            {
+                _ = p.Build(provider);
+            }
+            catch (InvalidOperationException)
+            {
+                // Swallowed on purpose: the outer build must still fail.
+            }
+        });
+        rag.ConfigureIngestionPipeline(p =>
+        {
+            p.Replace<EmbeddingBehavior, FirstIngestion>();
+            throw new InvalidOperationException("hook failed");
+        });
+
+        var ex = Assert.Throws<InvalidOperationException>(() => builder.Build(provider));
+
+        Assert.Equal("hook failed", ex.Message);
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────
