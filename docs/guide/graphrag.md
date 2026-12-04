@@ -101,6 +101,16 @@ services.AddRagNet(
 
 `Add` is idempotent and the `ingestion:` and `retrieval:` delegates run before `configure` does, so your placement lands first and `UseGraphRag`'s default is skipped. Each behavior ends up in the chain exactly once, where you put it.
 
+From 4.0 those delegates run after `configure`, and this form stops overriding `UseGraphRag`'s positions. To move a behavior `UseGraphRag` already placed, or to replace it, use a hook instead. It runs after `configure` and works in 3.x too:
+
+```csharp
+services.AddRagNet(rag => rag
+    .UseGraphRag(graph: store => store.UseSqlite("graphrag.db"))
+    .ConfigureRetrievalPipeline(p => p.Add<GraphGlobalSearchBehavior>(before: typeof(RerankingBehavior))));
+```
+
+`UseGraphRag` does not place `GraphGlobalSearchBehavior`, so `Add` is enough for it. To change a position `UseGraphRag` chose, use `Move`: `Add` keeps the first position. Moving `GraphEntityExtractionBehavior` leaves `CommunityDetectionBehavior` where it was, so move both together. See [Changing the chain](architecture.md#changing-the-chain) for `Replace`, `TryAdd` and the warnings a missing anchor logs.
+
 `UseGraphRag` throws `InvalidOperationException` if it is called on a `RagBuilder` that did not come from `AddRagNet`, since there is no pipeline to place anything in. It no longer returns quietly having enabled nothing.
 
 ## Configuration

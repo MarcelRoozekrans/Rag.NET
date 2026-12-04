@@ -41,12 +41,12 @@ public static class ServiceCollectionExtensions
         // enabled nothing — issue #191. Build runs lazily on first resolution, so a Use* method
         // running later in configure still changes what the container composes.
         var ingestionBuilder = new IngestionPipelineBuilder();
-        ingestion?.Invoke(ingestionBuilder);
+        ingestionBuilder.RunAddRagNetDelegate(ingestion);
         services.AddSingleton(ingestionBuilder);
         services.AddSingleton(sp => ingestionBuilder.Build(sp));
 
         var retrievalBuilder = new RetrievalPipelineBuilder();
-        retrieval?.Invoke(retrievalBuilder);
+        retrievalBuilder.RunAddRagNetDelegate(retrieval);
         services.AddSingleton(retrievalBuilder);
         services.AddSingleton(sp => retrievalBuilder.Build(sp));
 
@@ -67,6 +67,10 @@ public static class ServiceCollectionExtensions
         WireDeepResearch(services);
         WireTimeWeighting(services);
         WireTagRetrieval(services);
+
+        // Last, so the hooks see every behaviour a Use* call placed in configure (#1102).
+        ingestionBuilder.RunHooks();
+        retrievalBuilder.RunHooks();
 
         // Default fallback — no-op when UseSqlitePersistence() has already registered IBm25Index.
         services.TryAddSingleton<IBm25Index>(sp => sp.GetRequiredService<InMemoryBm25Index>());

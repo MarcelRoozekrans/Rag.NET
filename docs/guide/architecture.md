@@ -214,35 +214,93 @@ Each method delegates directly to the appropriate interface. `IAnswerEngine` is 
 
 ### Ingestion behavior chain
 
-Ingestion is handled by `PipelineIngestor`, which executes a fixed sequence of singleton behaviors assembled by `IngestionPipelineBuilder`. Each behavior owns its own injected services and receives a lean `IngestionContext` carrying only runtime inputs and accumulated state:
+Ingestion is handled by `PipelineIngestor`, which executes a sequence of singleton behaviors assembled by `IngestionPipelineBuilder`. Each behavior owns its own injected services and receives a lean `IngestionContext` carrying only runtime inputs and accumulated state. The default chain, outermost first, as `GetBehaviorTypes()` returns it:
 
 ```
 OverwriteBehavior
   → ParseBehavior
     → ChunkingBehavior
       → MetadataBehavior
-        → ParentDocumentIngestionBehavior   (present when UseParentDocumentRetrieval() called)
-          → EmbeddingBehavior
-            → StorageBehavior
+        → LlmMetadataExtractionBehavior
+          → TagIngestionBehavior
+            → ChunkSanitiserBehavior
+              → ParentDocumentIngestionBehavior
+                → EmbeddingBehavior
+                  → SparseEmbeddingBehavior
+                    → StorageBehavior
 ```
 
 ### Retrieval behavior chain
 
-Retrieval is handled by `PipelineRetriever`, which executes a sequence of singleton behaviors assembled by `RetrievalPipelineBuilder`. Each behavior checks per-call flags on `RetrievalOptions` and either applies its logic or passes through to the next behavior:
+Retrieval is handled by `PipelineRetriever`, which executes a sequence of singleton behaviors assembled by `RetrievalPipelineBuilder`. The default chain, outermost first:
 
 ```
-ResultCacheBehavior              (present when UseCaching() called)
-  → LostInTheMiddleBehavior      (always present)
-    → MmrBehavior                (always present)
-      → RedundancyFilterBehavior (always present)
-        → ParentDocumentRetrievalBehavior  (present when UseParentDocumentRetrieval() called)
-          → RerankingBehavior    (present when IReranker registered)
-            → MultiQueryBehavior (present when IQueryExpander registered)
-              → HydeBehavior     (present when IHypotheticalDocumentGenerator registered)
-                → EmbeddingCacheBehavior  (present when UseCaching() called)
-                  → FilterBehavior        (always present — applies RetrievalOptions.Filter spec)
-                    → VectorStoreBehavior (base — always present)
+SelfQueryBehavior
+  → ResultCacheBehavior
+    → LostInTheMiddleBehavior
+      → ContextBudgetBehavior
+        → MmrBehavior
+          → RedundancyFilterBehavior
+            → ParentDocumentRetrievalBehavior
+              → RerankingBehavior
+                → RetrievalGuardBehavior
+                  → AdaptiveRetrievalBehavior
+                    → CorrectiveRagBehavior
+                      → MultiQueryBehavior
+                        → HydeBehavior
+                          → EmbeddingCacheBehavior
+                            → FilterBehavior
+                              → EnsembleBehavior
+                                → VectorStoreBehavior
 ```
+
+Every behavior in both default chains is always listed. One whose service is not registered, or whose per-call flag on `RetrievalOptions` is off, passes straight through to the next. `UseRaptor`, `UseGraphRag`, `UseMindMapExtraction`, `UseContextualCompressionInRetrieval`, `AddRagDiagnostics` and the audit log insert behaviors of their own.
+
+**Behaviors that re-select results.** `MmrBehavior`, `RedundancyFilterBehavior`, `RerankingBehavior` and `ParentDocumentRetrievalBehavior` each decide again which results survive and in what order. A behavior that makes the final cut, such as a per-document cap, has to sit outside all of them, or one of them overrules it. `ContextBudgetBehavior` and `LostInTheMiddleBehavior` sit outside them for that reason.
+
+### Changing the chain
+
+`AddRagNet`'s `ingestion:` and `retrieval:` delegates run **before** `configure`, so they cannot see a behavior a `Use*` call places. To change the final chain, register a hook in `configure`. Hooks run after every `Use*` call and in the order they were registered:
+
+```csharp
+// The builder resolves every behavior in the chain by its concrete type, so register a
+// replacement before placing it.
+services.AddSingleton<MyRaptorBehavior>();
+services.AddRagNet(rag => rag
+    .UseRaptor(leafStorePath: "raptor-leaves.db")
+    .ConfigureIngestionPipeline(p => p.Replace<RaptorIngestionBehavior, MyRaptorBehavior>())
+    .ConfigureRetrievalPipeline(p => p.Move<RaptorRetrievalBehavior>(after: typeof(RerankingBehavior))));
+
+public sealed class MyRaptorBehavior : IIngestionBehavior
+{
+    public ValueTask<IngestionResult> HandleAsync(
+        IngestionContext context,
+        CancellationToken cancellationToken,
+        Func<IngestionContext, CancellationToken, ValueTask<IngestionResult>> next) =>
+        next(context, cancellationToken);
+}
+```
+
+| Method | What it does |
+|--------|--------------|
+| `Add<T>(after:, before:)` | Inserts `T` next to an anchor. Idempotent: a behavior already in the chain keeps its first position. |
+| `Move<T>(after:, before:)` | Places `T` next to an anchor, moving it when it is already in the chain. |
+| `Replace<TOld, TNew>()` | Puts `TNew` in the position of `TOld`. |
+| `TryAdd<T>(...)`, `TryReplace<TOld, TNew>()` | The same, for an anchor or a type that may be absent: nothing happens when it is. |
+| `AddFirst<T>()` | Retrieval only: inserts `T` outermost. |
+
+Keep a behavior that searches outside `EnsembleBehavior`: with hybrid search on, `EnsembleBehavior` answers the query itself and never calls the behaviors inside it. Keep a behavior that adds chunks at ingestion, such as `RaptorIngestionBehavior`, before `SparseEmbeddingBehavior`, so its chunks get sparse vectors too.
+
+Each of these is logged as a warning when the pipeline is next built, through the container's `ILoggerFactory`; for a hook that runs during `AddRagNet`, that is the first build. A hook registered after a pipeline was built changes the builder but not that pipeline, and its warnings wait for the next build. Register logging before the first build: without a logger factory the warnings are dropped. The chain is built as it always was:
+
+- `Add` of a behavior not yet in the chain, with an anchor that is not there: the behavior is placed innermost. `Add` of a behavior already in the chain returns before it looks at the anchor.
+- `Move` with an anchor that is not there: a behavior already in the chain stays where it is, and one that is not is placed innermost.
+- `Replace` of a type that is not in the chain: nothing is replaced.
+- `after:` given together with `before:`: only `after:` is used.
+- A `Use*` call's `Add` or `AddFirst` of a behavior that an `ingestion:` or `retrieval:` delegate already placed: the delegate's position is kept.
+- An `Add` or `AddFirst` from a hook or an `ingestion:` or `retrieval:` delegate of a behavior already in the chain: nothing changes. Use `Move` to place an existing behavior.
+
+From 4.0 each of these throws, and the `ingestion:` and `retrieval:` delegates run at the same point as the hooks. A `Use*` call in `configure` that adds a behavior another `Use*` call already placed stays a no-op, so a composition root that reaches the same `Use*` call twice keeps working. Call `Use*` methods in `configure`, not inside a hook: a `Use*` call made inside a hook counts as that hook's own code, so its add of a behavior already in the chain is warned about now and throws from 4.0. See [issue #1157](https://github.com/MarcelRoozekrans/Rag.NET/issues/1157).
 
 Behaviors catch non-cancellation exceptions and fall back gracefully. `RetrievalOptions` is a `sealed record` so behaviors can use `with` expressions to modify options (e.g., over-fetch `TopK`) without mutating the caller's instance.
 

@@ -122,4 +122,7 @@ internal static partial class RagPipelineLog
 
     [LoggerMessage(EventId = 1729411340, EventName = "native_hybrid_hidden_by_decorator", Level = LogLevel.Warning, Message = "EnsembleBehavior: native hybrid search is unavailable because the registered store is wrapped by {Decorator}, which does not forward IHybridSearchable; {InnerStore} supports it. Falling back to client-side fusion. See issue #544")]
     internal static partial void NativeHybridHiddenByDecorator(ILogger logger, string decorator, string innerStore);
+
+    [LoggerMessage(EventId = 1102409317, EventName = "pipeline_placement_missed", Level = LogLevel.Warning, Message = "{Problem} See issue #1102")]
+    internal static partial void PipelinePlacementMissed(ILogger logger, string problem);
 }
