@@ -196,12 +196,33 @@ public static class RagBuilderExtensions
     /// </remarks>
     public static TBuilder UseRbac<TBuilder>(this TBuilder builder)
         where TBuilder : IRagBuilder
+        => builder.UseRbac(static _ => { });
+
+    /// <summary>
+    /// Filters retrieved chunks to those the current caller may see, with a choice about chunks that
+    /// carry no <c>allowed_roles</c>.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="RbacOptions.Untagged"/> set to <see cref="UntaggedChunks.Deny"/> returns an untagged
+    /// chunk to no caller. Unless it is set to <see cref="UntaggedChunks.Allow"/> explicitly, a
+    /// startup check counts the stored chunks without <c>allowed_roles</c> and logs a warning with
+    /// the count, because Rag.NET 4.0 will deny them by default.
+    /// </remarks>
+    /// <param name="builder">The builder to register into.</param>
+    /// <param name="configure">Adjusts <see cref="RbacOptions"/>.</param>
+    public static TBuilder UseRbac<TBuilder>(this TBuilder builder, Action<RbacOptions> configure)
+        where TBuilder : IRagBuilder
     {
+        ArgumentNullException.ThrowIfNull(configure);
+        var opts = new RbacOptions();
+        configure(opts);
+
         // ICallerContext must be registered separately (e.g. via AddRagNetAspNetCoreSecurity)
         builder.Services.AddSingleton<IRetrievalGuard>(sp =>
             new RbacRetrievalGuard(
                 sp.GetRequiredService<ICallerContext>(),
-                sp.GetService<ILogger<RbacRetrievalGuard>>()));
+                sp.GetService<ILogger<RbacRetrievalGuard>>(),
+                opts));
         return builder;
     }
 

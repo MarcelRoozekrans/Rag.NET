@@ -19,11 +19,14 @@ public sealed partial class TrustLevelRetrievalGuard(
         activity?.SetTag("security.guard.type", "trustlevel");
         activity?.SetTag("security.guard.action", "drop");
 
+        var untaggedLevel = options.Untagged == UntaggedChunks.Deny ? "untrusted" : "internal";
         List<SearchResult>? filtered = null;
         for (var i = 0; i < results.Count; i++)
         {
             var result = results[i];
-            var trustLevel = result.Chunk.Metadata.TryGetValue(ReservedMetadataKeys.TrustLevel, out var tl) ? tl.ToString() : "internal";
+            var trustLevel = result.Chunk.Metadata.TryGetValue(ReservedMetadataKeys.TrustLevel, out var tl)
+                ? tl.ToString()
+                : untaggedLevel;
             var docId = result.Chunk.DocumentId.Value;
 
             if (string.Equals(trustLevel, "untrusted", StringComparison.OrdinalIgnoreCase) && options.DropUntrusted)

@@ -131,4 +131,33 @@ public class TrustLevelRetrievalGuardTests
         sut.Inspect([MakeResult("external", "doc-x")]);
         Assert.DoesNotContain(logger.Entries, e => e.Level == LogLevel.Warning);
     }
+
+    [Fact]
+    public void Inspect_UntaggedDeny_UntaggedChunkDroppedAsUntrusted()
+    {
+        var sut = new TrustLevelRetrievalGuard(
+            new TrustLevelGuardOptions { Untagged = UntaggedChunks.Deny }, NullLogger<TrustLevelRetrievalGuard>.Instance);
+        var inspected = sut.Inspect([MakeResult(null, "untagged"), MakeResult("internal", "tagged")]);
+        var only = Assert.Single(inspected);
+        Assert.Equal("tagged", only.Chunk.DocumentId.Value);
+    }
+
+    [Fact]
+    public void Inspect_UntaggedDeny_UntaggedChunkKeptWhenDropUntrustedFalse()
+    {
+        var sut = new TrustLevelRetrievalGuard(
+            new TrustLevelGuardOptions { Untagged = UntaggedChunks.Deny, DropUntrusted = false },
+            NullLogger<TrustLevelRetrievalGuard>.Instance);
+        Assert.Single(sut.Inspect([MakeResult(null)]));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(UntaggedChunks.Allow)]
+    public void Inspect_UntaggedNotDenied_UntaggedChunkKeptAsInternal(UntaggedChunks? untagged)
+    {
+        var sut = new TrustLevelRetrievalGuard(
+            new TrustLevelGuardOptions { Untagged = untagged }, NullLogger<TrustLevelRetrievalGuard>.Instance);
+        Assert.Single(sut.Inspect([MakeResult(null)]));
+    }
 }
