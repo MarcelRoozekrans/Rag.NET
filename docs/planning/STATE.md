@@ -1,8 +1,23 @@
-**Last updated:** 2026-12-04. **Next:** the operator picks the next item. Candidates: **#1071**,
-bulk tagging in the CLI, which builds on the count capability #1068 added; **#1162**, the count on
-the six other stores; **#888**, additive. Release PR for 3.3.0, or whatever release-please names
-it, waits for the operator. Also open: **#1128** when the simulator stalls again, and check that
-the next scheduled nightly is green.
+**Last updated:** 2026-12-04. **Next:** the operator picks the next item. Candidates: **#1162**,
+the count on the six other stores, which now also holds Qdrant's `IChunkMetadataWritable`;
+**#1166**, the same write on both BM25 indexes, which needs a design choice between the same
+interface and a sibling capability; **#888**, additive. Release PR **#1165**, 3.3.0, now carries
+#1163 and #1167 and waits for the operator. Also open: **#1128** when the simulator stalls again,
+and check that the next scheduled nightly is green.
+
+**#1167, merged** as a41b69dd on 2026-12-04, closes #1071. Design record
+`docs/plans/2026-12-04-bulk-tagging-design.md`; the operator chose every recommended option.
+`ragnet tag <key>=<value> [--where k=v]... [--overwrite] [--dry-run]` sets only `allowed_roles` or
+`trust_level`, validated before configuration is read. `IChunkMetadataWritable` in Abstractions,
+with `CountChunksToSetAsync` for the exact dry run and `SetChunkMetadataAsync`, implemented by the
+in-memory store and pgvector, forwarded by the resilient store through its pipeline and by the
+federated store after checking every member. The keyword-index copy is out of scope, filed as
+#1166; Qdrant's write was added to #1162. Two CodeRabbit findings, both fixed: `--dry-run` and
+`--where` on `ingest` or `query` are now rejected, and the process test pins the in-memory store.
+CodeRabbit rate-limited the second review for 45 minutes. Locally the test guard needed 4 GB free:
+a VBCSCompiler server left by a Release build held 2.4 GB, so run `dotnet build-server shutdown
+--vbcscompiler` after building and test with `--no-build`. `tests/Rag.NET.Testing` is a fixture
+library with no test SDK, not a test project.
 
 **4.0.0, planned.** The operator chose on 2026-12-03 to collect every breaking change into one
 major release. Each change ships first as a non-breaking 3.x step; the switch-overs wait for 4.0.0.
