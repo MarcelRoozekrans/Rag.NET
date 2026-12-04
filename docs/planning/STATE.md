@@ -1,18 +1,23 @@
-**Last updated:** 2026-12-03. **Next:** merge **#1158** once CodeRabbit approves its head and CI
-is green; then the next 3.x step toward **4.0.0**, #1157. Also open: **#1128** when the simulator
-stalls again, and check that the next scheduled nightly is green.
+**Last updated:** 2026-12-04. **Next:** merge **#1158** once CodeRabbit approves its head and CI
+is green, if it is not merged yet; then the next 3.x step toward **4.0.0**, #1157. Also open:
+**#1128** when the simulator stalls again, and check that the next scheduled nightly is green.
 
 **4.0.0, planned.** The operator chose on 2026-12-03 to collect every breaking change into one
 major release. Each change ships first as a non-breaking 3.x step; the switch-overs wait for 4.0.0.
 `docs/plans/2026-12-03-next-major-design.md` lists them, milestone **4.0.0** holds #1102, #1068 and
-#1082, and **#1157** tracks the switch-overs. #888 is additive and ships in a minor.
+#1082, and **#1157** tracks the switch-overs. #888 is additive and ships in a minor. The 4.0 rule
+for adding an existing behaviour is scoped to host code, meaning the `AddRagNet` delegates and the
+hooks; a `Use*` call in `configure` stays idempotent. The operator chose that on 2026-12-04.
 
-**#1158, open.** The 3.x step of #1102: `RagBuilder.ConfigureIngestionPipeline` and
-`ConfigureRetrievalPipeline` hooks that run after `configure`, `Move`, `TryAdd`, `TryReplace`, and
-a warning on the first build for each missed anchor and for a `Use*` call's `Add` of a behaviour the
-`AddRagNet` delegate placed. One CodeRabbit round with eight findings, all fixed in 85db9c7d;
-waiting on its next review, due about 21:00 UTC. Next 3.x candidates: #1068's opt-in, which needs
-#1071's metadata capability, and #888.
+**#1158, open or just merged.** The 3.x step of #1102: `ConfigureIngestionPipeline` and
+`ConfigureRetrievalPipeline` hooks, `Move`, `TryAdd`, `TryReplace`, and a warning on the first
+build for every placement 4.0 will reject. Hooks run during registration only; `Build` holds no
+lock while it resolves behaviours. Eleven rounds, each approved by the operator past ci-watch's
+four: three found lock-order deadlocks, which ended in the lock-free design; the rest were
+warnings and docs. CodeRabbit paused auto-review on the branch, so every review needs one
+`@coderabbitai review`. It approves only with no open thread, and it can post a finding as a
+thread without a review object, so count open threads, not reviews. Next 3.x candidates: #1068's
+opt-in, which needs #1071's metadata capability, and #888.
 
 **Where we are.** 3.1.0 and 3.1.1 are released. 3.1.1 carries #1150, which closed #1138. Its
 `publish-nuget` stopped after 69 of 74 packages on the 300-second push timeout; the operator
