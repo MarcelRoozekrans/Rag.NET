@@ -9,7 +9,7 @@ namespace Rag.NET.DependencyInjection;
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>Every miss is recorded, and logged on the first build (#1102).</b> An anchor that is not in
+/// <b>Every miss is recorded, and logged on the next build (#1102).</b> An anchor that is not in
 /// the chain used to put the behaviour innermost, a replace of a type that is not there did
 /// nothing, and <c>after:</c> silently beat <c>before:</c>. A host could not tell, and a
 /// <c>Replace</c> of an anchor a <c>Use*</c> call relies on left that feature's behaviour behind

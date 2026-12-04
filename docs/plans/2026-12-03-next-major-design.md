@@ -18,7 +18,7 @@ logs a warning or carries `[Obsolete]`, and the docs name the 4.0 behaviour.
 | Item | 3.x step, non-breaking | 4.0 switch-over |
 |------|------------------------|-----------------|
 | #1102 delegate order | `RagBuilder.ConfigureIngestionPipeline` and `ConfigureRetrievalPipeline`, run last | `AddRagNet`'s `ingestion:` and `retrieval:` delegates run last too |
-| #1102 strict anchors | A missing anchor, or `after:` and `before:` together, logs a warning on the first build | `Add`, `Move` and `Replace` throw `InvalidOperationException`, or `ArgumentException` for both anchors |
+| #1102 strict anchors | A missing anchor, or `after:` and `before:` together, logs a warning on the next build | `Add`, `Move` and `Replace` throw `InvalidOperationException`, or `ArgumentException` for both anchors |
 | #1102 moving a placed behaviour | `Move<T>(after:, before:)`. A warning naming `Move` for each add the 4.0 rule will reject: an `Add` or `AddFirst` from a hook or an `AddRagNet` delegate of a behaviour already in the chain, and a `Use*` call's `Add` or `AddFirst` of a behaviour the `ingestion:` or `retrieval:` delegate placed | Host code, meaning the `AddRagNet` delegates and the hooks, throws on an `Add` or `AddFirst` of a behaviour already in the chain, naming `Move`. A `Use*` call's add of a behaviour another `Use*` call placed stays idempotent: layered composition roots reach the same `Use*` call twice. A `Use*` call made inside a hook counts as the hook's own code |
 | #1068 deny-by-default | The opt-in for RBAC and the trust-level guard, with the startup count | Untagged chunks are denied by default; the option opts out |
 | Obsolete forwarders | Already `[Obsolete]` | Delete `SettlePolicy.For` and the one-argument `GraphChunkRoutingBehavior` constructor |
@@ -54,7 +54,9 @@ with an anchor that is missing appends innermost, `Replace` of a missing type do
   hook; `Add` stays idempotent, so it cannot.
 - **`TryAdd<T>(after:, before:)`** and **`TryReplace<TOld, TNew>()`** do nothing when the anchor
   or the old type is missing. They are for an anchor the caller knows may be absent, and do not
-  warn about one. `TryAdd` without an anchor behaves as `Add`.
+  warn about one. `TryAdd` without an anchor inserts as `Add` does. For a behaviour already in the
+  chain `TryAdd` does nothing and stays silent, in 3.x and from 4.0: it adds only what is absent,
+  where `Add` from host code warns and later throws.
 - **Warnings.** `Add` of a behaviour not yet in the chain and `Move` record a missing anchor;
   `Add` of a behaviour already in the chain returns before it looks at the anchor. `Replace`
   records a missing replaced type, and every method records `after:` with `before:`. A `Use*`

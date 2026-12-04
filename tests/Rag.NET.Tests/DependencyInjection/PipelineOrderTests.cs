@@ -422,6 +422,44 @@ public sealed class PipelineOrderTests
         Assert.Contains("Move", warning, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// <c>TryAdd</c> adds a behaviour only when it is absent, so unlike <c>Add</c> it stays silent
+    /// for one already in the chain, in 3.x and from 4.0.
+    /// </summary>
+    [Fact]
+    public void TryAddInAHookOfABehaviourAlreadyInTheChain_ChangesNothingAndLogsNothing()
+    {
+        var services = new ServiceCollection();
+        services.AddRagNet(rag =>
+        {
+            rag.Services.RagIngestionPipeline("UseSomething").Add<FirstIngestion>(after: typeof(EmbeddingBehavior));
+            rag.ConfigureIngestionPipeline(p => p.TryAdd<FirstIngestion>().TryAdd<FirstIngestion>(after: typeof(ParseBehavior)));
+        });
+        var builder = services.RagIngestionPipeline("test");
+        var types = builder.GetBehaviorTypes().ToList();
+
+        Assert.Equal(types.IndexOf(typeof(EmbeddingBehavior)) + 1, types.IndexOf(typeof(FirstIngestion)));
+        Assert.Empty(BuildAndCollectWarnings(builder));
+    }
+
+    /// <summary>
+    /// A warning recorded after a build, by a hook registered late, is logged on the next build;
+    /// a pipeline already built is not rebuilt.
+    /// </summary>
+    [Fact]
+    public void AWarningRecordedAfterABuild_IsLoggedOnTheNextBuild()
+    {
+        var builder = new IngestionPipelineBuilder();
+        using var provider = ProviderWithFakeLogging(out var collector);
+        _ = builder.Build(provider);
+
+        builder.Add<FirstIngestion>(after: typeof(SecondIngestion));
+        Assert.Empty(Warnings(collector));
+
+        _ = builder.Build(provider);
+        Assert.Single(Warnings(collector));
+    }
+
     [Fact]
     public void AddInAHookOfANewBehaviour_LogsNothing()
     {

@@ -55,7 +55,7 @@ public sealed class RetrievalPipelineBuilder
     /// <see cref="Move{T}"/>.
     /// <para>
     /// A missing anchor places the behaviour innermost, and both anchors together use only
-    /// <paramref name="after"/>. Each is logged as a warning on the first build; from 4.0 both
+    /// <paramref name="after"/>. Each is logged as a warning on the next build; from 4.0 both
     /// throw. Use <see cref="TryAdd{T}"/> for an anchor that may be absent.
     /// </para>
     /// </remarks>
@@ -77,7 +77,8 @@ public sealed class RetrievalPipelineBuilder
     /// <remarks>
     /// For an anchor the caller knows may be missing, such as a behaviour another <c>Use*</c> call
     /// adds. A missing anchor is not logged: <see cref="Add{T}"/> logs it, and throws from 4.0.
-    /// Without an anchor, and for a behaviour already in the chain, this is <see cref="Add{T}"/>.
+    /// Without an anchor this is <see cref="Add{T}"/>. A behaviour already in the chain stays where it
+    /// is, and is not logged: <see cref="Add{T}"/> logs that from a hook, and throws from 4.0.
     /// </remarks>
     public RetrievalPipelineBuilder TryAdd<T>(Type? after = null, Type? before = null)
         where T : IRetrievalBehavior
@@ -100,7 +101,7 @@ public sealed class RetrievalPipelineBuilder
     /// keeps the first position. A behaviour not yet in the chain is inserted as
     /// <see cref="Add{T}"/> would. When the anchor is missing, a behaviour already in the chain
     /// stays where it is and one that is not is placed innermost; either way a warning is logged on
-    /// the first build, and from 4.0 it throws.
+    /// the next build, and from 4.0 it throws.
     /// </remarks>
     public RetrievalPipelineBuilder Move<T>(Type? after = null, Type? before = null)
         where T : IRetrievalBehavior
@@ -135,7 +136,7 @@ public sealed class RetrievalPipelineBuilder
     /// <returns>This builder, for chaining.</returns>
     /// <remarks>
     /// When <typeparamref name="TOld"/> is not in the chain nothing changes and a warning is logged
-    /// on the first build; from 4.0 that throws. Use <see cref="TryReplace{TOld, TNew}"/> when it may
+    /// on the next build; from 4.0 that throws. Use <see cref="TryReplace{TOld, TNew}"/> when it may
     /// be absent.
     /// </remarks>
     public RetrievalPipelineBuilder Replace<TOld, TNew>()

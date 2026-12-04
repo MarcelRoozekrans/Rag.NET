@@ -291,7 +291,7 @@ public sealed class MyRaptorBehavior : IIngestionBehavior
 
 Keep a behavior that searches outside `EnsembleBehavior`: with hybrid search on, `EnsembleBehavior` answers the query itself and never calls the behaviors inside it. Keep a behavior that adds chunks at ingestion, such as `RaptorIngestionBehavior`, before `SparseEmbeddingBehavior`, so its chunks get sparse vectors too.
 
-Each of these is logged as a warning when the pipeline is first built, through the container's `ILoggerFactory`. Register logging before the first build: without a logger factory the warnings are dropped. The chain is built as it always was:
+Each of these is logged as a warning when the pipeline is next built, through the container's `ILoggerFactory`; for a hook that runs during `AddRagNet`, that is the first build. A hook registered after a pipeline was built changes the builder but not that pipeline, and its warnings wait for the next build. Register logging before the first build: without a logger factory the warnings are dropped. The chain is built as it always was:
 
 - `Add` of a behavior not yet in the chain, with an anchor that is not there: the behavior is placed innermost. `Add` of a behavior already in the chain returns before it looks at the anchor.
 - `Move` with an anchor that is not there: a behavior already in the chain stays where it is, and one that is not is placed innermost.
