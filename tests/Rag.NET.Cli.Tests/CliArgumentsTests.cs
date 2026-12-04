@@ -166,4 +166,23 @@ public sealed class CliArgumentsTests
         Assert.True(CliArguments.Parse(["tag", "allowed_roles=hr", "--dry-run"]).DryRun);
         Assert.False(CliArguments.Parse(["tag", "allowed_roles=hr"]).DryRun);
     }
+
+    [Theory]
+    [InlineData("ingest", "./docs", "--dry-run")]
+    [InlineData("query", "question", "--where", "provider_id=wiki")]
+    public void UnsupportedOptionError_NamesATagOnlyOptionOnAnotherCommand(params string[] args)
+    {
+        var error = CliArguments.UnsupportedOptionError(CliArguments.Parse(args));
+
+        Assert.NotNull(error);
+        Assert.Contains("'tag'", error, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("tag", "allowed_roles=hr", "--dry-run", "--where", "provider_id=wiki")]
+    [InlineData("ingest", "./docs", "--overwrite")]
+    public void UnsupportedOptionError_IsNullWhenEveryOptionBelongsToTheCommand(params string[] args)
+    {
+        Assert.Null(CliArguments.UnsupportedOptionError(CliArguments.Parse(args)));
+    }
 }

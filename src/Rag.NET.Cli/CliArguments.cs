@@ -86,6 +86,30 @@ internal static class CliArguments
         };
     }
 
+    /// <summary>
+    /// Names an option that only <c>tag</c> reads when another command was given, or returns
+    /// <see langword="null"/>.
+    /// </summary>
+    /// <remarks>
+    /// <c>--dry-run</c> and <c>--where</c> are taken out of the positional text for every command,
+    /// so on <c>ingest</c> or <c>query</c> they would otherwise vanish: <c>ingest --dry-run</c>
+    /// would ingest for real.
+    /// </remarks>
+    public static string? UnsupportedOptionError(ParsedArguments parsed)
+    {
+        ArgumentNullException.ThrowIfNull(parsed);
+
+        if (string.Equals(parsed.Command, "tag", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        var option = parsed.DryRun ? "--dry-run" : parsed.Where.Count > 0 ? "--where" : null;
+        return option is null
+            ? null
+            : $"{option} applies only to 'tag'; '{parsed.Command}' does not support it.";
+    }
+
     private static bool IsHelpFlag(string token) =>
         string.Equals(token, "--help", StringComparison.OrdinalIgnoreCase) ||
         string.Equals(token, "-h", StringComparison.OrdinalIgnoreCase);

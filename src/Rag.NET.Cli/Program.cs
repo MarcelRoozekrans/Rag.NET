@@ -55,6 +55,13 @@ if (string.IsNullOrWhiteSpace(parsed.Argument))
     return 1;
 }
 
+if (CliArguments.UnsupportedOptionError(parsed) is { } optionError)
+{
+    await Console.Error.WriteLineAsync(optionError).ConfigureAwait(false);
+    CliOutput.WriteUsage(Console.Error);
+    return 1;
+}
+
 TagCommand.Request? tagRequest = null;
 if (string.Equals(parsed.Command, "tag", StringComparison.OrdinalIgnoreCase)
     && !TagCommand.TryCreateRequest(parsed, out tagRequest, out var tagError))

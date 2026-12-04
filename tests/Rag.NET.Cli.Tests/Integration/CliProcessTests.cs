@@ -166,9 +166,21 @@ public sealed class CliProcessTests
         Assert.Contains("\"Chunks\": 0", run.Stdout, StringComparison.Ordinal);
     }
 
-    // Loopback endpoints need no key, and nothing in a tag run calls a model.
+    [Fact]
+    public async Task Ingest_WithDryRun_ExitsOneInsteadOfIngesting()
+    {
+        var run = await RunAsync("ingest", "./docs", "--dry-run");
+
+        Assert.Equal(1, run.ExitCode);
+        Assert.Contains("--dry-run", run.Stderr, StringComparison.Ordinal);
+        Assert.Equal(string.Empty, run.Stdout.Trim());
+    }
+
+    // Loopback endpoints need no key, and nothing in a tag run calls a model. The store kind is set
+    // explicitly so that a RagNet__VectorStore__Kind in the runner's environment cannot leak in.
     private static readonly Dictionary<string, string> LocalConfiguration = new(StringComparer.Ordinal)
     {
+        ["RagNet__VectorStore__Kind"] = "InMemory",
         ["RagNet__ChatClient__Endpoint"] = "http://localhost:9/v1",
         ["RagNet__ChatClient__Model"] = "unused",
         ["RagNet__Embeddings__Endpoint"] = "http://localhost:9/v1",
