@@ -1,6 +1,7 @@
-**Last updated:** 2026-12-04. **Next:** merge **#1158** once CodeRabbit approves its head and CI
-is green, if it is not merged yet; then the next 3.x step toward **4.0.0**, #1157. Also open:
-**#1128** when the simulator stalls again, and check that the next scheduled nightly is green.
+**Last updated:** 2026-12-04. **Next:** design **#1068**, the 3.x step of deny-by-default for
+untagged chunks, on branch `feat/deny-by-default-1068`; start with brainstorming, and put each design
+choice to the operator. Release PR **#1160**, 3.2.0, waits for the operator. Also open: **#1128**
+when the simulator stalls again, and check that the next scheduled nightly is green.
 
 **4.0.0, planned.** The operator chose on 2026-12-03 to collect every breaking change into one
 major release. Each change ships first as a non-breaking 3.x step; the switch-overs wait for 4.0.0.
@@ -9,15 +10,26 @@ major release. Each change ships first as a non-breaking 3.x step; the switch-ov
 for adding an existing behaviour is scoped to host code, meaning the `AddRagNet` delegates and the
 hooks; a `Use*` call in `configure` stays idempotent. The operator chose that on 2026-12-04.
 
-**#1158, open or just merged.** The 3.x step of #1102: `ConfigureIngestionPipeline` and
-`ConfigureRetrievalPipeline` hooks, `Move`, `TryAdd`, `TryReplace`, and a warning on the first
-build for every placement 4.0 will reject. Hooks run during registration only; `Build` holds no
-lock while it resolves behaviours. Eleven rounds, each approved by the operator past ci-watch's
-four: three found lock-order deadlocks, which ended in the lock-free design; the rest were
-warnings and docs. CodeRabbit paused auto-review on the branch, so every review needs one
-`@coderabbitai review`. It approves only with no open thread, and it can post a finding as a
-thread without a review object, so count open threads, not reviews. Next 3.x candidates: #1068's
-opt-in, which needs #1071's metadata capability, and #888.
+**#1068, next.** The operator chose it on 2026-12-04 as the next 3.x step: the only 4.0
+switch-over still without its 3.x step. Scope from the issue: an options overload for `UseRbac` and
+a matching choice on `TrustLevelGuardOptions`, so an untagged chunk is denied, or treated as the
+least trusted level; without the option nothing changes. When either option denies, a startup check
+counts the untagged chunks in the configured store and logs a warning with the count, and the
+application still starts. `docs/guide/security.md` describes the option and that 4.0 makes it the
+default. The issue body still says 1.x and 2.0; read them as 3.x and 4.0. Open question for the
+design: how the startup check counts untagged chunks through `IVectorStore`, which may need an
+optional capability. #1071, bulk tagging in the CLI, depends on #1068 and plans an optional
+metadata-update capability next to `IVectorStore`; design the count so the two fit together. No
+public API may break.
+
+**#1158, merged** as bf5188ad on 2026-12-04: the 3.x step of #1102. `ConfigureIngestionPipeline`
+and `ConfigureRetrievalPipeline` hooks, `Move`, `TryAdd`, `TryReplace`, and a warning on the next
+build for every placement 4.0 will reject. `TryAdd` of a behaviour already in the chain stays
+silent, in 3.x and from 4.0; the operator chose that on 2026-12-04. Twelve rounds, each past
+ci-watch's four approved by the operator. It is in release PR #1160 as 3.2.0, a minor: no major
+ships now. #1102 stays open for its 4.0 switch-overs. CodeRabbit paused auto-review on that branch;
+a new PR may review on its own, but if not, post one `@coderabbitai review`. It approves only with no
+open thread, and it can post a finding as a thread without a review object, so count open threads.
 
 **Where we are.** 3.1.0 and 3.1.1 are released. 3.1.1 carries #1150, which closed #1138. Its
 `publish-nuget` stopped after 69 of 74 packages on the 300-second push timeout; the operator
