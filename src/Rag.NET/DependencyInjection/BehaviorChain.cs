@@ -250,14 +250,17 @@ internal sealed class BehaviorChain(string pipelineName, IEnumerable<Type> defau
 
     /// <summary>
     /// Records the warning for an add of a behaviour already in the chain, when 4.0 makes that add
-    /// throw: from a hook, or from a <c>Use*</c> call that meets a behaviour a delegate placed.
+    /// throw: from a hook or an <c>AddRagNet</c> delegate, or from a <c>Use*</c> call that meets a
+    /// behaviour a delegate placed. A <c>Use*</c> call that meets one another <c>Use*</c> call
+    /// placed stays silent.
     /// </summary>
     private void WarnOnExisting(Type behavior, string method)
     {
-        if (_hookDepth > 0)
+        if (_hookDepth > 0 || _inDelegatePhase)
         {
+            var caller = _hookDepth > 0 ? "a hook" : "AddRagNet's delegate";
             Warn($"{method}<{behavior.Name}>: {behavior.Name} is already in the {pipelineName}, so this " +
-                 "call from a hook changes nothing. From 4.0 an add of a behaviour already in the chain " +
+                 $"call from {caller} changes nothing. From 4.0 an add of a behaviour already in the chain " +
                  "from host code throws; place it with Move instead.");
         }
         else if (!_inDelegatePhase && _placedByDelegate.Remove(behavior))

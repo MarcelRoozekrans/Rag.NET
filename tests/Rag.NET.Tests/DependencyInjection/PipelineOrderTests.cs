@@ -431,6 +431,29 @@ public sealed class PipelineOrderTests
         Assert.Empty(BuildAndCollectWarnings(services.RagIngestionPipeline("test")));
     }
 
+    [Fact]
+    public void AddInADelegateOfABehaviourAlreadyInTheChain_LogsAWarningNamingMove()
+    {
+        var services = new ServiceCollection();
+        services.AddRagNet(ingestion: p => p.Add<EmbeddingBehavior>(after: typeof(ParseBehavior)));
+
+        var warning = Assert.Single(BuildAndCollectWarnings(services.RagIngestionPipeline("test")));
+
+        Assert.Contains(nameof(EmbeddingBehavior), warning, StringComparison.Ordinal);
+        Assert.Contains("Move", warning, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AddFirstInADelegateOfABehaviourItAlreadyAdded_LogsAWarning()
+    {
+        var services = new ServiceCollection();
+        services.AddRagNet(retrieval: p => p.AddFirst<FirstRetrieval>().AddFirst<FirstRetrieval>());
+
+        var warning = Assert.Single(BuildAndCollectWarnings(services.RagRetrievalPipeline("test")));
+
+        Assert.Contains("Move", warning, StringComparison.Ordinal);
+    }
+
     // ── Helpers ──────────────────────────────────────────────────────────
 
     private static List<string> BuildAndCollectWarnings(IngestionPipelineBuilder builder)

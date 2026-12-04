@@ -298,7 +298,7 @@ Each of these is logged as a warning when the pipeline is first built, and the c
 - `Replace` of a type that is not in the chain: nothing is replaced.
 - `after:` given together with `before:`: only `after:` is used.
 - A `Use*` call's `Add` or `AddFirst` of a behavior that an `ingestion:` or `retrieval:` delegate already placed: the delegate's position is kept.
-- An `Add` or `AddFirst` from a hook of a behavior already in the chain: nothing changes. Use `Move` to place an existing behavior.
+- An `Add` or `AddFirst` from a hook or an `ingestion:` or `retrieval:` delegate of a behavior already in the chain: nothing changes. Use `Move` to place an existing behavior.
 
 From 4.0 each of these throws, and the `ingestion:` and `retrieval:` delegates run at the same point as the hooks. A `Use*` call that adds a behavior another `Use*` call already placed stays a no-op, so a composition root that reaches the same `Use*` call twice keeps working. See [issue #1157](https://github.com/MarcelRoozekrans/Rag.NET/issues/1157).
 
