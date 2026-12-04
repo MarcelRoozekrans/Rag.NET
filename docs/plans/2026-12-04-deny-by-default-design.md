@@ -52,7 +52,7 @@ Checked against the branch at c8facfad.
 3. **Which stores implement it here:** `InMemoryVectorStore`, `PgVectorStore` with one `COUNT` over
    the JSONB metadata, and the forwarding decorators `ResilientVectorStore` and
    `FederatedVectorStore`. The federated store supports the count only when every member does, and
-   sums them; a partial sum would understate. The other six stores get a follow-up issue.
+   sums them; a partial sum would understate. The other six stores follow in #1162.
 4. **The startup check is a background hosted service** in `Rag.NET.Security`, which gains a
    reference to `Microsoft.Extensions.Hosting.Abstractions`.
    - `UseRbac` and `UseTrustLevelGuard` register the key to check unless `Untagged` is an explicit
