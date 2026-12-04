@@ -25,6 +25,8 @@ dotnet tool install --global Rag.NET.Cli
 ```
 ragnet ingest <path> [--overwrite]   Ingest a file or a directory of files.
 ragnet query <question> [--top-k N]  Retrieve chunks relevant to a question.
+ragnet tag <key>=<value> [--where <key>=<value>]... [--overwrite] [--dry-run]
+                                     Set allowed_roles or trust_level on stored chunks.
 ```
 
 `ragnet` with no arguments, `--help` or `-h` prints usage and exits 0.
@@ -61,6 +63,44 @@ files failed still reports the ones that succeeded:
 
 Logs go to stderr, never stdout. Stdout is the result channel, and a log line in the middle of it
 would break every pipe the tool is meant to feed.
+
+### Tagging stored chunks
+
+`tag` sets `allowed_roles` or `trust_level` on chunks that are already stored, without ingesting
+them again and without calling the embedding model. It prepares a corpus for
+[deny-by-default](security.md#untagged-chunks-allow-or-deny), where a chunk without
+`allowed_roles` is hidden from every caller and one without `trust_level` counts as `untrusted`.
+
+```bash
+ragnet tag allowed_roles=hr,finance --where provider_id=hr-share --dry-run
+ragnet tag trust_level=external --where document_id=9f2c… --overwrite
+```
+
+- Only `allowed_roles` and `trust_level` can be set. `allowed_roles` takes a comma-separated list;
+  `trust_level` takes `internal`, `external` or `untrusted`.
+- `--where` selects chunks by an exact metadata value, and every `--where` must match. Every chunk
+  carries `document_id` and `file_name`, and chunks from a data provider carry `provider_id`.
+  Without `--where` the whole store is tagged.
+- By default only chunks without the key change. `--overwrite` also replaces a different value.
+- `--dry-run` reports how many chunks would change and changes nothing.
+
+The answer is the request and the number of chunks changed, or that would change:
+
+```json
+{
+  "Key": "allowed_roles",
+  "Value": "hr,finance",
+  "Where": { "provider_id": "hr-share" },
+  "Overwrite": false,
+  "DryRun": true,
+  "Chunks": 120
+}
+```
+
+It needs a store that can set metadata in place: `PgVector` can, and so can `InMemory`, though an
+in-memory store is empty in a new process. With `Qdrant` the command exits 1 and says the store
+cannot do it. It tags the vector store only; a BM25 keyword index configured in your own
+application keeps its own copy of the metadata and needs a re-ingest.
 
 ### Re-ingesting the same file makes a second document
 

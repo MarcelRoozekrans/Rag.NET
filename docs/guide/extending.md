@@ -265,6 +265,46 @@ the capability is missing.
 **Currently implemented by:** `InMemoryVectorStore` and `PgVectorStore`, and forwarded by
 `ResilientVectorStore` and `FederatedVectorStore` (#1068).
 
+### Optional: `IChunkMetadataWritable`
+
+Implement if your backend can set a metadata value on stored chunks in place:
+
+```csharp
+public interface IChunkMetadataWritable
+{
+    bool SupportsMetadataWrite => true;
+
+    Task<long> CountChunksToSetAsync(
+        string key,
+        MetadataValue value,
+        IDictionary<string, MetadataValue>? filter,
+        bool overwrite,
+        CancellationToken cancellationToken = default);
+
+    Task<long> SetChunkMetadataAsync(
+        string key,
+        MetadataValue value,
+        IDictionary<string, MetadataValue>? filter,
+        bool overwrite,
+        CancellationToken cancellationToken = default);
+}
+```
+
+`ragnet tag` needs it to prepare a corpus for deny-by-default (see
+[Security — Untagged chunks](security.md#untagged-chunks-allow-or-deny)). A chunk changes when it
+matches every entry of `filter`, with the semantics of `MetadataFilterMatcher.Matches`, and has no
+entry for `key`, or, with `overwrite`, has a different value. Keep every other metadata entry,
+leave the embeddings alone, and return the number of chunks changed. `CountChunksToSetAsync` counts
+the same chunks without changing them. A store whose collection does not exist yet returns zero
+from both rather than creating it.
+
+`SupportsMetadataWrite` works like `SupportsMetadataCount`: `ResilientVectorStore` reports what its
+inner store can do and runs the write through its pipeline, and `FederatedVectorStore` supports it
+only when every member does, checking all of them before it writes to any.
+
+**Currently implemented by:** `InMemoryVectorStore` and `PgVectorStore`, and forwarded by
+`ResilientVectorStore` and `FederatedVectorStore` (#1071).
+
 Pinecone and Chroma are like Redis: their record ids are derived (`documentId:chunkIndex`), so the
 lookup is a fetch by id with no query and no filter. Chroma needed a `/get` endpoint added to its
 client first — a derived id is no use if the API cannot ask for one, and its `/get` returns *flat*

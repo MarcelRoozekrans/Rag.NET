@@ -9,6 +9,7 @@ public sealed class CliOutputTests
     [InlineData("ingest")]
     [InlineData("QUERY")]
     [InlineData("Evaluate")]
+    [InlineData("tag")]
     public void IsKnownCommand_RecognisedCommand_ReturnsTrueRegardlessOfCase(string command)
     {
         Assert.True(CliOutput.IsKnownCommand(command));
@@ -43,5 +44,6 @@ public sealed class CliOutputTests
         var text = writer.ToString();
         Assert.Contains("ragnet ingest", text, StringComparison.Ordinal);
         Assert.Contains("ragnet query", text, StringComparison.Ordinal);
+        Assert.Contains("ragnet tag", text, StringComparison.Ordinal);
     }
 }

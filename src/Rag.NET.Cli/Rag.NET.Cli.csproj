@@ -10,13 +10,13 @@
          explicitly here or `dotnet pack` silently produces nothing for it — a codeless "packaging
          has been disabled" advisory instead of a package. PackabilityTests guards the pairing. -->
     <IsPackable>true</IsPackable>
-    <Description>Command-line tool for Rag.NET (`ragnet`): ingest a file or directory into, and retrieve chunks from, a configured pipeline — appsettings.json or environment variables, the same seam Rag.NET.Mcp.Tool uses.</Description>
+    <Description>Command-line tool for Rag.NET (`ragnet`): ingest a file or directory into, retrieve chunks from, and tag the stored chunks of, a configured pipeline — appsettings.json or environment variables, the same seam Rag.NET.Mcp.Tool uses.</Description>
     <PackageTags>$(PackageTags);cli;dotnet-tool</PackageTags>
-    <!-- unit: Rag.NET.Cli.Tests exercises CliArguments' parsing and IngestCommand/QueryCommand
-         against a fake IRagPipeline, no process launched. Program.cs itself stays thin (parse,
-         build the host, dispatch to those two) and is not exercised directly — the same split
-         Rag.NET.Mcp.Tool's own VerifiedBy note describes for its ProgramArguments/
-         ApiKeyAuthorization pair. -->
+    <!-- unit: Rag.NET.Cli.Tests exercises CliArguments' parsing, IngestCommand/QueryCommand
+         against a fake IRagPipeline and TagCommand against the in-memory store, no process
+         launched. Program.cs itself stays thin (parse, build the host, dispatch to those three)
+         and is not exercised directly — the same split Rag.NET.Mcp.Tool's own VerifiedBy note
+         describes for its ProgramArguments/ApiKeyAuthorization pair. -->
     <!-- Milestone 6, Phase 6.2: the shipped binary spawned as a real process; real stdout, stderr and exit codes (CliProcessTests). -->
     <VerifiedBy>integration</VerifiedBy>
   </PropertyGroup>

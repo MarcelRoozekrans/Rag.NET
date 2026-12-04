@@ -18,7 +18,7 @@ namespace Rag.NET.PgVector;
 /// pipelines skip sparse work entirely instead of computing SPLADE vectors that nothing could
 /// store.
 /// </summary>
-public partial class PgVectorStore : IVectorStore, ICollectionManageable, IChunkLookup, IChunkMetadataCountable, IDisposable
+public partial class PgVectorStore : IVectorStore, ICollectionManageable, IChunkLookup, IChunkMetadataCountable, IChunkMetadataWritable, IDisposable
 {
     /// <summary>
     /// pgvector refuses to build an HNSW index on a column wider than this
@@ -377,6 +377,90 @@ public partial class PgVectorStore : IVectorStore, ICollectionManageable, IChunk
     private static string CountMissingKeySql(bool hasFilter) => hasFilter
         ? "SELECT count(*) FROM rag_chunks WHERE NOT (metadata ? $1) AND metadata @> $2::jsonb"
         : "SELECT count(*) FROM rag_chunks WHERE NOT (metadata ? $1)";
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// One <c>count(*)</c> with the predicate <see cref="SetChunkMetadataAsync"/> updates by. Like
+    /// <see cref="CountChunksMissingKeyAsync"/> it does not initialise: before the table exists the
+    /// count is zero and nothing is created.
+    /// </remarks>
+    public Task<long> CountChunksToSetAsync(
+        string key,
+        MetadataValue value,
+        IDictionary<string, MetadataValue>? filter,
+        bool overwrite,
+        CancellationToken cancellationToken = default) =>
+        ExecuteMetadataWriteAsync("SELECT count(*) FROM rag_chunks", key, value, filter, overwrite, count: true, cancellationToken);
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// One <c>UPDATE</c> that merges the key into the JSONB metadata with <c>||</c>, so every other
+    /// key is kept and no embedding is touched; the sparse vector on the same row is untouched too.
+    /// The statement is atomic. It does not initialise: before the table exists nothing changes,
+    /// nothing is created and the result is zero.
+    /// </remarks>
+    public Task<long> SetChunkMetadataAsync(
+        string key,
+        MetadataValue value,
+        IDictionary<string, MetadataValue>? filter,
+        bool overwrite,
+        CancellationToken cancellationToken = default) =>
+        ExecuteMetadataWriteAsync("UPDATE rag_chunks SET metadata = metadata || $2::jsonb", key, value, filter, overwrite, count: false, cancellationToken);
+
+    // $1 is the key, $2 a one-entry JSON object holding the key and value, so the update merges it
+    // and the overwrite test compares like with like; $3 is the filter, as a containment test.
+    private async Task<long> ExecuteMetadataWriteAsync(
+        string head,
+        string key,
+        MetadataValue value,
+        IDictionary<string, MetadataValue>? filter,
+        bool overwrite,
+        bool count,
+        CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(key);
+        var hasFilter = filter is { Count: > 0 };
+
+        var sql = head + (overwrite
+            ? " WHERE (NOT (metadata ? $1) OR metadata -> $1 IS DISTINCT FROM $2::jsonb -> $1)"
+            : " WHERE NOT (metadata ? $1)");
+        if (hasFilter)
+        {
+            sql += " AND metadata @> $3::jsonb";
+        }
+
+        var conn = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using (conn.ConfigureAwait(false))
+        {
+            var cmd = new NpgsqlCommand(sql, conn);
+            await using (cmd.ConfigureAwait(false))
+            {
+                cmd.Parameters.AddWithValue(key);
+                cmd.Parameters.AddWithValue(NpgsqlTypes.NpgsqlDbType.Jsonb,
+                    MetadataSerializer.SerializeMetadata(new Dictionary<string, MetadataValue>(StringComparer.Ordinal) { [key] = value }));
+                if (hasFilter)
+                {
+                    cmd.Parameters.AddWithValue(NpgsqlTypes.NpgsqlDbType.Jsonb,
+                        MetadataSerializer.SerializeMetadata(filter!));
+                }
+
+                try
+                {
+                    if (!count)
+                    {
+                        return await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                    }
+
+                    var result = await cmd.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+                    return Convert.ToInt64(result, CultureInfo.InvariantCulture);
+                }
+                catch (PostgresException ex) when (string.Equals(ex.SqlState, PostgresErrorCodes.UndefinedTable, StringComparison.Ordinal))
+                {
+                    return 0;
+                }
+            }
+        }
+    }
 
     private const string LookupSql = """
         SELECT c.document_id, c.chunk_index, c.text, c.metadata
