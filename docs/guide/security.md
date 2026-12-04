@@ -469,6 +469,21 @@ when there are none. The count never fails the application:
   that builds a service provider without a host never runs it.
 - It scans the store once: pgvector counts with one query that reads the whole `rag_chunks` table.
 
+**Tagging a stored corpus.** `ragnet tag` sets `allowed_roles` or `trust_level` on chunks that are
+already stored, without ingesting them again, so the count can reach zero before you choose `Deny`:
+
+```bash
+ragnet tag allowed_roles=hr --where provider_id=hr-share --dry-run
+ragnet tag allowed_roles=hr --where provider_id=hr-share
+ragnet tag trust_level=external --where provider_id=web-crawl
+```
+
+By default only chunks without the key change; `--overwrite` replaces a different value too.
+`--dry-run` prints how many chunks would change. See [the CLI guide](cli.md#tagging-stored-chunks)
+for the options and the stores it supports. It tags the vector store only: a BM25 keyword index
+keeps its own copy of each chunk's metadata, and keyword hits read that copy, so re-ingest to retag
+it.
+
 
 ## PII Detection and Redaction
 

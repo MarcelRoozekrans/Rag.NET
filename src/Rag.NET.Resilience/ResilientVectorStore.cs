@@ -39,7 +39,7 @@ namespace Rag.NET.Resilience;
 /// — it meant not reached at all.
 /// </para>
 /// </remarks>
-public class ResilientVectorStore : IVectorStore, IScoreScaleAware, IChunkLookup, IChunkMetadataCountable, IVectorStoreDecorator
+public class ResilientVectorStore : IVectorStore, IScoreScaleAware, IChunkLookup, IChunkMetadataCountable, IChunkMetadataWritable, IVectorStoreDecorator
 {
     /// <summary>Creates a decorator over <paramref name="inner"/>.</summary>
     /// <param name="inner">The store to decorate.</param>
@@ -141,6 +141,52 @@ public class ResilientVectorStore : IVectorStore, IScoreScaleAware, IChunkLookup
             ? countable.CountChunksMissingKeyAsync(key, filter, cancellationToken)
             : throw new NotSupportedException(
                 $"{Inner.GetType().Name} cannot count chunks by metadata: it does not implement {nameof(IChunkMetadataCountable)}.");
+
+    /// <inheritdoc/>
+    public bool SupportsMetadataWrite => Inner is IChunkMetadataWritable { SupportsMetadataWrite: true };
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Not retried, like <see cref="CountChunksMissingKeyAsync"/>: it is a read that previews the
+    /// write. An inner store without the capability throws <see cref="NotSupportedException"/>;
+    /// check <see cref="SupportsMetadataWrite"/> first.
+    /// </remarks>
+    /// <exception cref="NotSupportedException">The inner store cannot set metadata.</exception>
+    public Task<long> CountChunksToSetAsync(
+        string key,
+        MetadataValue value,
+        IDictionary<string, MetadataValue>? filter,
+        bool overwrite,
+        CancellationToken cancellationToken = default) =>
+        RequireWritable().CountChunksToSetAsync(key, value, filter, overwrite, cancellationToken);
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Runs through the resilience pipeline, like <see cref="StoreAsync"/>. The write is
+    /// idempotent, so a retry is safe; after a retry the count is what the last attempt changed.
+    /// </remarks>
+    /// <exception cref="NotSupportedException">The inner store cannot set metadata.</exception>
+    public Task<long> SetChunkMetadataAsync(
+        string key,
+        MetadataValue value,
+        IDictionary<string, MetadataValue>? filter,
+        bool overwrite,
+        CancellationToken cancellationToken = default)
+    {
+        var writable = RequireWritable();
+        return Pipeline.ExecuteAsync(
+            static async (state, ct) => await state.writable
+                .SetChunkMetadataAsync(state.key, state.value, state.filter, state.overwrite, ct)
+                .ConfigureAwait(false),
+            (writable, key, value, filter, overwrite),
+            cancellationToken).AsTask();
+    }
+
+    private IChunkMetadataWritable RequireWritable() =>
+        Inner is IChunkMetadataWritable { SupportsMetadataWrite: true } writable
+            ? writable
+            : throw new NotSupportedException(
+                $"{Inner.GetType().Name} cannot set chunk metadata: it does not implement {nameof(IChunkMetadataWritable)}.");
 
     /// <summary>
     /// Creates the decorator variant that preserves <paramref name="inner"/>'s capability

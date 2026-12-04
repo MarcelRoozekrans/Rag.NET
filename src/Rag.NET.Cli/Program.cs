@@ -55,6 +55,22 @@ if (string.IsNullOrWhiteSpace(parsed.Argument))
     return 1;
 }
 
+if (CliArguments.UnsupportedOptionError(parsed) is { } optionError)
+{
+    await Console.Error.WriteLineAsync(optionError).ConfigureAwait(false);
+    CliOutput.WriteUsage(Console.Error);
+    return 1;
+}
+
+TagCommand.Request? tagRequest = null;
+if (string.Equals(parsed.Command, "tag", StringComparison.OrdinalIgnoreCase)
+    && !TagCommand.TryCreateRequest(parsed, out tagRequest, out var tagError))
+{
+    await Console.Error.WriteLineAsync(tagError).ConfigureAwait(false);
+    CliOutput.WriteUsage(Console.Error);
+    return 1;
+}
+
 using var cts = new CancellationTokenSource();
 Console.CancelKeyPress += (_, e) =>
 {
@@ -62,9 +78,10 @@ Console.CancelKeyPress += (_, e) =>
     cts.Cancel();
 };
 
-return await RunAsync(parsed, cts.Token).ConfigureAwait(false);
+return await RunAsync(parsed, tagRequest, cts.Token).ConfigureAwait(false);
 
-static async Task<int> RunAsync(CliArguments.ParsedArguments parsed, CancellationToken cancellationToken)
+static async Task<int> RunAsync(
+    CliArguments.ParsedArguments parsed, TagCommand.Request? tagRequest, CancellationToken cancellationToken)
 {
     // HostApplicationBuilderSettings with Args left unset deliberately excludes the command-line
     // configuration source: this CLI's own arguments (a bare file path, a multi-word question)
@@ -89,10 +106,16 @@ static async Task<int> RunAsync(CliArguments.ParsedArguments parsed, Cancellatio
     }
 
     using var host = builder.Build();
-    var pipeline = host.Services.GetRequiredService<IRagPipeline>();
 
     try
     {
+        if (tagRequest is not null)
+        {
+            return await RunTagAsync(host.Services.GetRequiredService<IVectorStore>(), tagRequest, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        var pipeline = host.Services.GetRequiredService<IRagPipeline>();
         return string.Equals(parsed.Command, "ingest", StringComparison.OrdinalIgnoreCase)
             ? await RunIngestAsync(pipeline, parsed, cancellationToken).ConfigureAwait(false)
             : await RunQueryAsync(pipeline, parsed, cancellationToken).ConfigureAwait(false);
@@ -120,6 +143,14 @@ static async Task<int> RunQueryAsync(
     var result = await QueryCommand
         .RunAsync(pipeline, parsed.Argument!, parsed.TopK, cancellationToken)
         .ConfigureAwait(false);
+    CliOutput.WriteJson(Console.Out, result);
+    return 0;
+}
+
+static async Task<int> RunTagAsync(
+    IVectorStore store, TagCommand.Request request, CancellationToken cancellationToken)
+{
+    var result = await TagCommand.RunAsync(store, request, cancellationToken).ConfigureAwait(false);
     CliOutput.WriteJson(Console.Out, result);
     return 0;
 }

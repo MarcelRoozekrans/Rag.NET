@@ -72,6 +72,9 @@ ragnet ingest ./docs [--overwrite]
 
 # Retrieve the chunks a question matches
 ragnet query "What is Retrieval-Augmented Generation?" [--top-k 5]
+
+# Set allowed_roles or trust_level on stored chunks, without re-ingesting
+ragnet tag allowed_roles=hr --where provider_id=hr-share [--overwrite] [--dry-run]
 ```
 
 Output goes to stdout as JSON, one object per invocation — meant to be piped to another tool
@@ -79,6 +82,13 @@ Output goes to stdout as JSON, one object per invocation — meant to be piped t
 above and the `InMemory` warning — go to stderr, never stdout. `ingest` exits `1` if any file
 failed (the failures are still listed in the JSON on stdout); `query` exits `1` if retrieval
 itself failed.
+
+`tag` prepares a stored corpus for deny-by-default. It sets only `allowed_roles` or
+`trust_level`; `--where key=value` selects chunks by exact metadata, by default only chunks without
+the key change, `--overwrite` replaces a different value, and `--dry-run` only counts. It needs a
+store that can set metadata in place, which `PgVector` and `InMemory` can and `Qdrant` cannot yet,
+and it tags the vector store only, not a BM25 keyword index. It exits `1` on a usage error or a
+store without the capability.
 
 ### `evaluate` — deferred
 
