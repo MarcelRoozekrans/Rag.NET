@@ -57,6 +57,9 @@ services.AddRagNet(rag => rag
 RBAC filters retrieved chunks by the caller's roles against each document's
 `allowed_roles` tag: `rag.UseRbac()` plus an `ICallerContext` implementation — or the
 ready-made `ClaimsPrincipal` binding in `Rag.NET.Security.AspNetCore`.
+A chunk without `allowed_roles` passes for every caller unless you set
+`rag.UseRbac(o => o.Untagged = UntaggedChunks.Deny)`; Rag.NET 4.0 makes deny the default, and a
+startup check warns with the number of untagged chunks until you choose.
 
 ## Full guide
 

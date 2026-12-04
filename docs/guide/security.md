@@ -49,8 +49,9 @@ chunk the moment RBAC is registered on an existing corpus, turning a security fe
 outage. Tagging at ingest is the mechanism, and untagged content is treated as public because that
 is what it was before you turned the feature on.
 
-If you need deny-by-default, tag every document at ingest and treat an untagged chunk as a bug in
-your ingestion, not in your retrieval.
+If you need deny-by-default, set `Untagged = UntaggedChunks.Deny`: see
+[Untagged chunks: allow or deny](#untagged-chunks-allow-or-deny). **Rag.NET 4.0 makes deny the
+default.** Until you choose, a startup check counts the untagged chunks and warns.
 
 #### Trust levels: untagged chunks are `internal`
 
@@ -59,6 +60,8 @@ the most trusted value. Registered over a corpus ingested without trust tagging,
 
 Same reasoning as RBAC, same consequence: the feature is real, and it protects exactly the content
 you tagged. See [`UseTrustLevelGuard` treats untagged content as trusted](#usetrustlevelguard-treats-untagged-content-as-trusted).
+`TrustLevelGuardOptions.Untagged = UntaggedChunks.Deny` treats them as `untrusted` instead, and 4.0
+makes that the default.
 
 **A third thing worth knowing, which is narrower scope rather than a fail-open default:**
 `UseQuerySanitiser` applies to `AskAsync` and `AskStreamingAsync` and **not to `RetrieveAsync`** — so
@@ -304,6 +307,17 @@ should mark what it fetches as `external` or `untrusted`. `TrustLevelGuardOption
 happens: `DropUntrusted` (default `true`) removes `untrusted` chunks, and `WarnOnExternal` (default
 `true`) logs when `external` ones are retrieved.
 
+`Untagged` chooses what an untagged chunk counts as. `UntaggedChunks.Deny` treats it as `untrusted`,
+the least trusted level, so with `DropUntrusted` on it is dropped:
+
+```csharp
+services.AddRagNet(b => b.UseTrustLevelGuard(o => o.Untagged = UntaggedChunks.Deny));
+```
+
+Left unset it counts as `internal`, as before, and the
+[startup check](#untagged-chunks-allow-or-deny) warns with the number of chunks without
+`trust_level`, because Rag.NET 4.0 will treat them as `untrusted` by default.
+
 ### Prompt hardening
 
 `UsePromptHardening` decorates the answer engine with a system prefix instructing the model to treat
@@ -421,6 +435,40 @@ services.AddRagNet(b => b
 ```
 
 > **Note:** `UseRbac()` resolves `ICallerContext` as a required service. If no implementation is registered, the application will throw `InvalidOperationException` at first retrieval. Always register `ICallerContext` before the pipeline is first used — either via `AddRagNetAspNetCoreSecurity()` or a custom implementation.
+
+### Untagged chunks: allow or deny
+
+`UseRbac` takes options. `Untagged` chooses what happens to a chunk without `allowed_roles`:
+
+```csharp
+services.AddRagNet(b => b.UseRbac(o => o.Untagged = UntaggedChunks.Deny));
+```
+
+| `Untagged` | A chunk without `allowed_roles` | Startup check |
+|---|---|---|
+| not set | is returned to every caller | warns with the count: 4.0 will deny them |
+| `UntaggedChunks.Allow` | is returned to every caller | none |
+| `UntaggedChunks.Deny` | is returned to no caller | warns with the count of chunks now hidden |
+
+`TrustLevelGuardOptions.Untagged` makes the same choice for `trust_level`, with deny meaning
+`untrusted`.
+
+**Rag.NET 4.0 changes what "not set" means: untagged chunks are denied.** Set `Untagged` explicitly
+now. `Allow` keeps today's behaviour through 4.0; `Deny` is 4.0's behaviour today.
+
+**The startup check.** Unless `Untagged` is an explicit `Allow`, `UseRbac` and `UseTrustLevelGuard`
+register a hosted service. At host start it counts, in the background, the stored chunks without
+`allowed_roles` or `trust_level` and logs one entry per key: a warning with the count, or information
+when there are none. The count never fails the application:
+
+- It needs a store that implements `IChunkMetadataCountable`. The in-memory store and pgvector do,
+  and the resilient and federated wrappers pass it through. With another store the check logs a
+  warning that no count is available; the guard still applies.
+- A count that throws logs a warning with the exception.
+- It is an `IHostedService`, so it runs under the .NET Generic Host or ASP.NET Core. A console app
+  that builds a service provider without a host never runs it.
+- It scans the store once: pgvector counts with one query that reads the whole `rag_chunks` table.
+
 
 ## PII Detection and Redaction
 

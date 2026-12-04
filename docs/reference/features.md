@@ -1096,6 +1096,8 @@ Store an `allowed_roles` metadata field on each chunk at ingest time (sourced fr
 
 **Why:** Multi-tenant or multi-department deployments need document-level access control. Without it, a query from a junior employee could surface HR performance reviews or M&A documents.
 
+**Untagged chunks:** a chunk without `allowed_roles` passes for every caller unless `UseRbac(o => o.Untagged = UntaggedChunks.Deny)` is set (#1068); `TrustLevelGuardOptions.Untagged` makes the same choice for `trust_level`. A startup check counts the untagged chunks through `IChunkMetadataCountable` and warns. Rag.NET 4.0 makes deny the default. See [the security guide](../guide/security.md#untagged-chunks-allow-or-deny).
+
 ---
 
 ### Audit Log
