@@ -195,6 +195,28 @@ public class QdrantMetadataWriteTests : IAsyncLifetime
         Assert.Equal(0L, await _sut.CountChunksMissingKeyAsync("trust_level", null, ct));
     }
 
+    [Fact]
+    public async Task SetChunkMetadata_CountsAPointAnotherWriteChangedAfterItsUpdate()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await _sut.StoreAsync([Chunk("a", 0), Chunk("a", 1)], ct);
+
+        _sut.MetadataPageWrittenForTesting = async token =>
+        {
+            _sut.MetadataPageWrittenForTesting = null;
+            Assert.Equal(2L, await _sut.SetChunkMetadataAsync("trust_level", "internal", null, overwrite: false, token));
+        };
+
+        Assert.Equal(2L, await _sut.SetChunkMetadataAsync("allowed_roles", "hr", null, overwrite: false, ct));
+
+        var results = await _sut.SearchAsync(new float[] { 1f, 0f, 0f }, new SearchOptions { TopK = 10 }, ct);
+        Assert.All(results, r =>
+        {
+            Assert.Equal("hr", r.Chunk.Metadata["allowed_roles"].ToString());
+            Assert.Equal("internal", r.Chunk.Metadata["trust_level"].ToString());
+        });
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

@@ -298,6 +298,12 @@ public class QdrantVectorStore
     /// </summary>
     internal Func<CancellationToken, Task>? MetadataPageReadForTesting { get; set; }
 
+    /// <summary>
+    /// Runs after <see cref="SetChunkMetadataAsync"/> writes a page and before it reads the page
+    /// back. Never set outside tests.
+    /// </summary>
+    internal Func<CancellationToken, Task>? MetadataPageWrittenForTesting { get; set; }
+
     /// <summary>Points read and rewritten per scroll page by <see cref="SetChunkMetadataAsync"/>.</summary>
     private const uint MetadataWritePageSize = 256;
 
@@ -365,7 +371,8 @@ public class QdrantVectorStore
     /// another write that changed the point in between makes the update a no-op instead of
     /// writing stale metadata back. A point skipped that way is read again in the next pass, until
     /// a pass loses nothing, at most <see cref="MaxMetadataWritePasses"/> times. The count is of
-    /// the points whose metadata afterwards holds exactly what this write set.
+    /// the selected points whose metadata afterwards holds the key with this value; a concurrent
+    /// write of the same value to the same point counts for both writes.
     /// </para>
     /// <para>
     /// A chunk stored while the write runs may be missed; running the write again picks it up. It
@@ -459,41 +466,52 @@ public class QdrantVectorStore
 
     /// <summary>
     /// Writes one page, each point conditional on the <c>metadata</c> read for it, then reads the
-    /// points back and returns how many hold exactly what was written.
+    /// points back and returns how many now hold <paramref name="value"/> for
+    /// <paramref name="key"/>.
     /// </summary>
+    /// <remarks>
+    /// The read-back checks the key, not the whole blob: another write may add its own key to a
+    /// point between this update and the read-back, and the point still counts. The update uses
+    /// <see cref="WriteOrderingType.Strong"/>, so on a replicated collection every replica applies
+    /// these conditional updates in the order the leader chose.
+    /// </remarks>
     private async Task<long> WriteMetadataPageAsync(
         IReadOnlyList<RetrievedPoint> page, string key, MetadataValue value, Value copy, CancellationToken cancellationToken)
     {
         var operations = new List<PointsUpdateOperation>(page.Count);
-        var written = new Dictionary<PointId, string>(page.Count);
+        var ids = new List<PointId>(page.Count);
         foreach (var point in page)
         {
-            var (operation, metadata) = BuildMetadataWriteOperation(point, key, value, copy);
-            operations.Add(operation);
-            written[point.Id] = metadata;
+            operations.Add(BuildMetadataWriteOperation(point, key, value, copy));
+            ids.Add(point.Id);
         }
 
-        await Client.UpdateBatchAsync(CollectionName, operations, wait: true, cancellationToken: cancellationToken)
+        await Client.UpdateBatchAsync(
+                CollectionName, operations, wait: true, ordering: WriteOrderingType.Strong, cancellationToken: cancellationToken)
             .ConfigureAwait(false);
+
+        if (MetadataPageWrittenForTesting is { } pageWritten)
+            await pageWritten(cancellationToken).ConfigureAwait(false);
 
         var after = await Client.RetrieveAsync(
             CollectionName,
-            [.. written.Keys],
+            ids,
             new WithPayloadSelector { Include = new PayloadIncludeSelector { Fields = { "metadata" } } },
             new WithVectorsSelector { Enable = false },
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
         return after.Count(point =>
             point.Payload.TryGetValue("metadata", out var stored)
-            && written.TryGetValue(point.Id, out var expected)
-            && string.Equals(stored.StringValue, expected, StringComparison.Ordinal));
+            && MetadataSerializer.DeserializeMetadata(stored.StringValue) is { IsSuccess: true } read
+            && read.Value.TryGetValue(key, out var held)
+            && held == value);
     }
 
     /// <summary>
     /// The update that sets <paramref name="key"/> on one point, in both copies, applied only while
-    /// the point's serialized <c>metadata</c> is still what was read; and that new serialized value.
+    /// the point's serialized <c>metadata</c> is still what was read.
     /// </summary>
-    private static (PointsUpdateOperation Operation, string Metadata) BuildMetadataWriteOperation(
+    private static PointsUpdateOperation BuildMetadataWriteOperation(
         RetrievedPoint point, string key, MetadataValue value, Value copy)
     {
         var hasMetadata = point.Payload.TryGetValue("metadata", out var serialized);
@@ -509,7 +527,7 @@ public class QdrantVectorStore
         unchanged.Must.Add(new Condition { HasId = new HasIdCondition { HasId = { point.Id } } });
         unchanged.Must.Add(hasMetadata ? MatchKeyword("metadata", serialized!.StringValue) : IsEmpty("metadata"));
 
-        var operation = new PointsUpdateOperation
+        return new PointsUpdateOperation
         {
             SetPayload = new PointsUpdateOperation.Types.SetPayload
             {
@@ -521,8 +539,6 @@ public class QdrantVectorStore
                 PointsSelector = new PointsSelector { Filter = unchanged },
             },
         };
-
-        return (operation, updated);
     }
 
     /// <summary>
