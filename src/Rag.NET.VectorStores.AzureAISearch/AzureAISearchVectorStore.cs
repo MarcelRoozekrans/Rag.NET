@@ -14,7 +14,8 @@ using RagSearchOptions = Rag.NET.Models.Options.SearchOptions;
 
 namespace Rag.NET.AzureAISearch;
 
-public sealed class AzureAISearchVectorStore : IVectorStore, IHybridSearchable, ICollectionManageable, IChunkLookup, IDisposable
+public sealed class AzureAISearchVectorStore
+    : IVectorStore, IHybridSearchable, ICollectionManageable, IChunkLookup, IChunkMetadataCountable, IDisposable
 {
     private const int SearchPageSize = 1000; // Azure AI Search maximum
     private const int DeleteBatchSize = 1000; // Azure AI Search maximum
@@ -627,6 +628,51 @@ public sealed class AzureAISearchVectorStore : IVectorStore, IHybridSearchable, 
         }
 
         return query;
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// One search for <c>*</c> that returns no documents, only <c>$count</c>, with the metadata
+    /// filter <see cref="SearchAsync"/> applies and <c>not metadata_entries/any(...)</c> on the
+    /// key. Like <see cref="DeleteByDocumentIdAsync"/> it does not initialise: before the index
+    /// exists the service answers 404, the count is zero and nothing is created.
+    /// </remarks>
+    public async Task<long> CountChunksMissingKeyAsync(
+        string key,
+        IDictionary<string, MetadataValue>? filter,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(key);
+
+        var searchOptions = new SearchOptions
+        {
+            Filter = BuildMissingKeyFilter(key, filter),
+            IncludeTotalCount = true,
+            Size = 0,
+        };
+
+        try
+        {
+            var response = await _searchClient.SearchAsync<SearchDocument>("*", searchOptions, cancellationToken)
+                .ConfigureAwait(false);
+            return response.Value.TotalCount
+                ?? throw new InvalidOperationException(
+                    $"Azure AI Search returned no count for index '{_indexName}' although one was requested.");
+        }
+        catch (RequestFailedException ex) when (ex.Status == 404)
+        {
+            return 0;
+        }
+    }
+
+    /// <summary>
+    /// The OData filter for chunks without <paramref name="key"/> that match
+    /// <paramref name="filter"/>.
+    /// </summary>
+    internal static string BuildMissingKeyFilter(string key, IDictionary<string, MetadataValue>? filter)
+    {
+        var missing = $"not metadata_entries/any(m: m/key eq '{EscapeODataString(key)}')";
+        return BuildMetadataFilter(filter) is { } matching ? $"{matching} and {missing}" : missing;
     }
 
     internal static string? BuildMetadataFilter(IDictionary<string, MetadataValue>? metadataFilter)
