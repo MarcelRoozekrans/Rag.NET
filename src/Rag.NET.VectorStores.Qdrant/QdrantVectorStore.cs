@@ -304,6 +304,12 @@ public class QdrantVectorStore
     /// </summary>
     internal Func<CancellationToken, Task>? MetadataPageWrittenForTesting { get; set; }
 
+    /// <summary>
+    /// Runs after each pass of <see cref="SetChunkMetadataAsync"/> and before the next. Never set
+    /// outside tests.
+    /// </summary>
+    internal Func<CancellationToken, Task>? MetadataPassWrittenForTesting { get; set; }
+
     /// <summary>Points read and rewritten per scroll page by <see cref="SetChunkMetadataAsync"/>.</summary>
     private const uint MetadataWritePageSize = 256;
 
@@ -321,11 +327,12 @@ public class QdrantVectorStore
     {
         ArgumentException.ThrowIfNullOrEmpty(key);
 
-        if (!await Client.CollectionExistsAsync(CollectionName, cancellationToken).ConfigureAwait(false))
-            return 0;
-
+        // Built first, so a key no filter path can address is rejected even without a collection.
         var condition = BuildMetadataFilter(filter) ?? new Filter();
         condition.Must.Add(IsEmpty(MetaFieldPath(key)));
+
+        if (!await Client.CollectionExistsAsync(CollectionName, cancellationToken).ConfigureAwait(false))
+            return 0;
 
         return (long)await Client.CountAsync(CollectionName, condition, exact: true, cancellationToken: cancellationToken)
             .ConfigureAwait(false);
@@ -344,13 +351,14 @@ public class QdrantVectorStore
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(key);
+        var selection = BuildMetadataWriteFilter(key, value, filter, overwrite);
 
         if (!await Client.CollectionExistsAsync(CollectionName, cancellationToken).ConfigureAwait(false))
             return 0;
 
         return (long)await Client.CountAsync(
                 CollectionName,
-                BuildMetadataWriteFilter(key, value, filter, overwrite),
+                selection,
                 exact: true,
                 cancellationToken: cancellationToken)
             .ConfigureAwait(false);
@@ -392,27 +400,31 @@ public class QdrantVectorStore
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(key);
+        var selection = BuildMetadataWriteFilter(key, value, filter, overwrite);
 
         if (!await Client.CollectionExistsAsync(CollectionName, cancellationToken).ConfigureAwait(false))
             return 0;
 
-        var selection = BuildMetadataWriteFilter(key, value, filter, overwrite);
-        long changed = 0;
+        // A point can be applied in one pass and, changed again by someone else, in another; it
+        // is still one changed chunk.
+        var changed = new HashSet<PointId>();
 
         for (var pass = 1; ; pass++)
         {
-            var (selected, applied) = await WriteMetadataPassAsync(selection, key, value, cancellationToken)
+            var (selected, applied) = await WriteMetadataPassAsync(selection, key, value, changed, cancellationToken)
                 .ConfigureAwait(false);
-            changed += applied;
+
+            if (MetadataPassWrittenForTesting is { } passWritten)
+                await passWritten(cancellationToken).ConfigureAwait(false);
 
             if (selected == applied)
-                return changed;
+                return changed.Count;
 
             if (pass == MaxMetadataWritePasses)
             {
                 throw new InvalidOperationException(
                     $"Setting '{key}' in Qdrant collection '{CollectionName}': concurrent writes kept changing " +
-                    $"{selected - applied} selected point(s) for {MaxMetadataWritePasses} passes. {changed} point(s) " +
+                    $"{selected - applied} selected point(s) for {MaxMetadataWritePasses} passes. {changed.Count} point(s) " +
                     "were changed; run the write again once the concurrent writes stop.");
             }
         }
@@ -422,11 +434,12 @@ public class QdrantVectorStore
     private const int MaxMetadataWritePasses = 5;
 
     /// <summary>
-    /// One scroll over the selection, writing each page conditionally. Returns how many points were
-    /// selected and how many now hold exactly the metadata this pass wrote.
+    /// One scroll over the selection, writing each page conditionally. Adds the points that now
+    /// hold the value to <paramref name="changed"/>, and returns how many points were selected and
+    /// how many of those now hold it.
     /// </summary>
     private async Task<(long Selected, long Applied)> WriteMetadataPassAsync(
-        Filter selection, string key, MetadataValue value, CancellationToken cancellationToken)
+        Filter selection, string key, MetadataValue value, HashSet<PointId> changed, CancellationToken cancellationToken)
     {
         var payloadSelector = new WithPayloadSelector
         {
@@ -453,8 +466,10 @@ public class QdrantVectorStore
                     await pageRead(cancellationToken).ConfigureAwait(false);
 
                 selected += page.Result.Count;
-                applied += await WriteMetadataPageAsync(page.Result, key, value, copy, cancellationToken)
+                var appliedIds = await WriteMetadataPageAsync(page.Result, key, value, copy, cancellationToken)
                     .ConfigureAwait(false);
+                applied += appliedIds.Count;
+                changed.UnionWith(appliedIds);
             }
 
             offset = page.NextPageOffset;
@@ -466,7 +481,7 @@ public class QdrantVectorStore
 
     /// <summary>
     /// Writes one page, each point conditional on the <c>metadata</c> read for it, then reads the
-    /// points back and returns how many now hold <paramref name="value"/> for
+    /// points back and returns the ids of those that now hold <paramref name="value"/> for
     /// <paramref name="key"/>.
     /// </summary>
     /// <remarks>
@@ -475,7 +490,7 @@ public class QdrantVectorStore
     /// <see cref="WriteOrderingType.Strong"/>, so on a replicated collection every replica applies
     /// these conditional updates in the order the leader chose.
     /// </remarks>
-    private async Task<long> WriteMetadataPageAsync(
+    private async Task<List<PointId>> WriteMetadataPageAsync(
         IReadOnlyList<RetrievedPoint> page, string key, MetadataValue value, Value copy, CancellationToken cancellationToken)
     {
         var operations = new List<PointsUpdateOperation>(page.Count);
@@ -500,11 +515,13 @@ public class QdrantVectorStore
             new WithVectorsSelector { Enable = false },
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
-        return after.Count(point =>
-            point.Payload.TryGetValue("metadata", out var stored)
-            && MetadataSerializer.DeserializeMetadata(stored.StringValue) is { IsSuccess: true } read
-            && read.Value.TryGetValue(key, out var held)
-            && held == value);
+        return [.. after
+            .Where(point =>
+                point.Payload.TryGetValue("metadata", out var stored)
+                && MetadataSerializer.DeserializeMetadata(stored.StringValue) is { IsSuccess: true } read
+                && read.Value.TryGetValue(key, out var held)
+                && held == value)
+            .Select(point => point.Id)];
     }
 
     /// <summary>
@@ -574,17 +591,20 @@ public class QdrantVectorStore
     /// <c>-</c> is therefore quoted, so <c>source.store</c> addresses <c>"meta_source.store"</c>
     /// rather than a <c>store</c> inside <c>meta_source</c>.
     /// </summary>
-    /// <exception cref="ArgumentException">The key holds a double quote, which a path cannot quote.</exception>
+    /// <exception cref="ArgumentException">
+    /// The key holds a double quote or a backslash, which Qdrant does not accept inside a quoted key.
+    /// </exception>
     private protected static string MetaFieldPath(string key)
     {
         var field = $"meta_{key}";
         if (key.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-'))
             return field;
 
-        if (key.Contains('"', StringComparison.Ordinal))
+        if (key.Contains('"', StringComparison.Ordinal) || key.Contains('\\', StringComparison.Ordinal))
         {
             throw new ArgumentException(
-                $"Metadata key '{key}' holds a double quote, which a Qdrant filter path cannot address.", nameof(key));
+                $"Metadata key '{key}' holds a double quote or a backslash, which a Qdrant filter path cannot address.",
+                nameof(key));
         }
 
         return $"\"{field}\"";

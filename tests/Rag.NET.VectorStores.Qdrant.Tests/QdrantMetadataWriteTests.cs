@@ -246,16 +246,84 @@ public class QdrantMetadataWriteTests : IAsyncLifetime
         Assert.Equal(1L, await _sut.CountChunksMissingKeyAsync("allowed_roles", null, ct));
     }
 
-    [Fact]
-    public async Task SetChunkMetadata_RejectsAKeyWithADoubleQuote()
+    [Theory]
+    [InlineData("a\"b")]
+    [InlineData("a\\b")]
+    public async Task KeysAQdrantPathCannotQuote_AreRejected(string key)
     {
         var ct = TestContext.Current.CancellationToken;
         await _sut.StoreAsync([Chunk("a", 0)], ct);
+        var filter = new Dictionary<string, MetadataValue>(StringComparer.Ordinal) { [key] = "x" };
+
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => _sut.SetChunkMetadataAsync(key, "hr", null, overwrite: false, ct));
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => _sut.CountChunksToSetAsync(key, "hr", null, overwrite: false, ct));
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => _sut.CountChunksMissingKeyAsync(key, null, ct));
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => _sut.SearchAsync(new float[] { 1f, 0f, 0f }, new SearchOptions { TopK = 1, MetadataFilter = filter }, ct));
+    }
+
+    [Fact]
+    public async Task KeysAQdrantPathCannotQuote_AreRejectedBeforeTheCollectionExists()
+    {
+        var ct = TestContext.Current.CancellationToken;
 
         await Assert.ThrowsAsync<ArgumentException>(
             () => _sut.SetChunkMetadataAsync("a\"b", "hr", null, overwrite: false, ct));
         await Assert.ThrowsAsync<ArgumentException>(
+            () => _sut.CountChunksToSetAsync("a\"b", "hr", null, overwrite: false, ct));
+        await Assert.ThrowsAsync<ArgumentException>(
             () => _sut.CountChunksMissingKeyAsync("a\"b", null, ct));
+    }
+
+    [Fact]
+    public async Task SetChunkMetadata_CountsAPointOnceAcrossPasses()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await _sut.StoreAsync([Chunk("a", 0, ("source", "x")), Chunk("b", 0, ("source", "x"))], ct);
+        using var client = new QdrantClient("localhost", _port);
+
+        async Task<global::Qdrant.Client.Grpc.RetrievedPoint> PointOf(string documentId, CancellationToken token) =>
+            Assert.Single((await client.ScrollAsync(CollectionName, limit: 10, cancellationToken: token)).Result,
+                p => string.Equals(p.Payload["document_id"].StringValue, documentId, StringComparison.Ordinal));
+
+        async Task ReplaceMetadata(global::Qdrant.Client.Grpc.RetrievedPoint point, string from, string to, CancellationToken token)
+        {
+            var metadata = point.Payload["metadata"].StringValue;
+            var replaced = metadata.Replace(from, to, StringComparison.Ordinal);
+            Assert.False(string.Equals(metadata, replaced, StringComparison.Ordinal));
+            await client.SetPayloadAsync(
+                CollectionName,
+                new Dictionary<string, global::Qdrant.Client.Grpc.Value>(StringComparer.Ordinal) { ["metadata"] = replaced },
+                Guid.Parse(point.Id.Uuid),
+                cancellationToken: token);
+        }
+
+        // Pass one: b changes an unrelated key before its update, so only a applies.
+        _sut.MetadataPageReadForTesting = async token =>
+        {
+            _sut.MetadataPageReadForTesting = null;
+            await ReplaceMetadata(await PointOf("b", token), "\"x\"", "\"y\"", token);
+        };
+
+        // After pass one counted a, a's tag is changed to another value, so pass two selects and
+        // applies a again.
+        _sut.MetadataPassWrittenForTesting = async token =>
+        {
+            _sut.MetadataPassWrittenForTesting = null;
+            var a = await PointOf("a", token);
+            await ReplaceMetadata(a, "\"hr\"", "\"sales\"", token);
+            await client.SetPayloadAsync(
+                CollectionName,
+                new Dictionary<string, global::Qdrant.Client.Grpc.Value>(StringComparer.Ordinal) { ["meta_allowed_roles"] = "sales" },
+                Guid.Parse(a.Id.Uuid),
+                cancellationToken: token);
+        };
+
+        Assert.Equal(2L, await _sut.SetChunkMetadataAsync("allowed_roles", "hr", null, overwrite: true, ct));
+        Assert.Equal(0L, await _sut.CountChunksToSetAsync("allowed_roles", "hr", null, overwrite: true, ct));
     }
 
     [Theory]
