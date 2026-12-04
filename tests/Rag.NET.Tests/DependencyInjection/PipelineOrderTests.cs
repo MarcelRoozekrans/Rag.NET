@@ -312,13 +312,13 @@ public sealed class PipelineOrderTests
         rag.ConfigureIngestionPipeline(_ =>
         {
             ingestionHookRunning.Set();
-            retrievalHookRunning.Wait(TimeSpan.FromSeconds(10), ct);
+            retrievalHookRunning.Wait(TimeSpan.FromSeconds(2), ct);
             rag.ConfigureRetrievalPipeline(static _ => { });
         });
         rag.ConfigureRetrievalPipeline(_ =>
         {
             retrievalHookRunning.Set();
-            ingestionHookRunning.Wait(TimeSpan.FromSeconds(10), ct);
+            ingestionHookRunning.Wait(TimeSpan.FromSeconds(2), ct);
             rag.ConfigureIngestionPipeline(static _ => { });
         });
         using var provider = ProviderWithFakeLogging(out _);
@@ -329,6 +329,44 @@ public sealed class PipelineOrderTests
         var finished = await Task.WhenAny(builds, Task.Delay(TimeSpan.FromSeconds(20), ct)) == builds;
 
         Assert.True(finished, "Two builds whose hooks register on each other's builder deadlocked.");
+        await builds;
+    }
+
+    /// <summary>
+    /// A hook that builds the other pipeline must not deadlock against a concurrent build of that
+    /// pipeline whose own hook builds this one.
+    /// </summary>
+    [Fact]
+    public async Task HooksThatBuildTheOtherPipeline_DoNotDeadlockConcurrentBuilds()
+    {
+        var services = new ServiceCollection();
+        services.AddRagNet();
+        var rag = new RagBuilder(services);
+        var ingestion = services.RagIngestionPipeline("test");
+        var retrieval = services.RagRetrievalPipeline("test");
+        using var provider = ProviderWithFakeLogging(out _);
+        using var ingestionHookRunning = new ManualResetEventSlim();
+        using var retrievalHookRunning = new ManualResetEventSlim();
+        var ct = TestContext.Current.CancellationToken;
+        rag.ConfigureIngestionPipeline(p =>
+        {
+            ingestionHookRunning.Set();
+            retrievalHookRunning.Wait(TimeSpan.FromSeconds(2), ct);
+            _ = retrieval.Build(provider);
+        });
+        rag.ConfigureRetrievalPipeline(p =>
+        {
+            retrievalHookRunning.Set();
+            ingestionHookRunning.Wait(TimeSpan.FromSeconds(2), ct);
+            _ = ingestion.Build(provider);
+        });
+
+        var builds = Task.WhenAll(
+            Task.Run(() => ingestion.Build(provider), ct),
+            Task.Run(() => retrieval.Build(provider), ct));
+        var finished = await Task.WhenAny(builds, Task.Delay(TimeSpan.FromSeconds(20), ct)) == builds;
+
+        Assert.True(finished, "Two builds whose hooks build each other's pipeline deadlocked.");
         await builds;
     }
 

@@ -168,7 +168,20 @@ public sealed class RetrievalPipelineBuilder
 
     private readonly Queue<Action<RetrievalPipelineBuilder>> _hooks = new();
     private readonly Lock _queueLock = new();
-    private readonly Lock _buildGate = new();
+    private Lock _buildGate = new();
+
+    /// <summary>
+    /// Makes this builder serialise its builds on <paramref name="gate"/>, the gate the other
+    /// pipeline of the same <c>AddRagNet</c> call uses.
+    /// </summary>
+    /// <param name="gate">The gate both builders share.</param>
+    /// <remarks>
+    /// A hook may build the other pipeline. With a gate per builder, two concurrent builds whose
+    /// hooks build each other's pipeline each held one gate and waited for the other. One shared,
+    /// re-entrant gate has no such cycle. It also serialises builds across the two pipelines,
+    /// which costs nothing: each is built once per container.
+    /// </remarks>
+    internal void ShareBuildGate(Lock gate) => _buildGate = gate;
     private ExceptionDispatchInfo? _hookFailure;
 
     /// <summary>Queues a hook from <see cref="RagBuilder.ConfigureRetrievalPipeline"/>.</summary>

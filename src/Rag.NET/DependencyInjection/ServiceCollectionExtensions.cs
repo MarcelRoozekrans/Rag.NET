@@ -46,6 +46,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton(sp => ingestionBuilder.Build(sp));
 
         var retrievalBuilder = new RetrievalPipelineBuilder();
+        retrievalBuilder.ShareBuildGate(ingestionBuilder.BuildGate);
         retrievalBuilder.RunAddRagNetDelegate(retrieval);
         services.AddSingleton(retrievalBuilder);
         services.AddSingleton(sp => retrievalBuilder.Build(sp));
