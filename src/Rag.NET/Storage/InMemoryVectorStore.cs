@@ -170,8 +170,8 @@ public sealed class InMemoryVectorStore : IVectorStore, ISparseSearchable, IChun
 
     /// <inheritdoc />
     /// <remarks>
-    /// Counts every chunk either search can return: the dense entries, and the sparse entries with no
-    /// dense entry under the same key, so a chunk stored both ways counts once.
+    /// Counts every chunk either search can return, by identity: a chunk stored both ways counts
+    /// once, when either of its copies lacks the key and matches the filter.
     /// </remarks>
     public Task<long> CountChunksMissingKeyAsync(
         string key, IDictionary<string, MetadataValue>? filter, CancellationToken cancellationToken = default)
@@ -183,10 +183,16 @@ public sealed class InMemoryVectorStore : IVectorStore, ISparseSearchable, IChun
         _lock.EnterReadLock();
         try
         {
-            foreach (var entry in _dense.Values)
+            // An identity stored both ways counts once, when either copy qualifies: the two copies
+            // can carry different metadata, and either search can return its own.
+            foreach (var (identity, entry) in _dense)
             {
-                if (IsMissingKey(entry.Embedded.Chunk, key, filter))
+                if (IsMissingKey(entry.Embedded.Chunk, key, filter)
+                    || (_sparseSlots.TryGetValue(identity, out var slot)
+                        && IsMissingKey(_slotEntries[slot].Chunk.Chunk, key, filter)))
+                {
                     count++;
+                }
             }
 
             foreach (var (identity, slot) in _sparseSlots)

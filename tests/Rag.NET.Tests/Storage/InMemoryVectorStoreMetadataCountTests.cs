@@ -77,4 +77,19 @@ public class InMemoryVectorStoreMetadataCountTests
 
         Assert.Equal(2L, await store.CountChunksMissingKeyAsync("allowed_roles", null, ct));
     }
+
+    [Fact]
+    public async Task CountChunksMissingKey_CountsAnIdentityWhenEitherCopyLacksTheKey()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var store = new InMemoryVectorStore();
+        await store.StoreAsync([Chunk("dense-tagged", 0, ("allowed_roles", "hr")), Chunk("sparse-tagged", 0)], ct);
+        await store.StoreSparseAsync(
+        [
+            (Chunk("dense-tagged", 0), new SparseVector { Indices = new int[] { 1 }, Values = new float[] { 1f } }),
+            (Chunk("sparse-tagged", 0, ("allowed_roles", "hr")), new SparseVector { Indices = new int[] { 1 }, Values = new float[] { 1f } }),
+        ], ct);
+
+        Assert.Equal(2L, await store.CountChunksMissingKeyAsync("allowed_roles", null, ct));
+    }
 }

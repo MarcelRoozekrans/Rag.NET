@@ -123,11 +123,16 @@ public static class RagBuilderExtensions
     /// adversarial sources can be excluded from the answer prompt.
     /// </summary>
     /// <remarks>
-    /// <b>A chunk with no <c>trust_level</c> key is treated as <c>internal</c></b> — the most
-    /// trusted value — so this guard drops nothing over a corpus ingested without trust tagging.
-    /// That is deliberate: denying untagged content would hide an entire existing corpus the moment
-    /// the guard is registered. Set the level at ingest, on whatever pulls the content. Emits a
-    /// <c>ragnet.security.guard</c> activity tagged <c>action=drop</c>.
+    /// <b>By default a chunk with no <c>trust_level</c> key is treated as <c>internal</c></b> — the
+    /// most trusted value — so this guard drops nothing over a corpus ingested without trust
+    /// tagging: denying untagged content would hide an entire existing corpus the moment the guard
+    /// is registered. <see cref="TrustLevelGuardOptions.Untagged"/> set to
+    /// <see cref="UntaggedChunks.Deny"/> treats such a chunk as <c>untrusted</c> instead, so with
+    /// <see cref="TrustLevelGuardOptions.DropUntrusted"/> on it is dropped. Unless
+    /// <c>Untagged</c> is an explicit <see cref="UntaggedChunks.Allow"/>, a startup check counts the
+    /// stored chunks without <c>trust_level</c> and logs a warning with the count, because Rag.NET
+    /// 4.0 will treat them as <c>untrusted</c> by default. Set the level at ingest, on whatever
+    /// pulls the content. Emits a <c>ragnet.security.guard</c> activity tagged <c>action=drop</c>.
     /// </remarks>
     /// <param name="builder">The builder to register into.</param>
     /// <param name="configure">
@@ -198,10 +203,12 @@ public static class RagBuilderExtensions
     /// against each chunk's <c>allowed_roles</c> metadata.
     /// </summary>
     /// <remarks>
-    /// <b>Chunks without the key are world-readable</b> and pass through for every caller — this is
-    /// not deny-by-default, and registering it over an untagged corpus filters nothing. Requires an
-    /// <c>ICallerContext</c>; registers an <see cref="IRetrievalGuard"/>, the same extension point
-    /// the injection guards use.
+    /// <b>Chunks without the key are world-readable</b> and pass through for every caller — this
+    /// overload is not deny-by-default, and registering it over an untagged corpus filters nothing.
+    /// A startup check counts the stored chunks without <c>allowed_roles</c> and warns, because
+    /// Rag.NET 4.0 will deny them by default; choose with the overload that takes
+    /// <see cref="RbacOptions"/>. Requires an <c>ICallerContext</c>; registers an
+    /// <see cref="IRetrievalGuard"/>, the same extension point the injection guards use.
     /// </remarks>
     public static TBuilder UseRbac<TBuilder>(this TBuilder builder)
         where TBuilder : IRagBuilder
