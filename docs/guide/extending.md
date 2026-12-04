@@ -307,7 +307,9 @@ only when every member does, checking all of them before it writes to any.
 **Currently implemented by:** `InMemoryVectorStore`, `PgVectorStore` and `QdrantVectorStore`
 (#1162), and forwarded by `ResilientVectorStore` and `FederatedVectorStore` (#1071). Qdrant keeps
 each chunk's metadata twice, serialized and as typed `meta_*` payload fields for filtering, so its
-write scrolls the selected points and sets both copies on each one by id.
+write scrolls the selected points and sets both copies on each one. Each update applies only while
+the point's serialized metadata is still what the write read, so a concurrent store or write is
+never overwritten with stale metadata; a point skipped that way is retried.
 
 Pinecone and Chroma are like Redis: their record ids are derived (`documentId:chunkIndex`), so the
 lookup is a fetch by id with no query and no filter. Chroma needed a `/get` endpoint added to its

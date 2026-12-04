@@ -122,6 +122,79 @@ public class QdrantMetadataWriteTests : IAsyncLifetime
         Assert.Equal(0L, await _sut.CountChunksMissingKeyAsync("allowed_roles", null, ct));
     }
 
+    [Fact]
+    public async Task SetChunkMetadata_WithADottedKey_LeavesAnExistingValue()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await _sut.StoreAsync([Chunk("a", 0, ("source.store", "wiki")), Chunk("b", 0)], ct);
+
+        Assert.Equal(1L, await _sut.CountChunksToSetAsync("source.store", "mail", null, overwrite: false, ct));
+        Assert.Equal(1L, await _sut.SetChunkMetadataAsync("source.store", "mail", null, overwrite: false, ct));
+
+        var results = await _sut.SearchAsync(new float[] { 1f, 0f, 0f }, new SearchOptions { TopK = 100 }, ct);
+        Assert.Equal("wiki", Assert.Single(results, r => string.Equals(r.Chunk.DocumentId.Value, "a", StringComparison.Ordinal)).Chunk.Metadata["source.store"].ToString());
+        Assert.Equal("mail", Assert.Single(results, r => string.Equals(r.Chunk.DocumentId.Value, "b", StringComparison.Ordinal)).Chunk.Metadata["source.store"].ToString());
+        Assert.Equal(1L, await _sut.CountChunksToSetAsync("source.store", "mail", null, overwrite: true, ct));
+    }
+
+    [Fact]
+    public async Task SetChunkMetadata_KeepsMetadataWrittenBetweenItsReadAndItsWrite()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await _sut.StoreAsync([Chunk("a", 0, ("source", "old"))], ct);
+        using var client = new QdrantClient("localhost", _port);
+
+        _sut.MetadataPageReadForTesting = async token =>
+        {
+            _sut.MetadataPageReadForTesting = null;
+            // What a concurrent re-store of the chunk with source=new leaves behind.
+            var points = await client.ScrollAsync(CollectionName, limit: 10, cancellationToken: token);
+            var point = Assert.Single(points.Result);
+            var id = point.Id;
+            var restored = point.Payload["metadata"].StringValue.Replace("\"old\"", "\"new\"", StringComparison.Ordinal);
+            Assert.False(string.Equals(point.Payload["metadata"].StringValue, restored, StringComparison.Ordinal));
+            await client.SetPayloadAsync(
+                CollectionName,
+                new Dictionary<string, global::Qdrant.Client.Grpc.Value>(StringComparer.Ordinal)
+                {
+                    ["metadata"] = restored,
+                    ["meta_source"] = "new",
+                },
+                id.Uuid is { Length: > 0 } uuid ? Guid.Parse(uuid) : throw new InvalidOperationException("expected a GUID id"),
+                cancellationToken: token);
+        };
+
+        Assert.Equal(1L, await _sut.SetChunkMetadataAsync("allowed_roles", "hr", null, overwrite: false, ct));
+
+        var chunk = Assert.Single(await _sut.SearchAsync(new float[] { 1f, 0f, 0f }, new SearchOptions { TopK = 10 }, ct)).Chunk;
+        Assert.Equal("new", chunk.Metadata["source"].ToString());
+        Assert.Equal("hr", chunk.Metadata["allowed_roles"].ToString());
+    }
+
+    [Fact]
+    public async Task SetChunkMetadata_OverlappingWritesOfTwoKeys_KeepBoth()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await _sut.StoreAsync([Chunk("a", 0), Chunk("a", 1)], ct);
+
+        _sut.MetadataPageReadForTesting = async token =>
+        {
+            _sut.MetadataPageReadForTesting = null;
+            Assert.Equal(2L, await _sut.SetChunkMetadataAsync("trust_level", "internal", null, overwrite: false, token));
+        };
+
+        Assert.Equal(2L, await _sut.SetChunkMetadataAsync("allowed_roles", "hr", null, overwrite: false, ct));
+
+        var results = await _sut.SearchAsync(new float[] { 1f, 0f, 0f }, new SearchOptions { TopK = 10 }, ct);
+        Assert.Equal(2, results.Count);
+        Assert.All(results, r =>
+        {
+            Assert.Equal("hr", r.Chunk.Metadata["allowed_roles"].ToString());
+            Assert.Equal("internal", r.Chunk.Metadata["trust_level"].ToString());
+        });
+        Assert.Equal(0L, await _sut.CountChunksMissingKeyAsync("trust_level", null, ct));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

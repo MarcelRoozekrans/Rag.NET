@@ -86,6 +86,18 @@ public class QdrantMetadataCountTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task CountChunksMissingKey_TreatsADottedKeyAsOneKey()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await _sut.StoreAsync([Chunk("a", 0, ("source.store", "wiki")), Chunk("b", 0)], ct);
+
+        Assert.Equal(1L, await _sut.CountChunksMissingKeyAsync("source.store", null, ct));
+
+        var filter = new Dictionary<string, MetadataValue>(StringComparer.Ordinal) { ["source.store"] = "wiki" };
+        Assert.Equal(1L, await _sut.CountChunksMissingKeyAsync("allowed_roles", filter, ct));
+    }
+
+    [Fact]
     public async Task CountChunksMissingKey_BeforeTheCollectionExists_IsZeroAndCreatesNothing()
     {
         var ct = TestContext.Current.CancellationToken;
