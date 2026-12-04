@@ -331,6 +331,48 @@ public sealed class PipelineOrderTests
         }
     }
 
+    [Fact]
+    public void GetBehaviorTypes_ReturnsASnapshot_ThatLaterChangesDoNotAlter()
+    {
+        var builder = new RetrievalPipelineBuilder();
+        var before = builder.GetBehaviorTypes();
+        var count = before.Count;
+
+        builder.Add<FirstRetrieval>(before: typeof(RerankingBehavior));
+
+        Assert.Equal(count, before.Count);
+        Assert.DoesNotContain(typeof(FirstRetrieval), before);
+        Assert.Contains(typeof(FirstRetrieval), builder.GetBehaviorTypes());
+    }
+
+    [Fact]
+    public void AddFirst_FromManyThreadsAtOnce_InsertsOnce()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        for (var attempt = 0; attempt < 500; attempt++)
+        {
+            var builder = new RetrievalPipelineBuilder();
+            using var barrier = new Barrier(8);
+            var threads = new Thread[8];
+            for (var i = 0; i < threads.Length; i++)
+            {
+                threads[i] = new Thread(() =>
+                {
+                    barrier.SignalAndWait(ct);
+                    builder.AddFirst<FirstRetrieval>();
+                });
+                threads[i].Start();
+            }
+
+            foreach (var thread in threads)
+            {
+                thread.Join();
+            }
+
+            Assert.Single(builder.GetBehaviorTypes(), typeof(FirstRetrieval));
+        }
+    }
+
     // ── Helpers ──────────────────────────────────────────────────────────
 
     private static List<string> BuildAndCollectWarnings(IngestionPipelineBuilder builder)

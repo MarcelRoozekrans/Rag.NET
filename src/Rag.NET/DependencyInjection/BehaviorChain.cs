@@ -34,7 +34,24 @@ internal sealed class BehaviorChain(string pipelineName, IEnumerable<Type> defau
     private readonly HashSet<Type> _placedByDelegate = [];
     private bool _inDelegatePhase;
 
-    public IReadOnlyList<Type> Types => _types.AsReadOnly();
+    /// <summary>A copy of the chain, outermost first; later changes do not alter it.</summary>
+    public IReadOnlyList<Type> Types => Snapshot();
+
+    /// <summary>
+    /// Inserts <paramref name="behavior"/> outermost unless it is already in the chain, in one lock
+    /// acquisition so two concurrent calls cannot both insert it.
+    /// </summary>
+    /// <param name="behavior">The behaviour to insert.</param>
+    public void AddFirst(Type behavior)
+    {
+        lock (_lock)
+        {
+            if (!_types.Contains(behavior))
+            {
+                Insert(0, behavior);
+            }
+        }
+    }
 
     /// <summary>
     /// Marks the behaviours placed from here to <see cref="EndDelegatePhase"/> as placed by

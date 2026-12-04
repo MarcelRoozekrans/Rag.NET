@@ -45,7 +45,10 @@ with an anchor that is missing appends innermost, `Replace` of a missing type do
   chain. A hook registered after `AddRagNet` returned runs at once. Hooks run during
   registration, never inside `Build`, and `Build` holds no lock while it resolves behaviours: three
   review rounds on #1158 each found a lock-order deadlock in a design that ran hooks or resolved
-  behaviours under a lock. A hook that throws throws to the code that registered it.
+  behaviours under a lock. A hook registered after `AddRagNet` returned throws out of the
+  `Configure*Pipeline` call that registered it. A hook registered inside `configure` runs later,
+  so its exception comes out of `AddRagNet`, and a `try` around its `Configure*Pipeline` call
+  inside `configure` cannot catch it.
 - **`Move<T>(after:, before:)`** places a behaviour that is already in the chain. A behaviour not
   in the chain is inserted, as `Add` would. This is how a host overrides a `Use*` default from a
   hook; `Add` stays idempotent, so it cannot.

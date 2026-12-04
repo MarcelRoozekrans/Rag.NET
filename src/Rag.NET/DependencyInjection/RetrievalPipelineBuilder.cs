@@ -125,11 +125,7 @@ public sealed class RetrievalPipelineBuilder
     public RetrievalPipelineBuilder AddFirst<T>()
         where T : IRetrievalBehavior
     {
-        if (!_chain.Contains(typeof(T)))
-        {
-            _chain.Insert(0, typeof(T));
-        }
-
+        _chain.AddFirst(typeof(T));
         return this;
     }
 
@@ -246,14 +242,14 @@ public sealed class RetrievalPipelineBuilder
     /// The behaviour types composing the pipeline, outermost first — the exact list
     /// <see cref="Build"/> resolves and chains.
     /// </summary>
-    /// <returns>The ordered chain, as a read-only view over the live list.</returns>
+    /// <returns>A copy of the ordered chain, taken when called; later changes do not alter it.</returns>
     /// <remarks>
     /// Public because a <c>Use*</c> extension in another package has to be able to see the chain
     /// it is inserting into, and a test has to be able to assert that the insertion happened.
     /// While this was <see langword="internal"/>, only <c>Rag.NET</c> itself could check either,
     /// and the satellites that could not — <c>UseRaptor</c>, <c>UseGraphRag</c>,
     /// <c>UseMindMapExtraction</c> — all registered behaviours that reached no pipeline (issue
-    /// #191). The list is a snapshot view, not a handle: mutate the pipeline through
+    /// #191). The list is a snapshot, not a handle: mutate the pipeline through
     /// <see cref="Add{T}"/>, <see cref="AddFirst{T}"/> and <see cref="Replace{TOld, TNew}"/>.
     /// </remarks>
     public IReadOnlyList<Type> GetBehaviorTypes() => _chain.Types;
