@@ -15,7 +15,7 @@ namespace Rag.NET.Storage;
 /// vectors instead of duplicating them.
 /// Intended for tests, samples, and small corpora — nothing is persisted.
 /// </summary>
-public sealed class InMemoryVectorStore : IVectorStore, ISparseSearchable, IChunkLookup, IDisposable
+public sealed class InMemoryVectorStore : IVectorStore, ISparseSearchable, IChunkLookup, IChunkMetadataCountable, IDisposable
 {
     private readonly ReaderWriterLockSlim _lock = new();
 
@@ -166,6 +166,33 @@ public sealed class InMemoryVectorStore : IVectorStore, ISparseSearchable, IChun
         }
 
         return Task.FromResult<IReadOnlyList<TextChunk>>(found);
+    }
+
+    /// <inheritdoc />
+    /// <remarks>Counts the dense entries, the chunks <see cref="GetChunksAsync"/> returns.</remarks>
+    public Task<long> CountChunksMissingKeyAsync(
+        string key, IDictionary<string, MetadataValue>? filter, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(key);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        long count = 0;
+        _lock.EnterReadLock();
+        try
+        {
+            foreach (var entry in _dense.Values)
+            {
+                var chunk = entry.Embedded.Chunk;
+                if (!chunk.Metadata.ContainsKey(key) && MetadataFilterMatcher.Matches(chunk, filter))
+                    count++;
+            }
+        }
+        finally
+        {
+            _lock.ExitReadLock();
+        }
+
+        return Task.FromResult(count);
     }
 
     /// <inheritdoc />
