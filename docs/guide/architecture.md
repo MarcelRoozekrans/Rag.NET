@@ -291,7 +291,7 @@ public sealed class MyRaptorBehavior : IIngestionBehavior
 
 Keep a behavior that searches outside `EnsembleBehavior`: with hybrid search on, `EnsembleBehavior` answers the query itself and never calls the behaviors inside it. Keep a behavior that adds chunks at ingestion, such as `RaptorIngestionBehavior`, before `SparseEmbeddingBehavior`, so its chunks get sparse vectors too.
 
-Each of these is logged as a warning when the pipeline is first built, and the chain is built as it always was:
+Each of these is logged as a warning when the pipeline is first built, through the container's `ILoggerFactory`. Register logging before the first build: without a logger factory the warnings are dropped. The chain is built as it always was:
 
 - `Add` of a behavior not yet in the chain, with an anchor that is not there: the behavior is placed innermost. `Add` of a behavior already in the chain returns before it looks at the anchor.
 - `Move` with an anchor that is not there: a behavior already in the chain stays where it is, and one that is not is placed innermost.
@@ -300,7 +300,7 @@ Each of these is logged as a warning when the pipeline is first built, and the c
 - A `Use*` call's `Add` or `AddFirst` of a behavior that an `ingestion:` or `retrieval:` delegate already placed: the delegate's position is kept.
 - An `Add` or `AddFirst` from a hook or an `ingestion:` or `retrieval:` delegate of a behavior already in the chain: nothing changes. Use `Move` to place an existing behavior.
 
-From 4.0 each of these throws, and the `ingestion:` and `retrieval:` delegates run at the same point as the hooks. A `Use*` call that adds a behavior another `Use*` call already placed stays a no-op, so a composition root that reaches the same `Use*` call twice keeps working. See [issue #1157](https://github.com/MarcelRoozekrans/Rag.NET/issues/1157).
+From 4.0 each of these throws, and the `ingestion:` and `retrieval:` delegates run at the same point as the hooks. A `Use*` call in `configure` that adds a behavior another `Use*` call already placed stays a no-op, so a composition root that reaches the same `Use*` call twice keeps working. Call `Use*` methods in `configure`, not inside a hook: a `Use*` call made inside a hook counts as that hook's own code, so its add of a behavior already in the chain is warned about now and throws from 4.0. See [issue #1157](https://github.com/MarcelRoozekrans/Rag.NET/issues/1157).
 
 Behaviors catch non-cancellation exceptions and fall back gracefully. `RetrievalOptions` is a `sealed record` so behaviors can use `with` expressions to modify options (e.g., over-fetch `TopK`) without mutating the caller's instance.
 
