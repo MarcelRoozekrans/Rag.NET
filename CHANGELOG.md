@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.2.0](https://github.com/MarcelRoozekrans/Rag.NET/compare/v3.1.1...v3.2.0) (2026-12-04)
+
+
+### Features
+
+* **pipeline:** hooks that see the final chain, Move, TryAdd and TryReplace ([bf5188a](https://github.com/MarcelRoozekrans/Rag.NET/commit/bf5188ad87e774ca59854ee000a6d8454d9cd832)), closes [#1102](https://github.com/MarcelRoozekrans/Rag.NET/issues/1102)
+
 ## [3.1.1](https://github.com/MarcelRoozekrans/Rag.NET/compare/v3.1.0...v3.1.1) (2026-12-03)
 
 
