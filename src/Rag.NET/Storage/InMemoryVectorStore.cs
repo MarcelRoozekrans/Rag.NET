@@ -15,7 +15,7 @@ namespace Rag.NET.Storage;
 /// vectors instead of duplicating them.
 /// Intended for tests, samples, and small corpora — nothing is persisted.
 /// </summary>
-public sealed class InMemoryVectorStore : IVectorStore, ISparseSearchable, IChunkLookup, IDisposable
+public sealed class InMemoryVectorStore : IVectorStore, ISparseSearchable, IChunkLookup, IChunkMetadataCountable, IDisposable
 {
     private readonly ReaderWriterLockSlim _lock = new();
 
@@ -167,6 +167,50 @@ public sealed class InMemoryVectorStore : IVectorStore, ISparseSearchable, IChun
 
         return Task.FromResult<IReadOnlyList<TextChunk>>(found);
     }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Counts every chunk either search can return, by identity: a chunk stored both ways counts
+    /// once, when either of its copies lacks the key and matches the filter.
+    /// </remarks>
+    public Task<long> CountChunksMissingKeyAsync(
+        string key, IDictionary<string, MetadataValue>? filter, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(key);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        long count = 0;
+        _lock.EnterReadLock();
+        try
+        {
+            // An identity stored both ways counts once, when either copy qualifies: the two copies
+            // can carry different metadata, and either search can return its own.
+            foreach (var (identity, entry) in _dense)
+            {
+                if (IsMissingKey(entry.Embedded.Chunk, key, filter)
+                    || (_sparseSlots.TryGetValue(identity, out var slot)
+                        && IsMissingKey(_slotEntries[slot].Chunk.Chunk, key, filter)))
+                {
+                    count++;
+                }
+            }
+
+            foreach (var (identity, slot) in _sparseSlots)
+            {
+                if (!_dense.ContainsKey(identity) && IsMissingKey(_slotEntries[slot].Chunk.Chunk, key, filter))
+                    count++;
+            }
+        }
+        finally
+        {
+            _lock.ExitReadLock();
+        }
+
+        return Task.FromResult(count);
+    }
+
+    private static bool IsMissingKey(TextChunk chunk, string key, IDictionary<string, MetadataValue>? filter) =>
+        !chunk.Metadata.ContainsKey(key) && MetadataFilterMatcher.Matches(chunk, filter);
 
     /// <inheritdoc />
     public Task StoreSparseAsync(

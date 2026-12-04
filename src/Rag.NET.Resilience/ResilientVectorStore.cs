@@ -39,7 +39,7 @@ namespace Rag.NET.Resilience;
 /// — it meant not reached at all.
 /// </para>
 /// </remarks>
-public class ResilientVectorStore : IVectorStore, IScoreScaleAware, IChunkLookup, IVectorStoreDecorator
+public class ResilientVectorStore : IVectorStore, IScoreScaleAware, IChunkLookup, IChunkMetadataCountable, IVectorStoreDecorator
 {
     /// <summary>Creates a decorator over <paramref name="inner"/>.</summary>
     /// <param name="inner">The store to decorate.</param>
@@ -120,6 +120,27 @@ public class ResilientVectorStore : IVectorStore, IScoreScaleAware, IChunkLookup
         Inner is IChunkLookup { SupportsChunkLookup: true } lookup
             ? lookup.GetChunksAsync(keys, cancellationToken)
             : Task.FromResult<IReadOnlyList<TextChunk>>([]);
+
+    /// <summary>Whether the inner store can count chunks by metadata.</summary>
+    /// <remarks>
+    /// Implemented unconditionally and delegated, as <see cref="SupportsChunkLookup"/> is, so the
+    /// decorator does not claim a capability its inner store lacks.
+    /// </remarks>
+    public bool SupportsMetadataCount => Inner is IChunkMetadataCountable { SupportsMetadataCount: true };
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Not retried: a count is a diagnostic read, and a store that cannot count is not fixed by a
+    /// retry. An inner store without the capability throws <see cref="NotSupportedException"/>,
+    /// because no number would be honest; check <see cref="SupportsMetadataCount"/> first.
+    /// </remarks>
+    /// <exception cref="NotSupportedException">The inner store cannot count by metadata.</exception>
+    public Task<long> CountChunksMissingKeyAsync(
+        string key, IDictionary<string, MetadataValue>? filter, CancellationToken cancellationToken = default) =>
+        Inner is IChunkMetadataCountable { SupportsMetadataCount: true } countable
+            ? countable.CountChunksMissingKeyAsync(key, filter, cancellationToken)
+            : throw new NotSupportedException(
+                $"{Inner.GetType().Name} cannot count chunks by metadata: it does not implement {nameof(IChunkMetadataCountable)}.");
 
     /// <summary>
     /// Creates the decorator variant that preserves <paramref name="inner"/>'s capability

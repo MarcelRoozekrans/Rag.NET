@@ -234,6 +234,37 @@ key *is* the identity, so it reads hashes directly and never queries the index a
 GraphQL `where` of Or-composed And pairs, built as its own query because a keyed read has no vector,
 no hybrid argument and no `_additional` to select.
 
+### Optional: `IChunkMetadataCountable`
+
+Implement if your backend can count stored chunks by metadata without a query vector:
+
+```csharp
+public interface IChunkMetadataCountable
+{
+    bool SupportsMetadataCount => true;
+
+    Task<long> CountChunksMissingKeyAsync(
+        string key,
+        IDictionary<string, MetadataValue>? filter,
+        CancellationToken cancellationToken = default);
+}
+```
+
+The startup check of `UseRbac` and `UseTrustLevelGuard` needs it: it counts the chunks without
+`allowed_roles` or `trust_level`, which those guards let through or deny (see
+[Security — Untagged chunks](security.md#untagged-chunks-allow-or-deny)). Count the chunks that
+have no entry for `key` and match every entry of `filter` with the semantics of
+`MetadataFilterMatcher.Matches`; a `null` or empty filter counts the whole store. A store whose
+collection does not exist yet counts zero rather than creating it.
+
+`SupportsMetadataCount` works like `SupportsChunkLookup`: `ResilientVectorStore` reports what its
+inner store can do, and `FederatedVectorStore` reports whether *every* member can, since a sum that
+leaves one out would understate the count. Both throw `NotSupportedException` from the count when
+the capability is missing.
+
+**Currently implemented by:** `InMemoryVectorStore` and `PgVectorStore`, and forwarded by
+`ResilientVectorStore` and `FederatedVectorStore` (#1068).
+
 Pinecone and Chroma are like Redis: their record ids are derived (`documentId:chunkIndex`), so the
 lookup is a fetch by id with no query and no filter. Chroma needed a `/get` endpoint added to its
 client first — a derived id is no use if the API cannot ask for one, and its `/get` returns *flat*

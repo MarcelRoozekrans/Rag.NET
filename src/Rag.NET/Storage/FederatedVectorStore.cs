@@ -30,7 +30,7 @@ namespace Rag.NET.Storage;
 /// support it contributes nothing rather than failing the lookup.
 /// </para>
 /// </remarks>
-public sealed class FederatedVectorStore : IVectorStore, IScoreScaleAware, IChunkLookup
+public sealed class FederatedVectorStore : IVectorStore, IScoreScaleAware, IChunkLookup, IChunkMetadataCountable
 {
     private const string SourceStoreMetadataKey = "source.store";
 
@@ -144,6 +144,52 @@ public sealed class FederatedVectorStore : IVectorStore, IScoreScaleAware, IChun
         }
 
         return found.Values.ToList();
+    }
+
+    /// <summary>Whether every federated store can count chunks by metadata.</summary>
+    /// <remarks>
+    /// All, not any, unlike <see cref="SupportsChunkLookup"/>: a sum that leaves out one store
+    /// understates the count, and the count exists to say how many chunks a guard will hide.
+    /// </remarks>
+    public bool SupportsMetadataCount
+    {
+        get
+        {
+            for (var i = 0; i < _stores.Count; i++)
+            {
+                if (_stores[i] is not IChunkMetadataCountable { SupportsMetadataCount: true })
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// The sum over every store. A chunk stored in two stores is counted twice, as it is searched
+    /// twice. Throws <see cref="NotSupportedException"/> when any store cannot count; check
+    /// <see cref="SupportsMetadataCount"/> first.
+    /// </remarks>
+    /// <exception cref="NotSupportedException">A federated store cannot count by metadata.</exception>
+    public async Task<long> CountChunksMissingKeyAsync(
+        string key, IDictionary<string, MetadataValue>? filter, CancellationToken cancellationToken = default)
+    {
+        long total = 0;
+        for (var i = 0; i < _stores.Count; i++)
+        {
+            if (_stores[i] is not IChunkMetadataCountable { SupportsMetadataCount: true } countable)
+            {
+                throw new NotSupportedException(
+                    $"{_stores[i].GetType().Name} cannot count chunks by metadata: it does not implement {nameof(IChunkMetadataCountable)}.");
+            }
+
+            total += await countable.CountChunksMissingKeyAsync(key, filter, cancellationToken).ConfigureAwait(false);
+        }
+
+        return total;
     }
 
     public async Task<IReadOnlyList<SearchResult>> SearchAsync(

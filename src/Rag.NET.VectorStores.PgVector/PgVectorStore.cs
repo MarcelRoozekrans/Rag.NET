@@ -1,3 +1,4 @@
+using System.Globalization;
 using Npgsql;
 using Pgvector;
 using Pgvector.Npgsql;
@@ -17,7 +18,7 @@ namespace Rag.NET.PgVector;
 /// pipelines skip sparse work entirely instead of computing SPLADE vectors that nothing could
 /// store.
 /// </summary>
-public partial class PgVectorStore : IVectorStore, ICollectionManageable, IChunkLookup, IDisposable
+public partial class PgVectorStore : IVectorStore, ICollectionManageable, IChunkLookup, IChunkMetadataCountable, IDisposable
 {
     /// <summary>
     /// pgvector refuses to build an HNSW index on a column wider than this
@@ -330,6 +331,52 @@ public partial class PgVectorStore : IVectorStore, ICollectionManageable, IChunk
             }
         }
     }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// One <c>count(*)</c> over <c>rag_chunks</c> with the JSONB key-existence operator, and the
+    /// filter as the same containment test <see cref="SearchAsync"/> applies. No index serves the
+    /// absence of a key, so this scans the table; it is a startup diagnostic, not a hot path.
+    /// Like <see cref="DeleteByDocumentIdAsync"/> it does not initialise: before the table exists
+    /// the count is zero and nothing is created.
+    /// </remarks>
+    public async Task<long> CountChunksMissingKeyAsync(
+        string key,
+        IDictionary<string, MetadataValue>? filter,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(key);
+        var hasFilter = filter is { Count: > 0 };
+
+        var conn = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using (conn.ConfigureAwait(false))
+        {
+            var cmd = new NpgsqlCommand(CountMissingKeySql(hasFilter), conn);
+            await using (cmd.ConfigureAwait(false))
+            {
+                cmd.Parameters.AddWithValue(key);
+                if (hasFilter)
+                {
+                    cmd.Parameters.AddWithValue(NpgsqlTypes.NpgsqlDbType.Jsonb,
+                        MetadataSerializer.SerializeMetadata(filter!));
+                }
+
+                try
+                {
+                    var count = await cmd.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+                    return Convert.ToInt64(count, CultureInfo.InvariantCulture);
+                }
+                catch (PostgresException ex) when (string.Equals(ex.SqlState, PostgresErrorCodes.UndefinedTable, StringComparison.Ordinal))
+                {
+                    return 0;
+                }
+            }
+        }
+    }
+
+    private static string CountMissingKeySql(bool hasFilter) => hasFilter
+        ? "SELECT count(*) FROM rag_chunks WHERE NOT (metadata ? $1) AND metadata @> $2::jsonb"
+        : "SELECT count(*) FROM rag_chunks WHERE NOT (metadata ? $1)";
 
     private const string LookupSql = """
         SELECT c.document_id, c.chunk_index, c.text, c.metadata

@@ -118,4 +118,37 @@ public class RbacRetrievalGuardTests
         var inspected = sut.Inspect(results);
         Assert.Single(inspected);
     }
+
+    [Fact]
+    public void Inspect_UntaggedDeny_UntaggedChunkFilteredForCallerWithRoles()
+    {
+        var sut = new RbacRetrievalGuard(CallerWith("hr"), NullLogger<RbacRetrievalGuard>.Instance,
+            new RbacOptions { Untagged = UntaggedChunks.Deny });
+        var inspected = sut.Inspect([MakeResult(null, "untagged"), MakeResult("hr", "tagged")]);
+        var only = Assert.Single(inspected);
+        Assert.Equal("tagged", only.Chunk.DocumentId.Value);
+    }
+
+    [Fact]
+    public void Inspect_UntaggedDeny_UntaggedChunkFilteredForCallerWithoutRoles()
+    {
+        var sut = new RbacRetrievalGuard(CallerWith(), NullLogger<RbacRetrievalGuard>.Instance,
+            new RbacOptions { Untagged = UntaggedChunks.Deny });
+        Assert.Empty(sut.Inspect([MakeResult(null)]));
+    }
+
+    [Fact]
+    public void Inspect_UntaggedAllow_UntaggedChunkPassesThrough()
+    {
+        var sut = new RbacRetrievalGuard(CallerWith(), NullLogger<RbacRetrievalGuard>.Instance,
+            new RbacOptions { Untagged = UntaggedChunks.Allow });
+        Assert.Single(sut.Inspect([MakeResult(null)]));
+    }
+
+    [Fact]
+    public void Inspect_UntaggedNotChosen_UntaggedChunkPassesThrough()
+    {
+        var sut = new RbacRetrievalGuard(CallerWith(), NullLogger<RbacRetrievalGuard>.Instance, new RbacOptions());
+        Assert.Single(sut.Inspect([MakeResult(null)]));
+    }
 }

@@ -74,6 +74,52 @@ public class RagBuilderExtensionsTests
     }
 
     [Fact]
+    public void UseRbac_WithUntaggedDeny_ResolvesAGuardThatDeniesUntaggedChunks()
+    {
+        var services = ServicesWithoutLogging();
+        services.AddSingleton(Substitute.For<ICallerContext>());
+        var sp = services.AddRagNet(rag => rag.UseRbac(o => o.Untagged = UntaggedChunks.Deny)).BuildServiceProvider();
+
+        var guard = sp.GetRequiredService<IRetrievalGuard>();
+
+        Assert.Empty(guard.Inspect([UntaggedResult()]));
+    }
+
+    [Fact]
+    public void UseRbac_WithoutOptions_ResolvesAGuardThatPassesUntaggedChunks()
+    {
+        var services = ServicesWithoutLogging();
+        services.AddSingleton(Substitute.For<ICallerContext>());
+        var sp = services.AddRagNet(rag => rag.UseRbac()).BuildServiceProvider();
+
+        var guard = sp.GetRequiredService<IRetrievalGuard>();
+
+        Assert.Single(guard.Inspect([UntaggedResult()]));
+    }
+
+    [Fact]
+    public void UseTrustLevelGuard_Twice_EachGuardKeepsItsOwnOptions()
+    {
+        var sp = ServicesWithoutLogging()
+            .AddRagNet(rag => rag
+                .UseTrustLevelGuard(o => o.Untagged = UntaggedChunks.Deny)
+                .UseTrustLevelGuard())
+            .BuildServiceProvider();
+
+        var guards = sp.GetServices<IRetrievalGuard>().ToList();
+
+        Assert.Equal(2, guards.Count);
+        Assert.Empty(guards[0].Inspect([UntaggedResult()]));
+        Assert.Single(guards[1].Inspect([UntaggedResult()]));
+    }
+
+    private static SearchResult UntaggedResult() => new()
+    {
+        Score = 1.0,
+        Chunk = new TextChunk { Text = "text", DocumentId = new DocumentId("doc"), ChunkIndex = 0 },
+    };
+
+    [Fact]
     public void AddAuditWiring_WithoutAddRagNetFirst_ThrowsInvalidOperationException()
     {
         var services = new ServiceCollection();
