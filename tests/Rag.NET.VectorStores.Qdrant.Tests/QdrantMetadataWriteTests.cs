@@ -217,6 +217,47 @@ public class QdrantMetadataWriteTests : IAsyncLifetime
         });
     }
 
+    [Fact]
+    public async Task SetChunkMetadata_WhenEveryPassLosesToAConcurrentWrite_ThrowsAfterFivePasses()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await _sut.StoreAsync([Chunk("a", 0, ("source", "0"))], ct);
+        using var client = new QdrantClient("localhost", _port);
+        var passes = 0;
+
+        _sut.MetadataPageReadForTesting = async token =>
+        {
+            passes++;
+            var point = Assert.Single((await client.ScrollAsync(CollectionName, limit: 10, cancellationToken: token)).Result);
+            var changed = point.Payload["metadata"].StringValue.Replace(
+                $"\"{passes - 1}\"", $"\"{passes}\"", StringComparison.Ordinal);
+            await client.SetPayloadAsync(
+                CollectionName,
+                new Dictionary<string, global::Qdrant.Client.Grpc.Value>(StringComparer.Ordinal) { ["metadata"] = changed },
+                Guid.Parse(point.Id.Uuid),
+                cancellationToken: token);
+        };
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => _sut.SetChunkMetadataAsync("allowed_roles", "hr", null, overwrite: false, ct));
+
+        Assert.Contains("concurrent writes", ex.Message, StringComparison.Ordinal);
+        Assert.Equal(5, passes);
+        Assert.Equal(1L, await _sut.CountChunksMissingKeyAsync("allowed_roles", null, ct));
+    }
+
+    [Fact]
+    public async Task SetChunkMetadata_RejectsAKeyWithADoubleQuote()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await _sut.StoreAsync([Chunk("a", 0)], ct);
+
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => _sut.SetChunkMetadataAsync("a\"b", "hr", null, overwrite: false, ct));
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => _sut.CountChunksMissingKeyAsync("a\"b", null, ct));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
