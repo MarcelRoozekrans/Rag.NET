@@ -354,12 +354,22 @@ public sealed class PipelineOrderTests
             var builder = new RetrievalPipelineBuilder();
             using var barrier = new Barrier(8);
             var threads = new Thread[8];
+            var failures = new System.Collections.Concurrent.ConcurrentQueue<Exception>();
             for (var i = 0; i < threads.Length; i++)
             {
+                // An exception escaping a raw thread ends the test host, so each worker keeps its
+                // own and the test thread rethrows the first one after every worker has finished.
                 threads[i] = new Thread(() =>
                 {
-                    barrier.SignalAndWait(ct);
-                    builder.AddFirst<FirstRetrieval>();
+                    try
+                    {
+                        barrier.SignalAndWait(ct);
+                        builder.AddFirst<FirstRetrieval>();
+                    }
+                    catch (Exception ex)
+                    {
+                        failures.Enqueue(ex);
+                    }
                 });
                 threads[i].Start();
             }
@@ -369,8 +379,56 @@ public sealed class PipelineOrderTests
                 thread.Join();
             }
 
+            if (failures.TryDequeue(out var failure))
+            {
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failure);
+            }
+
             Assert.Single(builder.GetBehaviorTypes(), typeof(FirstRetrieval));
         }
+    }
+
+    [Fact]
+    public void AddFirstOfABehaviourTheDelegatePlaced_LogsAWarningNamingMove()
+    {
+        var services = new ServiceCollection();
+        services.AddRagNet(
+            configure: rag => rag.Services.RagRetrievalPipeline("UseSomething").AddFirst<FirstRetrieval>(),
+            retrieval: p => p.Add<FirstRetrieval>(before: typeof(RerankingBehavior)));
+
+        var warning = Assert.Single(BuildAndCollectWarnings(services.RagRetrievalPipeline("test")));
+
+        Assert.Contains(nameof(FirstRetrieval), warning, StringComparison.Ordinal);
+        Assert.Contains("Move", warning, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// From 4.0, host code that adds a behaviour already in the chain throws; <c>Add</c> places new
+    /// behaviours and <c>Move</c> places existing ones. 3.x warns when a hook does it.
+    /// </summary>
+    [Fact]
+    public void AddInAHookOfABehaviourAlreadyInTheChain_LogsAWarningNamingMove()
+    {
+        var services = new ServiceCollection();
+        services.AddRagNet(rag =>
+        {
+            rag.Services.RagIngestionPipeline("UseSomething").Add<FirstIngestion>(after: typeof(EmbeddingBehavior));
+            rag.ConfigureIngestionPipeline(p => p.Add<FirstIngestion>(after: typeof(ParseBehavior)));
+        });
+
+        var warning = Assert.Single(BuildAndCollectWarnings(services.RagIngestionPipeline("test")));
+
+        Assert.Contains(nameof(FirstIngestion), warning, StringComparison.Ordinal);
+        Assert.Contains("Move", warning, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AddInAHookOfANewBehaviour_LogsNothing()
+    {
+        var services = new ServiceCollection();
+        services.AddRagNet(rag => rag.ConfigureIngestionPipeline(p => p.Add<FirstIngestion>(after: typeof(ParseBehavior))));
+
+        Assert.Empty(BuildAndCollectWarnings(services.RagIngestionPipeline("test")));
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────

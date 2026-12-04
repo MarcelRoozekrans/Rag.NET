@@ -297,9 +297,10 @@ Each of these is logged as a warning when the pipeline is first built, and the c
 - `Move` with an anchor that is not there: a behavior already in the chain stays where it is, and one that is not is placed innermost.
 - `Replace` of a type that is not in the chain: nothing is replaced.
 - `after:` given together with `before:`: only `after:` is used.
-- A `Use*` call's `Add` of a behavior that an `ingestion:` or `retrieval:` delegate already placed: the delegate's position is kept.
+- A `Use*` call's `Add` or `AddFirst` of a behavior that an `ingestion:` or `retrieval:` delegate already placed: the delegate's position is kept.
+- An `Add` or `AddFirst` from a hook of a behavior already in the chain: nothing changes. Use `Move` to place an existing behavior.
 
-From 4.0 each of these throws, and the `ingestion:` and `retrieval:` delegates run at the same point as the hooks. See [issue #1157](https://github.com/MarcelRoozekrans/Rag.NET/issues/1157).
+From 4.0 each of these throws, and the `ingestion:` and `retrieval:` delegates run at the same point as the hooks. A `Use*` call that adds a behavior another `Use*` call already placed stays a no-op, so a composition root that reaches the same `Use*` call twice keeps working. See [issue #1157](https://github.com/MarcelRoozekrans/Rag.NET/issues/1157).
 
 Behaviors catch non-cancellation exceptions and fall back gracefully. `RetrievalOptions` is a `sealed record` so behaviors can use `with` expressions to modify options (e.g., over-fetch `TopK`) without mutating the caller's instance.
 

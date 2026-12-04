@@ -185,7 +185,7 @@ public sealed class RetrievalPipelineBuilder
             }
         }
 
-        hook(this);
+        RunHook(hook);
     }
 
     /// <summary>
@@ -211,7 +211,20 @@ public sealed class RetrievalPipelineBuilder
                 }
             }
 
+            RunHook(hook);
+        }
+    }
+
+    private void RunHook(Action<RetrievalPipelineBuilder> hook)
+    {
+        _chain.BeginHookPhase();
+        try
+        {
             hook(this);
+        }
+        finally
+        {
+            _chain.EndHookPhase();
         }
     }
 

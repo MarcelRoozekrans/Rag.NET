@@ -156,7 +156,7 @@ public sealed class IngestionPipelineBuilder
             }
         }
 
-        hook(this);
+        RunHook(hook);
     }
 
     /// <summary>
@@ -182,7 +182,20 @@ public sealed class IngestionPipelineBuilder
                 }
             }
 
+            RunHook(hook);
+        }
+    }
+
+    private void RunHook(Action<IngestionPipelineBuilder> hook)
+    {
+        _chain.BeginHookPhase();
+        try
+        {
             hook(this);
+        }
+        finally
+        {
+            _chain.EndHookPhase();
         }
     }
 

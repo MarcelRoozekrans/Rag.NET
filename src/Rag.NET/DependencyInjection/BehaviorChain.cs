@@ -33,6 +33,7 @@ internal sealed class BehaviorChain(string pipelineName, IEnumerable<Type> defau
     private readonly Lock _lock = new();
     private readonly HashSet<Type> _placedByDelegate = [];
     private bool _inDelegatePhase;
+    private int _hookDepth;
 
     /// <summary>A copy of the chain, outermost first; later changes do not alter it.</summary>
     public IReadOnlyList<Type> Types => Snapshot();
@@ -46,10 +47,13 @@ internal sealed class BehaviorChain(string pipelineName, IEnumerable<Type> defau
     {
         lock (_lock)
         {
-            if (!_types.Contains(behavior))
+            if (_types.Contains(behavior))
             {
-                Insert(0, behavior);
+                WarnOnExisting(behavior, "AddFirst");
+                return;
             }
+
+            Insert(0, behavior);
         }
     }
 
@@ -72,6 +76,30 @@ internal sealed class BehaviorChain(string pipelineName, IEnumerable<Type> defau
         }
     }
 
+    /// <summary>Marks the calls from here to <see cref="EndHookPhase"/> as made by a hook.</summary>
+    /// <remarks>
+    /// A hook is host code, as <c>AddRagNet</c>'s delegates are. From 4.0, host code that adds a
+    /// behaviour already in the chain throws: <c>Add</c> places new behaviours, <c>Move</c> places
+    /// existing ones. A <c>Use*</c> call that adds one again stays idempotent, because layered
+    /// composition roots reach the same <c>Use*</c> call twice.
+    /// </remarks>
+    public void BeginHookPhase()
+    {
+        lock (_lock)
+        {
+            _hookDepth++;
+        }
+    }
+
+    /// <summary>Ends the phase <see cref="BeginHookPhase"/> started.</summary>
+    public void EndHookPhase()
+    {
+        lock (_lock)
+        {
+            _hookDepth--;
+        }
+    }
+
     /// <summary>Ends the phase <see cref="BeginDelegatePhase"/> started.</summary>
     public void EndDelegatePhase()
     {
@@ -90,14 +118,7 @@ internal sealed class BehaviorChain(string pipelineName, IEnumerable<Type> defau
             WarnOnBothAnchors(behavior, after, before, addMethod);
             if (_types.Contains(behavior))
             {
-                if (!_inDelegatePhase && _placedByDelegate.Remove(behavior))
-                {
-                    Warn($"{addMethod}<{behavior.Name}>: {behavior.Name} was already placed by AddRagNet's " +
-                         $"delegate for the {pipelineName}, which keeps that position over this call's. From " +
-                         "4.0 that delegate runs last and an Add of a behaviour placed elsewhere throws; place it " +
-                         $"with Move inside {_delegatePipelineMethod} instead.");
-                }
-
+                WarnOnExisting(behavior, addMethod);
                 return;
             }
 
@@ -224,6 +245,27 @@ internal sealed class BehaviorChain(string pipelineName, IEnumerable<Type> defau
         foreach (var warning in pending)
         {
             RagPipelineLog.PipelinePlacementMissed(logger, warning);
+        }
+    }
+
+    /// <summary>
+    /// Records the warning for an add of a behaviour already in the chain, when 4.0 makes that add
+    /// throw: from a hook, or from a <c>Use*</c> call that meets a behaviour a delegate placed.
+    /// </summary>
+    private void WarnOnExisting(Type behavior, string method)
+    {
+        if (_hookDepth > 0)
+        {
+            Warn($"{method}<{behavior.Name}>: {behavior.Name} is already in the {pipelineName}, so this " +
+                 "call from a hook changes nothing. From 4.0 an add of a behaviour already in the chain " +
+                 "from host code throws; place it with Move instead.");
+        }
+        else if (!_inDelegatePhase && _placedByDelegate.Remove(behavior))
+        {
+            Warn($"{method}<{behavior.Name}>: {behavior.Name} was already placed by AddRagNet's " +
+                 $"delegate for the {pipelineName}, which keeps that position over this call's. From " +
+                 "4.0 that delegate runs last and an add of a behaviour already in the chain from host " +
+                 $"code throws; place it with Move inside {_delegatePipelineMethod} instead.");
         }
     }
 
