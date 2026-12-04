@@ -1,26 +1,31 @@
-**Last updated:** 2026-12-04. **Next:** design **#1068**, the 3.x step of deny-by-default for
-untagged chunks, on branch `feat/deny-by-default-1068`; start with brainstorming, and put each design
-choice to the operator. Release PR **#1160**, 3.2.0, waits for the operator. Also open: **#1128**
-when the simulator stalls again, and check that the next scheduled nightly is green.
+**Last updated:** 2026-12-04. **Next:** the operator picks the next item. Candidates: **#1071**,
+bulk tagging in the CLI, which builds on the count capability #1068 added; **#1162**, the count on
+the six other stores; **#888**, additive. Release PR for 3.3.0, or whatever release-please names
+it, waits for the operator. Also open: **#1128** when the simulator stalls again, and check that
+the next scheduled nightly is green.
 
 **4.0.0, planned.** The operator chose on 2026-12-03 to collect every breaking change into one
 major release. Each change ships first as a non-breaking 3.x step; the switch-overs wait for 4.0.0.
 `docs/plans/2026-12-03-next-major-design.md` lists them, milestone **4.0.0** holds #1102, #1068 and
 #1082, and **#1157** tracks the switch-overs. #888 is additive and ships in a minor. The 4.0 rule
 for adding an existing behaviour is scoped to host code, meaning the `AddRagNet` delegates and the
-hooks; a `Use*` call in `configure` stays idempotent. The operator chose that on 2026-12-04.
+hooks; a `Use*` call in `configure` stays idempotent. The operator chose that on 2026-12-04. Every
+4.0 switch-over now has its 3.x step.
 
-**#1068, next.** The operator chose it on 2026-12-04 as the next 3.x step: the only 4.0
-switch-over still without its 3.x step. Scope from the issue: an options overload for `UseRbac` and
-a matching choice on `TrustLevelGuardOptions`, so an untagged chunk is denied, or treated as the
-least trusted level; without the option nothing changes. When either option denies, a startup check
-counts the untagged chunks in the configured store and logs a warning with the count, and the
-application still starts. `docs/guide/security.md` describes the option and that 4.0 makes it the
-default. The issue body still says 1.x and 2.0; read them as 3.x and 4.0. Open question for the
-design: how the startup check counts untagged chunks through `IVectorStore`, which may need an
-optional capability. #1071, bulk tagging in the CLI, depends on #1068 and plans an optional
-metadata-update capability next to `IVectorStore`; design the count so the two fit together. No
-public API may break.
+**#1163, merged** as c1ca14b3 on 2026-12-04: the 3.x step of #1068. Design record
+`docs/plans/2026-12-04-deny-by-default-design.md`; the operator chose every recommended option.
+`UntaggedChunks { Allow, Deny }` as a nullable `Untagged` on a new `RbacOptions`, through a new
+`UseRbac(Action<RbacOptions>)` overload, and on `TrustLevelGuardOptions`. `IChunkMetadataCountable`
+in Abstractions, implemented by the in-memory store and pgvector, forwarded by the resilient and
+federated stores. A background hosted service in `Rag.NET.Security`, which now references
+`Microsoft.Extensions.Hosting.Abstractions`, counts untagged chunks at start unless `Untagged` is an
+explicit `Allow`, and warns with the count; the operator chose to warn while no choice is made too.
+#1068 stays open for its 4.0 switch-over: an unset `Untagged` then denies. #1071 can reuse the
+count's key and filter for its dry run; it still names a SQLite vector store, which does not exist,
+so correct that when it starts. Three rounds: two CodeRabbit rounds with four genuine findings,
+all fixed and resolved, and one branch update after 3.2.0 merged. commitlint failed once: a body
+that opens with `Refs #1068.` is parsed as a footer and hits the 100-character footer cap, so put
+`Refs` on its own last line. The operator merged release PR #1160, 3.2.0.
 
 **#1158, merged** as bf5188ad on 2026-12-04: the 3.x step of #1102. `ConfigureIngestionPipeline`
 and `ConfigureRetrievalPipeline` hooks, `Move`, `TryAdd`, `TryReplace`, and a warning on the next
