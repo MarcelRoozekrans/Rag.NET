@@ -1,0 +1,159 @@
+using DotNet.Testcontainers.Builders;
+using DotNet.Testcontainers.Containers;
+using Qdrant.Client;
+using Rag.NET.Abstractions;
+using Rag.NET.Models;
+using Rag.NET.Models.Options;
+using Rag.NET.Testing;
+using Xunit;
+using static Rag.NET.Qdrant.Tests.QdrantMetadataCountTests;
+
+namespace Rag.NET.Qdrant.Tests;
+
+/// <summary>
+/// <see cref="QdrantVectorStore"/>'s in-place metadata write (#1162), against a real Qdrant,
+/// because the work is keeping the serialized <c>metadata</c> field and the typed
+/// <c>meta_*</c> copy in step.
+/// </summary>
+public class QdrantMetadataWriteTests : IAsyncLifetime
+{
+    private readonly IContainer _qdrant = new ContainerBuilder(ContainerImages.For("qdrant/qdrant"))
+        .WithPortBinding(6334, true)
+        .WithWaitStrategy(Wait.ForUnixContainer().UntilMessageIsLogged("Qdrant gRPC listening on 6334"))
+        .Build();
+
+    private const string CollectionName = "write-collection";
+
+    private QdrantVectorStore _sut = null!;
+    private int _port;
+
+    public async ValueTask InitializeAsync()
+    {
+        await _qdrant.StartAsync(TestContext.Current.CancellationToken);
+        _port = _qdrant.GetMappedPublicPort(6334);
+        _sut = new QdrantVectorStore("localhost", _port, CollectionName, vectorDimensions: 3);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _sut.Dispose();
+        await _qdrant.DisposeAsync();
+    }
+
+    private static Dictionary<string, MetadataValue> Filter(string key, string value) =>
+        new(StringComparer.Ordinal) { [key] = value };
+
+    private async Task<Dictionary<string, string?>> RolesByChunk(CancellationToken ct)
+    {
+        var results = await _sut.SearchAsync(new float[] { 1f, 0f, 0f }, new SearchOptions { TopK = 100 }, ct);
+        return results.ToDictionary(
+            r => $"{r.Chunk.DocumentId.Value}/{r.Chunk.ChunkIndex}",
+            r => r.Chunk.Metadata.TryGetValue("allowed_roles", out var v) ? v.ToString() : null,
+            StringComparer.Ordinal);
+    }
+
+    [Fact]
+    public async Task SetChunkMetadata_FillsOnlyChunksWithoutTheKey_AndKeepsOtherMetadata()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await _sut.StoreAsync([Chunk("a", 0, ("source", "wiki")), Chunk("a", 1, ("allowed_roles", "sales"))], ct);
+
+        IChunkMetadataWritable writable = _sut;
+
+        Assert.True(writable.SupportsMetadataWrite);
+        Assert.Equal(1L, await writable.SetChunkMetadataAsync("allowed_roles", "hr", null, overwrite: false, ct));
+
+        var results = await _sut.SearchAsync(new float[] { 1f, 0f, 0f }, new SearchOptions { TopK = 100 }, ct);
+        var a0 = Assert.Single(results, r => r.Chunk.ChunkIndex == 0).Chunk;
+        Assert.Equal("hr", a0.Metadata["allowed_roles"].ToString());
+        Assert.Equal("wiki", a0.Metadata["source"].ToString());
+        Assert.Equal("sales", (await RolesByChunk(ct))["a/1"]);
+    }
+
+    [Fact]
+    public async Task SetChunkMetadata_WritesTheFilterableCopy()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await _sut.StoreAsync([Chunk("a", 0), Chunk("b", 0, ("allowed_roles", "sales"))], ct);
+
+        await _sut.SetChunkMetadataAsync("allowed_roles", "hr", null, overwrite: false, ct);
+
+        var filtered = await _sut.SearchAsync(
+            new float[] { 1f, 0f, 0f },
+            new SearchOptions { TopK = 100, MetadataFilter = Filter("allowed_roles", "hr") },
+            ct);
+        var hit = Assert.Single(filtered);
+        Assert.Equal("a", hit.Chunk.DocumentId.Value);
+        Assert.Equal(0L, await _sut.CountChunksMissingKeyAsync("allowed_roles", null, ct));
+    }
+
+    [Fact]
+    public async Task SetChunkMetadata_WithOverwrite_ReplacesADifferentValueButNotAnEqualOne()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await _sut.StoreAsync(
+            [Chunk("a", 0, ("allowed_roles", "sales")), Chunk("a", 1, ("allowed_roles", "hr")), Chunk("b", 0)], ct);
+
+        Assert.Equal(2L, await _sut.SetChunkMetadataAsync("allowed_roles", "hr", null, overwrite: true, ct));
+        Assert.All((await RolesByChunk(ct)).Values, v => Assert.Equal("hr", v));
+    }
+
+    [Fact]
+    public async Task SetChunkMetadata_AppliesTheFilter()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await _sut.StoreAsync([Chunk("a", 0, ("provider_id", "wiki")), Chunk("b", 0, ("provider_id", "mail"))], ct);
+
+        Assert.Equal(1L, await _sut.SetChunkMetadataAsync("allowed_roles", "hr", Filter("provider_id", "wiki"), false, ct));
+
+        var roles = await RolesByChunk(ct);
+        Assert.Equal("hr", roles["a/0"]);
+        Assert.Null(roles["b/0"]);
+    }
+
+    [Fact]
+    public async Task SetChunkMetadata_ChangesMoreChunksThanOneScrollPage()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var chunks = Enumerable.Range(0, 600).Select(i => Chunk("a", i)).ToArray();
+        await _sut.StoreAsync(chunks, ct);
+
+        Assert.Equal(600L, await _sut.SetChunkMetadataAsync("allowed_roles", "hr", null, false, ct));
+        Assert.Equal(0L, await _sut.CountChunksMissingKeyAsync("allowed_roles", null, ct));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CountChunksToSet_MatchesWhatTheWriteThenChanges_AndChangesNothing(bool overwrite)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await _sut.StoreAsync(
+        [
+            Chunk("a", 0, ("provider_id", "wiki")),
+            Chunk("a", 1, ("provider_id", "wiki"), ("allowed_roles", "sales")),
+            Chunk("a", 2, ("provider_id", "wiki"), ("allowed_roles", "hr")),
+            Chunk("b", 0, ("provider_id", "mail")),
+        ], ct);
+        var filter = Filter("provider_id", "wiki");
+
+        var predicted = await _sut.CountChunksToSetAsync("allowed_roles", "hr", filter, overwrite, ct);
+
+        Assert.Equal(overwrite ? 2L : 1L, predicted);
+        Assert.Equal(2L, await _sut.CountChunksMissingKeyAsync("allowed_roles", null, ct));
+        Assert.Equal(predicted, await _sut.SetChunkMetadataAsync("allowed_roles", "hr", filter, overwrite, ct));
+        Assert.Equal(0L, await _sut.CountChunksToSetAsync("allowed_roles", "hr", filter, overwrite, ct));
+    }
+
+    [Fact]
+    public async Task CountAndSet_BeforeTheCollectionExists_AreZeroAndCreateNothing()
+    {
+        var ct = TestContext.Current.CancellationToken;
+
+        Assert.Equal(0L, await _sut.CountChunksToSetAsync("allowed_roles", "hr", null, false, ct));
+        Assert.Equal(0L, await _sut.SetChunkMetadataAsync("allowed_roles", "hr", null, false, ct));
+
+        using var client = new QdrantClient("localhost", _port);
+        Assert.False(await client.CollectionExistsAsync(CollectionName, ct));
+    }
+}

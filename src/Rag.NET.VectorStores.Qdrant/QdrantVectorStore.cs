@@ -17,7 +17,8 @@ namespace Rag.NET.Qdrant;
 /// pipelines skip sparse work entirely instead of computing vectors that could never be
 /// stored.
 /// </summary>
-public class QdrantVectorStore : IVectorStore, ICollectionManageable, IChunkLookup, IDisposable
+public class QdrantVectorStore
+    : IVectorStore, ICollectionManageable, IChunkLookup, IChunkMetadataCountable, IChunkMetadataWritable, IDisposable
 {
     private readonly VectorStoreInitialisationGate _initGate = new();
 
@@ -289,6 +290,167 @@ public class QdrantVectorStore : IVectorStore, ICollectionManageable, IChunkLook
             chunks.Add(MapChunk(point.Payload));
 
         return chunks;
+    }
+
+    /// <summary>Points read and rewritten per scroll page by <see cref="SetChunkMetadataAsync"/>.</summary>
+    private const uint MetadataWritePageSize = 256;
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// One exact <c>Count</c> with the metadata filter <see cref="SearchAsync"/> applies and
+    /// <c>IsEmpty</c> on the key's <c>meta_*</c> payload copy, which exists exactly when the
+    /// serialized metadata holds the key. Like <see cref="DeleteByDocumentIdAsync"/> it does not
+    /// initialise: before the collection exists the count is zero and nothing is created.
+    /// </remarks>
+    public async Task<long> CountChunksMissingKeyAsync(
+        string key,
+        IDictionary<string, MetadataValue>? filter,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(key);
+
+        if (!await Client.CollectionExistsAsync(CollectionName, cancellationToken).ConfigureAwait(false))
+            return 0;
+
+        var condition = BuildMetadataFilter(filter) ?? new Filter();
+        condition.Must.Add(IsEmpty($"meta_{key}"));
+
+        return (long)await Client.CountAsync(CollectionName, condition, exact: true, cancellationToken: cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// One exact <c>Count</c> with the predicate <see cref="SetChunkMetadataAsync"/> selects by. It
+    /// does not initialise: before the collection exists the count is zero and nothing is created.
+    /// </remarks>
+    public async Task<long> CountChunksToSetAsync(
+        string key,
+        MetadataValue value,
+        IDictionary<string, MetadataValue>? filter,
+        bool overwrite,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(key);
+
+        if (!await Client.CollectionExistsAsync(CollectionName, cancellationToken).ConfigureAwait(false))
+            return 0;
+
+        return (long)await Client.CountAsync(
+                CollectionName,
+                BuildMetadataWriteFilter(key, value, filter, overwrite),
+                exact: true,
+                cancellationToken: cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// <para>
+    /// <b>Both copies of the metadata change together.</b> The serialized <c>metadata</c> field is
+    /// what every read deserializes, and the <c>meta_*</c> copy is what filters match. A
+    /// filter-only <c>set_payload</c> could write the copy but not the serialized field, whose new
+    /// value differs per point, so this scrolls the selected points a page at a time and sets both
+    /// on each point by id, in one batch per page. Embeddings and sparse vectors are untouched.
+    /// </para>
+    /// <para>
+    /// <b>Not one transaction.</b> A chunk stored while the write runs may be missed; running the
+    /// write again picks it up. It does not initialise: before the collection exists nothing
+    /// changes, nothing is created and the result is zero.
+    /// </para>
+    /// </remarks>
+    public async Task<long> SetChunkMetadataAsync(
+        string key,
+        MetadataValue value,
+        IDictionary<string, MetadataValue>? filter,
+        bool overwrite,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(key);
+
+        if (!await Client.CollectionExistsAsync(CollectionName, cancellationToken).ConfigureAwait(false))
+            return 0;
+
+        var selection = BuildMetadataWriteFilter(key, value, filter, overwrite);
+        var payloadSelector = new WithPayloadSelector
+        {
+            Include = new PayloadIncludeSelector { Fields = { "metadata", "document_id", "chunk_index" } },
+        };
+        var copy = ToPayloadValue(value);
+        long changed = 0;
+        PointId? offset = null;
+
+        do
+        {
+            var page = await Client.ScrollAsync(
+                CollectionName,
+                filter: selection,
+                limit: MetadataWritePageSize,
+                offset: offset,
+                payloadSelector: payloadSelector,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+
+            if (page.Result.Count > 0)
+            {
+                var operations = new List<PointsUpdateOperation>(page.Result.Count);
+                foreach (var point in page.Result)
+                {
+                    var metadata = point.Payload.TryGetValue("metadata", out var serialized)
+                        ? MetadataSerializer.DeserializeMetadataOrThrow(
+                            serialized.StringValue,
+                            $"Qdrant point (document '{point.Payload["document_id"].StringValue}', chunk {point.Payload["chunk_index"].IntegerValue}), metadata payload field")
+                        : new Dictionary<string, MetadataValue>(StringComparer.Ordinal);
+                    metadata[key] = value;
+                    operations.Add(new PointsUpdateOperation
+                    {
+                        SetPayload = new PointsUpdateOperation.Types.SetPayload
+                        {
+                            Payload =
+                            {
+                                ["metadata"] = MetadataSerializer.SerializeMetadata(metadata),
+                                [$"meta_{key}"] = copy,
+                            },
+                            PointsSelector = new PointsSelector { Points = new PointsIdsList { Ids = { point.Id } } },
+                        },
+                    });
+                }
+
+                await Client.UpdateBatchAsync(CollectionName, operations, cancellationToken: cancellationToken)
+                    .ConfigureAwait(false);
+                changed += operations.Count;
+            }
+
+            offset = page.NextPageOffset;
+        }
+        while (offset is not null);
+
+        return changed;
+    }
+
+    /// <summary>
+    /// The points a metadata write changes: those matching <paramref name="filter"/> that lack the
+    /// key, or, with <paramref name="overwrite"/>, do not hold <paramref name="value"/> for it. The
+    /// overwrite case negates the same typed equality condition a search filter uses, which a point
+    /// without the key also satisfies.
+    /// </summary>
+    private protected static Filter BuildMetadataWriteFilter(
+        string key,
+        MetadataValue value,
+        IDictionary<string, MetadataValue>? filter,
+        bool overwrite)
+    {
+        var selection = BuildMetadataFilter(filter) ?? new Filter();
+        if (overwrite)
+        {
+            var equal = BuildMetadataFilter(new Dictionary<string, MetadataValue>(StringComparer.Ordinal) { [key] = value })!;
+            selection.MustNot.Add(equal.Must);
+        }
+        else
+        {
+            selection.Must.Add(IsEmpty($"meta_{key}"));
+        }
+
+        return selection;
     }
 
     private protected static Filter? BuildMetadataFilter(IDictionary<string, MetadataValue>? metadataFilter)
