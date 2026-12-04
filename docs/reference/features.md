@@ -1096,7 +1096,7 @@ Store an `allowed_roles` metadata field on each chunk at ingest time (sourced fr
 
 **Why:** Multi-tenant or multi-department deployments need document-level access control. Without it, a query from a junior employee could surface HR performance reviews or M&A documents.
 
-**Untagged chunks:** a chunk without `allowed_roles` passes for every caller unless `UseRbac(o => o.Untagged = UntaggedChunks.Deny)` is set (#1068); `TrustLevelGuardOptions.Untagged` makes the same choice for `trust_level`. A startup check counts the untagged chunks through `IChunkMetadataCountable` and warns. Rag.NET 4.0 makes deny the default. See [the security guide](../guide/security.md#untagged-chunks-allow-or-deny).
+**Untagged chunks:** a chunk without `allowed_roles` passes for every caller unless `UseRbac(o => o.Untagged = UntaggedChunks.Deny)` is set (#1068); `TrustLevelGuardOptions.Untagged` makes the same choice for `trust_level`. A startup check counts the untagged chunks through `IChunkMetadataCountable` and warns. `ragnet tag` tags stored chunks in place through `IChunkMetadataWritable` (#1071). Rag.NET 4.0 makes deny the default. See [the security guide](../guide/security.md#untagged-chunks-allow-or-deny).
 
 ---
 
@@ -1174,6 +1174,9 @@ here.
 - `ragnet ingest <path> [--overwrite]` — ingest a single file, or every file under a directory
   (recursively)
 - `ragnet query "<question>" [--top-k N]` — retrieve the chunks a question matches
+- `ragnet tag <key>=<value> [--where <key>=<value>]... [--overwrite] [--dry-run]` — set
+  `allowed_roles` or `trust_level` on stored chunks in place, through `IChunkMetadataWritable`, to
+  prepare a corpus for deny-by-default (#1071)
 
 Output is JSON on stdout, one object per invocation, meant to be piped onward; diagnostics,
 warnings, and errors go to stderr.

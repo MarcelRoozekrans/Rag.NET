@@ -15,7 +15,7 @@ namespace Rag.NET.Storage;
 /// vectors instead of duplicating them.
 /// Intended for tests, samples, and small corpora — nothing is persisted.
 /// </summary>
-public sealed class InMemoryVectorStore : IVectorStore, ISparseSearchable, IChunkLookup, IChunkMetadataCountable, IDisposable
+public sealed class InMemoryVectorStore : IVectorStore, ISparseSearchable, IChunkLookup, IChunkMetadataCountable, IChunkMetadataWritable, IDisposable
 {
     private readonly ReaderWriterLockSlim _lock = new();
 
@@ -211,6 +211,111 @@ public sealed class InMemoryVectorStore : IVectorStore, ISparseSearchable, IChun
 
     private static bool IsMissingKey(TextChunk chunk, string key, IDictionary<string, MetadataValue>? filter) =>
         !chunk.Metadata.ContainsKey(key) && MetadataFilterMatcher.Matches(chunk, filter);
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Counts by identity, like <see cref="CountChunksMissingKeyAsync"/>: a chunk stored both ways
+    /// counts once, when either of its copies would change.
+    /// </remarks>
+    public Task<long> CountChunksToSetAsync(
+        string key,
+        MetadataValue value,
+        IDictionary<string, MetadataValue>? filter,
+        bool overwrite,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(key);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        _lock.EnterReadLock();
+        try
+        {
+            return Task.FromResult(ApplyMetadata(key, value, filter, overwrite, write: false));
+        }
+        finally
+        {
+            _lock.ExitReadLock();
+        }
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Updates both the dense and the sparse copy of a chunk, and counts an identity once. A
+    /// changed copy is a new chunk with a new metadata dictionary: the chunk the caller stored is
+    /// never mutated.
+    /// </remarks>
+    public Task<long> SetChunkMetadataAsync(
+        string key,
+        MetadataValue value,
+        IDictionary<string, MetadataValue>? filter,
+        bool overwrite,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(key);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        _lock.EnterWriteLock();
+        try
+        {
+            return Task.FromResult(ApplyMetadata(key, value, filter, overwrite, write: true));
+        }
+        finally
+        {
+            _lock.ExitWriteLock();
+        }
+    }
+
+    // Walks every identity once. With write false it only counts, under the read lock; with write
+    // true it replaces each copy that changes, under the write lock.
+    private long ApplyMetadata(
+        string key, MetadataValue value, IDictionary<string, MetadataValue>? filter, bool overwrite, bool write)
+    {
+        var identities = new HashSet<(string DocId, int ChunkIndex)>(_dense.Keys);
+        identities.UnionWith(_sparseSlots.Keys);
+
+        long changed = 0;
+        foreach (var identity in identities)
+        {
+            var identityChanged = false;
+
+            if (_dense.TryGetValue(identity, out var entry) && WouldChange(entry.Embedded.Chunk, key, value, filter, overwrite))
+            {
+                identityChanged = true;
+                if (write)
+                    _dense[identity] = entry with { Embedded = WithMetadata(entry.Embedded, key, value) };
+            }
+
+            if (_sparseSlots.TryGetValue(identity, out var slot)
+                && WouldChange(_slotEntries[slot].Chunk.Chunk, key, value, filter, overwrite))
+            {
+                identityChanged = true;
+                if (write)
+                {
+                    var (chunk, sparse) = _slotEntries[slot];
+                    _slotEntries[slot] = (WithMetadata(chunk, key, value), sparse);
+                }
+            }
+
+            if (identityChanged)
+                changed++;
+        }
+
+        return changed;
+    }
+
+    private static bool WouldChange(
+        TextChunk chunk, string key, MetadataValue value, IDictionary<string, MetadataValue>? filter, bool overwrite) =>
+        (chunk.Metadata.TryGetValue(key, out var existing) ? overwrite && existing != value : true)
+        && MetadataFilterMatcher.Matches(chunk, filter);
+
+    private static EmbeddedChunk WithMetadata(EmbeddedChunk embedded, string key, MetadataValue value)
+    {
+        var metadata = new Dictionary<string, MetadataValue>(embedded.Chunk.Metadata, StringComparer.Ordinal)
+        {
+            [key] = value,
+        };
+        return embedded with { Chunk = embedded.Chunk with { Metadata = metadata } };
+    }
 
     /// <inheritdoc />
     public Task StoreSparseAsync(

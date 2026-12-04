@@ -139,4 +139,31 @@ public sealed class CliArgumentsTests
 
         Assert.Equal("--verbose question", parsed.Argument);
     }
+
+    [Fact]
+    public void Parse_WhereOption_CollectsEachValueInOrder()
+    {
+        var parsed = CliArguments.Parse(
+            ["tag", "allowed_roles=hr", "--where", "provider_id=wiki", "--WHERE", "file_name=a.md"]);
+
+        Assert.Equal(["provider_id=wiki", "file_name=a.md"], parsed.Where);
+        Assert.Equal(["allowed_roles=hr"], parsed.Positionals);
+        Assert.Equal("allowed_roles=hr", parsed.Argument);
+    }
+
+    [Fact]
+    public void Parse_WhereIsTheLastToken_KeepsTheFlagAsPositional()
+    {
+        var parsed = CliArguments.Parse(["tag", "allowed_roles=hr", "--where"]);
+
+        Assert.Empty(parsed.Where);
+        Assert.Equal(["allowed_roles=hr", "--where"], parsed.Positionals);
+    }
+
+    [Fact]
+    public void Parse_DryRunFlag_SetsDryRun()
+    {
+        Assert.True(CliArguments.Parse(["tag", "allowed_roles=hr", "--dry-run"]).DryRun);
+        Assert.False(CliArguments.Parse(["tag", "allowed_roles=hr"]).DryRun);
+    }
 }

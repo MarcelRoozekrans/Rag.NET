@@ -30,7 +30,7 @@ namespace Rag.NET.Storage;
 /// support it contributes nothing rather than failing the lookup.
 /// </para>
 /// </remarks>
-public sealed class FederatedVectorStore : IVectorStore, IScoreScaleAware, IChunkLookup, IChunkMetadataCountable
+public sealed class FederatedVectorStore : IVectorStore, IScoreScaleAware, IChunkLookup, IChunkMetadataCountable, IChunkMetadataWritable
 {
     private const string SourceStoreMetadataKey = "source.store";
 
@@ -190,6 +190,94 @@ public sealed class FederatedVectorStore : IVectorStore, IScoreScaleAware, IChun
         }
 
         return total;
+    }
+
+    /// <summary>Whether every federated store can set chunk metadata.</summary>
+    /// <remarks>
+    /// All, not any, like <see cref="SupportsMetadataCount"/>: a write that skips one store leaves
+    /// its chunks untagged while reporting success.
+    /// </remarks>
+    public bool SupportsMetadataWrite
+    {
+        get
+        {
+            for (var i = 0; i < _stores.Count; i++)
+            {
+                if (_stores[i] is not IChunkMetadataWritable { SupportsMetadataWrite: true })
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// The sum over every store; a chunk stored in two stores counts twice. Throws
+    /// <see cref="NotSupportedException"/> when any store cannot set metadata.
+    /// </remarks>
+    /// <exception cref="NotSupportedException">A federated store cannot set metadata.</exception>
+    public async Task<long> CountChunksToSetAsync(
+        string key,
+        MetadataValue value,
+        IDictionary<string, MetadataValue>? filter,
+        bool overwrite,
+        CancellationToken cancellationToken = default)
+    {
+        var writables = RequireWritableStores();
+        long total = 0;
+        foreach (var writable in writables)
+        {
+            total += await writable.CountChunksToSetAsync(key, value, filter, overwrite, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        return total;
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Writes to each store in turn and returns the sum. Every store is checked before the first
+    /// write, so a store without the capability fails the call before any store changes. A store
+    /// that fails mid-way leaves the stores before it written; the write is idempotent, so running
+    /// it again finishes the job.
+    /// </remarks>
+    /// <exception cref="NotSupportedException">A federated store cannot set metadata.</exception>
+    public async Task<long> SetChunkMetadataAsync(
+        string key,
+        MetadataValue value,
+        IDictionary<string, MetadataValue>? filter,
+        bool overwrite,
+        CancellationToken cancellationToken = default)
+    {
+        var writables = RequireWritableStores();
+        long total = 0;
+        foreach (var writable in writables)
+        {
+            total += await writable.SetChunkMetadataAsync(key, value, filter, overwrite, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        return total;
+    }
+
+    private List<IChunkMetadataWritable> RequireWritableStores()
+    {
+        var writables = new List<IChunkMetadataWritable>(_stores.Count);
+        for (var i = 0; i < _stores.Count; i++)
+        {
+            if (_stores[i] is not IChunkMetadataWritable { SupportsMetadataWrite: true } writable)
+            {
+                throw new NotSupportedException(
+                    $"{_stores[i].GetType().Name} cannot set chunk metadata: it does not implement {nameof(IChunkMetadataWritable)}.");
+            }
+
+            writables.Add(writable);
+        }
+
+        return writables;
     }
 
     public async Task<IReadOnlyList<SearchResult>> SearchAsync(

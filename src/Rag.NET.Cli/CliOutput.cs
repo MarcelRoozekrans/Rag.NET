@@ -15,7 +15,7 @@ internal static class CliOutput
 {
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
-    private static readonly string[] KnownCommands = ["ingest", "query", "evaluate"];
+    private static readonly string[] KnownCommands = ["ingest", "query", "tag", "evaluate"];
 
     /// <summary>
     /// Why <c>evaluate</c> is not implemented. <c>Rag.NET.Evaluation</c>'s evaluators
@@ -63,6 +63,8 @@ internal static class CliOutput
         writer.WriteLine("Usage:");
         writer.WriteLine("  ragnet ingest <path> [--overwrite]   Ingest a file or a directory of files.");
         writer.WriteLine("  ragnet query <question> [--top-k N]  Retrieve chunks relevant to a question.");
+        writer.WriteLine("  ragnet tag <key>=<value> [--where <key>=<value>]... [--overwrite] [--dry-run]");
+        writer.WriteLine("                                       Set allowed_roles or trust_level on stored chunks.");
         writer.WriteLine();
         writer.WriteLine("Configuration is read from appsettings.json (next to the working directory)");
         writer.WriteLine("or environment variables, under the RagNet section - see the README.");

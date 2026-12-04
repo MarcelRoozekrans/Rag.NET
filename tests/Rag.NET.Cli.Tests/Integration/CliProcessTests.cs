@@ -144,7 +144,42 @@ public sealed class CliProcessTests
         Assert.Equal(string.Empty, run.Stdout.Trim());
     }
 
-    private static async Task<ProcessRun> RunAsync(params string[] args)
+    [Fact]
+    public async Task Tag_AnotherKey_ExitsOneBeforeReadingConfiguration()
+    {
+        // No configuration exists in the working directory; the usage error must come first.
+        var run = await RunAsync("tag", "document_id=x");
+
+        Assert.Equal(1, run.ExitCode);
+        Assert.Contains("allowed_roles", run.Stderr, StringComparison.Ordinal);
+        Assert.Equal(string.Empty, run.Stdout.Trim());
+    }
+
+    [Fact]
+    public async Task Tag_DryRunAgainstTheInMemoryStore_ExitsZeroAndPrintsTheResultAsJson()
+    {
+        var run = await RunAsync(LocalConfiguration, "tag", "trust_level=untrusted", "--where", "provider_id=wiki", "--dry-run");
+
+        Assert.True(run.ExitCode == 0, run.Stderr);
+        Assert.Contains("\"Key\": \"trust_level\"", run.Stdout, StringComparison.Ordinal);
+        Assert.Contains("\"DryRun\": true", run.Stdout, StringComparison.Ordinal);
+        Assert.Contains("\"Chunks\": 0", run.Stdout, StringComparison.Ordinal);
+    }
+
+    // Loopback endpoints need no key, and nothing in a tag run calls a model.
+    private static readonly Dictionary<string, string> LocalConfiguration = new(StringComparer.Ordinal)
+    {
+        ["RagNet__ChatClient__Endpoint"] = "http://localhost:9/v1",
+        ["RagNet__ChatClient__Model"] = "unused",
+        ["RagNet__Embeddings__Endpoint"] = "http://localhost:9/v1",
+        ["RagNet__Embeddings__Model"] = "unused",
+        ["RagNet__Embeddings__VectorDimensions"] = "3",
+    };
+
+    private static Task<ProcessRun> RunAsync(params string[] args) =>
+        RunAsync(new Dictionary<string, string>(StringComparer.Ordinal), args);
+
+    private static async Task<ProcessRun> RunAsync(IReadOnlyDictionary<string, string> environment, params string[] args)
     {
         var startInfo = new ProcessStartInfo("dotnet")
         {
@@ -155,6 +190,11 @@ public sealed class CliProcessTests
             // empty state on every machine.
             WorkingDirectory = AppContext.BaseDirectory,
         };
+        foreach (var (name, value) in environment)
+        {
+            startInfo.Environment[name] = value;
+        }
+
         startInfo.ArgumentList.Add("exec");
         startInfo.ArgumentList.Add(CliAssemblyPath);
         foreach (var arg in args)
