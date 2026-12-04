@@ -169,7 +169,10 @@ public sealed class InMemoryVectorStore : IVectorStore, ISparseSearchable, IChun
     }
 
     /// <inheritdoc />
-    /// <remarks>Counts the dense entries, the chunks <see cref="GetChunksAsync"/> returns.</remarks>
+    /// <remarks>
+    /// Counts every chunk either search can return: the dense entries, and the sparse entries with no
+    /// dense entry under the same key, so a chunk stored both ways counts once.
+    /// </remarks>
     public Task<long> CountChunksMissingKeyAsync(
         string key, IDictionary<string, MetadataValue>? filter, CancellationToken cancellationToken = default)
     {
@@ -182,8 +185,13 @@ public sealed class InMemoryVectorStore : IVectorStore, ISparseSearchable, IChun
         {
             foreach (var entry in _dense.Values)
             {
-                var chunk = entry.Embedded.Chunk;
-                if (!chunk.Metadata.ContainsKey(key) && MetadataFilterMatcher.Matches(chunk, filter))
+                if (IsMissingKey(entry.Embedded.Chunk, key, filter))
+                    count++;
+            }
+
+            foreach (var (identity, slot) in _sparseSlots)
+            {
+                if (!_dense.ContainsKey(identity) && IsMissingKey(_slotEntries[slot].Chunk.Chunk, key, filter))
                     count++;
             }
         }
@@ -194,6 +202,9 @@ public sealed class InMemoryVectorStore : IVectorStore, ISparseSearchable, IChun
 
         return Task.FromResult(count);
     }
+
+    private static bool IsMissingKey(TextChunk chunk, string key, IDictionary<string, MetadataValue>? filter) =>
+        !chunk.Metadata.ContainsKey(key) && MetadataFilterMatcher.Matches(chunk, filter);
 
     /// <inheritdoc />
     public Task StoreSparseAsync(

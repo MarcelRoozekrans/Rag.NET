@@ -142,8 +142,10 @@ public static class RagBuilderExtensions
         configure?.Invoke(opts);
         builder.Services.AddSingleton(opts);
         builder.Services.AddSingleton<IRetrievalGuard>(sp =>
+            // This registration's own options, not the last TrustLevelGuardOptions in the container:
+            // a second UseTrustLevelGuard must not change what an earlier guard enforces.
             new TrustLevelRetrievalGuard(
-                sp.GetRequiredService<TrustLevelGuardOptions>(),
+                opts,
                 sp.GetService<ILogger<TrustLevelRetrievalGuard>>()));
         if (opts.Untagged != UntaggedChunks.Allow)
         {

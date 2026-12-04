@@ -97,6 +97,22 @@ public class RagBuilderExtensionsTests
         Assert.Single(guard.Inspect([UntaggedResult()]));
     }
 
+    [Fact]
+    public void UseTrustLevelGuard_Twice_EachGuardKeepsItsOwnOptions()
+    {
+        var sp = ServicesWithoutLogging()
+            .AddRagNet(rag => rag
+                .UseTrustLevelGuard(o => o.Untagged = UntaggedChunks.Deny)
+                .UseTrustLevelGuard())
+            .BuildServiceProvider();
+
+        var guards = sp.GetServices<IRetrievalGuard>().ToList();
+
+        Assert.Equal(2, guards.Count);
+        Assert.Empty(guards[0].Inspect([UntaggedResult()]));
+        Assert.Single(guards[1].Inspect([UntaggedResult()]));
+    }
+
     private static SearchResult UntaggedResult() => new()
     {
         Score = 1.0,

@@ -60,4 +60,21 @@ public class InMemoryVectorStoreMetadataCountTests
         using var store = new InMemoryVectorStore();
         Assert.Equal(0, await store.CountChunksMissingKeyAsync("allowed_roles", null, TestContext.Current.CancellationToken));
     }
+
+    [Fact]
+    public async Task CountChunksMissingKey_CountsSparseOnlyChunksAndDualIndexedChunksOnce()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var store = new InMemoryVectorStore();
+        var both = Chunk("both", 0);
+        await store.StoreAsync([both], ct);
+        await store.StoreSparseAsync(
+        [
+            (both, new SparseVector { Indices = new int[] { 1 }, Values = new float[] { 1f } }),
+            (Chunk("sparse-only", 0), new SparseVector { Indices = new int[] { 1 }, Values = new float[] { 1f } }),
+            (Chunk("sparse-tagged", 0, ("allowed_roles", "hr")), new SparseVector { Indices = new int[] { 1 }, Values = new float[] { 1f } }),
+        ], ct);
+
+        Assert.Equal(2L, await store.CountChunksMissingKeyAsync("allowed_roles", null, ct));
+    }
 }
