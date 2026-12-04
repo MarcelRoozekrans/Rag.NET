@@ -20,12 +20,17 @@ namespace Rag.NET.DependencyInjection;
 /// The warnings are logged in <see cref="LogWarnings"/>, not when they happen, because the builder
 /// is mutated during registration, before any logger exists.
 /// </para>
+/// <para>
+/// One lock guards the list and the warnings. It is never held while user code or the container
+/// runs: logging happens after the warnings are copied out, and <c>Build</c> resolves behaviours
+/// from a <see cref="Snapshot"/>.
+/// </para>
 /// </remarks>
 internal sealed class BehaviorChain(string pipelineName, IEnumerable<Type> defaults)
 {
     private readonly List<Type> _types = [.. defaults];
     private readonly List<string> _warnings = [];
-    private readonly Lock _warningsLock = new();
+    private readonly Lock _lock = new();
     private readonly HashSet<Type> _placedByDelegate = [];
     private bool _inDelegatePhase;
 
@@ -43,98 +48,138 @@ internal sealed class BehaviorChain(string pipelineName, IEnumerable<Type> defau
     /// </remarks>
     public void BeginDelegatePhase(string pipelineMethod)
     {
-        _inDelegatePhase = true;
-        _delegatePipelineMethod = pipelineMethod;
+        lock (_lock)
+        {
+            _inDelegatePhase = true;
+            _delegatePipelineMethod = pipelineMethod;
+        }
     }
 
     /// <summary>Ends the phase <see cref="BeginDelegatePhase"/> started.</summary>
-    public void EndDelegatePhase() => _inDelegatePhase = false;
+    public void EndDelegatePhase()
+    {
+        lock (_lock)
+        {
+            _inDelegatePhase = false;
+        }
+    }
 
     private string _delegatePipelineMethod = string.Empty;
 
     public void Add(Type behavior, Type? after, Type? before, string addMethod)
     {
-        WarnOnBothAnchors(behavior, after, before, addMethod);
-        if (_types.Contains(behavior))
+        lock (_lock)
         {
-            if (!_inDelegatePhase && _placedByDelegate.Remove(behavior))
+            WarnOnBothAnchors(behavior, after, before, addMethod);
+            if (_types.Contains(behavior))
             {
-                Warn($"{addMethod}<{behavior.Name}>: {behavior.Name} was already placed by AddRagNet's " +
-                     $"delegate for the {pipelineName}, which keeps that position over this call's. From " +
-                     "4.0 that delegate runs last and an Add of a behaviour placed elsewhere throws; place it " +
-                     $"with Move inside {_delegatePipelineMethod} instead.");
+                if (!_inDelegatePhase && _placedByDelegate.Remove(behavior))
+                {
+                    Warn($"{addMethod}<{behavior.Name}>: {behavior.Name} was already placed by AddRagNet's " +
+                         $"delegate for the {pipelineName}, which keeps that position over this call's. From " +
+                         "4.0 that delegate runs last and an Add of a behaviour placed elsewhere throws; place it " +
+                         $"with Move inside {_delegatePipelineMethod} instead.");
+                }
+
+                return;
             }
 
-            return;
+            Insert(InsertionIndex(behavior, after, before, addMethod, warn: true), behavior);
         }
-
-        Insert(InsertionIndex(behavior, after, before, addMethod, warn: true), behavior);
     }
 
     public void TryAdd(Type behavior, Type? after, Type? before)
     {
-        WarnOnBothAnchors(behavior, after, before, "TryAdd");
-        if (_types.Contains(behavior) || IsMissing(after ?? before))
+        lock (_lock)
         {
-            return;
-        }
+            WarnOnBothAnchors(behavior, after, before, "TryAdd");
+            if (_types.Contains(behavior) || IsMissing(after ?? before))
+            {
+                return;
+            }
 
-        Insert(InsertionIndex(behavior, after, before, "TryAdd", warn: false), behavior);
+            Insert(InsertionIndex(behavior, after, before, "TryAdd", warn: false), behavior);
+        }
     }
 
     public void Move(Type behavior, Type? after, Type? before)
     {
-        if (!_types.Contains(behavior))
+        lock (_lock)
         {
-            // Add records the double-anchor warning itself, so it is not recorded here too.
-            Add(behavior, after, before, "Move");
-            return;
+            if (!_types.Contains(behavior))
+            {
+                // Add records the double-anchor warning itself, so it is not recorded here too.
+                Add(behavior, after, before, "Move");
+                return;
+            }
+
+            WarnOnBothAnchors(behavior, after, before, "Move");
+
+            var anchor = after ?? before;
+            if (anchor is null || anchor == behavior)
+            {
+                return;
+            }
+
+            if (IsMissing(anchor))
+            {
+                Warn($"Move<{behavior.Name}>: the anchor {anchor.Name} is not in the {pipelineName}, so " +
+                     $"{behavior.Name} stays where it is. From 4.0 this throws.");
+                return;
+            }
+
+            _ = _types.Remove(behavior);
+            Insert(InsertionIndex(behavior, after, before, "Move", warn: false), behavior);
         }
-
-        WarnOnBothAnchors(behavior, after, before, "Move");
-
-        var anchor = after ?? before;
-        if (anchor is null || anchor == behavior)
-        {
-            return;
-        }
-
-        if (IsMissing(anchor))
-        {
-            Warn($"Move<{behavior.Name}>: the anchor {anchor.Name} is not in the {pipelineName}, so " +
-                 $"{behavior.Name} stays where it is. From 4.0 this throws.");
-            return;
-        }
-
-        _ = _types.Remove(behavior);
-        Insert(InsertionIndex(behavior, after, before, "Move", warn: false), behavior);
     }
 
     public void Replace(Type old, Type replacement, bool warn)
     {
-        var idx = _types.IndexOf(old);
-        if (idx >= 0)
+        lock (_lock)
         {
-            _types[idx] = replacement;
-        }
-        else if (warn)
-        {
-            Warn($"Replace<{old.Name}, {replacement.Name}>: {old.Name} is not in the {pipelineName}, so " +
-                 $"nothing was replaced and {replacement.Name} does not run. From 4.0 this throws; use " +
-                 "TryReplace when the type may be absent.");
+            var idx = _types.IndexOf(old);
+            if (idx >= 0)
+            {
+                _types[idx] = replacement;
+            }
+            else if (warn)
+            {
+                Warn($"Replace<{old.Name}, {replacement.Name}>: {old.Name} is not in the {pipelineName}, so " +
+                     $"nothing was replaced and {replacement.Name} does not run. From 4.0 this throws; use " +
+                     "TryReplace when the type may be absent.");
+            }
         }
     }
 
     public void Insert(int index, Type behavior)
     {
-        _types.Insert(index, behavior);
-        if (_inDelegatePhase)
+        lock (_lock)
         {
-            _ = _placedByDelegate.Add(behavior);
+            _types.Insert(index, behavior);
+            if (_inDelegatePhase)
+            {
+                _ = _placedByDelegate.Add(behavior);
+            }
         }
     }
 
-    public bool Contains(Type behavior) => _types.Contains(behavior);
+    public bool Contains(Type behavior)
+    {
+        lock (_lock)
+        {
+            return _types.Contains(behavior);
+        }
+    }
+
+    /// <summary>A copy of the chain, taken under the lock, for <c>Build</c> to compose.</summary>
+    /// <returns>The behaviour types, outermost first.</returns>
+    public Type[] Snapshot()
+    {
+        lock (_lock)
+        {
+            return [.. _types];
+        }
+    }
 
     /// <summary>Logs every recorded warning once, through the container's logger factory.</summary>
     /// <param name="services">The provider the pipeline is being built from.</param>
@@ -142,7 +187,7 @@ internal sealed class BehaviorChain(string pipelineName, IEnumerable<Type> defau
     public void LogWarnings(IServiceProvider services, Type category)
     {
         string[] pending;
-        lock (_warningsLock)
+        lock (_lock)
         {
             pending = [.. _warnings];
             _warnings.Clear();
@@ -202,7 +247,7 @@ internal sealed class BehaviorChain(string pipelineName, IEnumerable<Type> defau
 
     private void Warn(string warning)
     {
-        lock (_warningsLock)
+        lock (_lock)
         {
             _warnings.Add(warning);
         }

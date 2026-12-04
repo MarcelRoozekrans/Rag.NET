@@ -1,3 +1,7 @@
+using Rag.NET.Storage;
+using Rag.NET.Pipeline;
+using Rag.NET.Abstractions;
+using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Testing;
@@ -239,53 +243,6 @@ public sealed class PipelineOrderTests
     }
 
     [Fact]
-    public void AHookThatThrows_FailsEveryLaterBuildToo()
-    {
-        var services = new ServiceCollection();
-        services.AddRagNet();
-        var builder = services.RagIngestionPipeline("test");
-        new RagBuilder(services).ConfigureIngestionPipeline(p =>
-        {
-            p.Replace<EmbeddingBehavior, FirstIngestion>();
-            throw new InvalidOperationException("hook failed");
-        });
-        using var provider = ProviderWithFakeLogging(out _);
-
-        var first = Assert.Throws<InvalidOperationException>(() => builder.Build(provider));
-        var second = Assert.Throws<InvalidOperationException>(() => builder.Build(provider));
-
-        Assert.Equal("hook failed", first.Message);
-        Assert.Equal("hook failed", second.Message);
-    }
-
-    [Fact]
-    public async Task Build_WaitsForAHookAnotherBuildIsRunning()
-    {
-        var services = new ServiceCollection();
-        services.AddRagNet();
-        var builder = services.RagRetrievalPipeline("test");
-        using var entered = new ManualResetEventSlim();
-        using var release = new ManualResetEventSlim();
-        new RagBuilder(services).ConfigureRetrievalPipeline(p =>
-        {
-            entered.Set();
-            release.Wait(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
-            p.Add<FirstRetrieval>(before: typeof(RerankingBehavior));
-        });
-        using var provider = ProviderWithFakeLogging(out _);
-
-        var first = Task.Run(() => builder.Build(provider), TestContext.Current.CancellationToken);
-        Assert.True(entered.Wait(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken));
-        var second = Task.Run(() => builder.Build(provider), TestContext.Current.CancellationToken);
-        var finishedEarly = await Task.WhenAny(second, Task.Delay(TimeSpan.FromMilliseconds(300), TestContext.Current.CancellationToken)) == second;
-        release.Set();
-        await Task.WhenAll(first, second);
-
-        Assert.False(finishedEarly, "A second Build composed the chain while the first was still running a hook.");
-        Assert.Contains(typeof(FirstRetrieval), builder.GetBehaviorTypes());
-    }
-
-    [Fact]
     public void Move_WithBothAnchors_OfABehaviourNotInTheChain_LogsOneWarning()
     {
         var builder = new RetrievalPipelineBuilder()
@@ -294,114 +251,84 @@ public sealed class PipelineOrderTests
         Assert.Single(BuildAndCollectWarnings(builder));
     }
 
-    /// <summary>
-    /// A hook on one builder that registers a hook on the other must not wait for a lock a
-    /// concurrent build of that other builder holds while it runs its own hook.
-    /// </summary>
     [Fact]
-    public async Task HooksThatRegisterOnTheOtherBuilder_DoNotDeadlockConcurrentBuilds()
+    public void AHookThatThrowsInConfigure_FailsAddRagNet()
     {
         var services = new ServiceCollection();
-        services.AddRagNet();
-        var rag = new RagBuilder(services);
-        var ingestion = services.RagIngestionPipeline("test");
-        var retrieval = services.RagRetrievalPipeline("test");
-        using var ingestionHookRunning = new ManualResetEventSlim();
-        using var retrievalHookRunning = new ManualResetEventSlim();
-        var ct = TestContext.Current.CancellationToken;
-        rag.ConfigureIngestionPipeline(_ =>
-        {
-            ingestionHookRunning.Set();
-            retrievalHookRunning.Wait(TimeSpan.FromSeconds(2), ct);
-            rag.ConfigureRetrievalPipeline(static _ => { });
-        });
-        rag.ConfigureRetrievalPipeline(_ =>
-        {
-            retrievalHookRunning.Set();
-            ingestionHookRunning.Wait(TimeSpan.FromSeconds(2), ct);
-            rag.ConfigureIngestionPipeline(static _ => { });
-        });
-        using var provider = ProviderWithFakeLogging(out _);
 
-        var builds = Task.WhenAll(
-            Task.Run(() => ingestion.Build(provider), ct),
-            Task.Run(() => retrieval.Build(provider), ct));
-        var finished = await Task.WhenAny(builds, Task.Delay(TimeSpan.FromSeconds(20), ct)) == builds;
-
-        Assert.True(finished, "Two builds whose hooks register on each other's builder deadlocked.");
-        await builds;
-    }
-
-    /// <summary>
-    /// A hook that builds the other pipeline must not deadlock against a concurrent build of that
-    /// pipeline whose own hook builds this one.
-    /// </summary>
-    [Fact]
-    public async Task HooksThatBuildTheOtherPipeline_DoNotDeadlockConcurrentBuilds()
-    {
-        var services = new ServiceCollection();
-        services.AddRagNet();
-        var rag = new RagBuilder(services);
-        var ingestion = services.RagIngestionPipeline("test");
-        var retrieval = services.RagRetrievalPipeline("test");
-        using var provider = ProviderWithFakeLogging(out _);
-        using var ingestionHookRunning = new ManualResetEventSlim();
-        using var retrievalHookRunning = new ManualResetEventSlim();
-        var ct = TestContext.Current.CancellationToken;
-        rag.ConfigureIngestionPipeline(p =>
-        {
-            ingestionHookRunning.Set();
-            retrievalHookRunning.Wait(TimeSpan.FromSeconds(2), ct);
-            _ = retrieval.Build(provider);
-        });
-        rag.ConfigureRetrievalPipeline(p =>
-        {
-            retrievalHookRunning.Set();
-            ingestionHookRunning.Wait(TimeSpan.FromSeconds(2), ct);
-            _ = ingestion.Build(provider);
-        });
-
-        var builds = Task.WhenAll(
-            Task.Run(() => ingestion.Build(provider), ct),
-            Task.Run(() => retrieval.Build(provider), ct));
-        var finished = await Task.WhenAny(builds, Task.Delay(TimeSpan.FromSeconds(20), ct)) == builds;
-
-        Assert.True(finished, "Two builds whose hooks build each other's pipeline deadlocked.");
-        await builds;
-    }
-
-    /// <summary>
-    /// A hook that builds its own pipeline and catches the failure of a later hook must not let
-    /// the outer build return the chain that failed hook left half changed.
-    /// </summary>
-    [Fact]
-    public void AHookFailureCaughtInsideAnotherHook_StillFailsTheOuterBuild()
-    {
-        var services = new ServiceCollection();
-        services.AddRagNet();
-        var rag = new RagBuilder(services);
-        var builder = services.RagIngestionPipeline("test");
-        using var provider = ProviderWithFakeLogging(out _);
-        rag.ConfigureIngestionPipeline(p =>
-        {
-            try
-            {
-                _ = p.Build(provider);
-            }
-            catch (InvalidOperationException)
-            {
-                // Swallowed on purpose: the outer build must still fail.
-            }
-        });
-        rag.ConfigureIngestionPipeline(p =>
-        {
-            p.Replace<EmbeddingBehavior, FirstIngestion>();
-            throw new InvalidOperationException("hook failed");
-        });
-
-        var ex = Assert.Throws<InvalidOperationException>(() => builder.Build(provider));
+        var ex = Assert.Throws<InvalidOperationException>(() => services.AddRagNet(rag =>
+            rag.ConfigureIngestionPipeline(_ => throw new InvalidOperationException("hook failed"))));
 
         Assert.Equal("hook failed", ex.Message);
+    }
+
+    /// <summary>
+    /// A hook registered after <c>AddRagNet</c> returned runs at once, during registration, so it
+    /// never runs inside <c>Build</c> and its failure reaches the code that registered it.
+    /// </summary>
+    [Fact]
+    public void AHookRegisteredAfterAddRagNet_RunsAtOnce_AndThrowsToItsCaller()
+    {
+        var services = new ServiceCollection();
+        services.AddRagNet();
+        var rag = new RagBuilder(services);
+
+        rag.ConfigureRetrievalPipeline(p => p.Add<FirstRetrieval>(before: typeof(RerankingBehavior)));
+        var ex = Assert.Throws<InvalidOperationException>(() =>
+            rag.ConfigureRetrievalPipeline(_ => throw new InvalidOperationException("hook failed")));
+
+        Assert.Contains(typeof(FirstRetrieval), services.RagRetrievalPipeline("test").GetBehaviorTypes());
+        Assert.Equal("hook failed", ex.Message);
+    }
+
+    [Fact]
+    public void AHookThatRegistersAnotherHook_RunsItAfterItself()
+    {
+        var services = new ServiceCollection();
+        services.AddRagNet(rag => rag.ConfigureRetrievalPipeline(p =>
+        {
+            rag.ConfigureRetrievalPipeline(q => q.Add<SecondRetrieval>(after: typeof(FirstRetrieval)));
+            p.Add<FirstRetrieval>(before: typeof(RerankingBehavior));
+        }));
+
+        var types = services.RagRetrievalPipeline("test").GetBehaviorTypes().ToList();
+
+        Assert.Equal(types.IndexOf(typeof(FirstRetrieval)) + 1, types.IndexOf(typeof(SecondRetrieval)));
+    }
+
+    /// <summary>
+    /// Resolving both pipelines at once through the container must not deadlock when an ingestion
+    /// behaviour depends on the retrieval pipeline.
+    /// </summary>
+    /// <remarks>
+    /// The container holds a singleton's lock while its factory runs. A <c>Build</c> that took a
+    /// lock of its own before resolving behaviours could take the two in opposite orders on two
+    /// threads, which is what a build gate shared by both builders did. <c>Build</c> holds no lock
+    /// while it resolves, so only the container's locks are involved.
+    /// </remarks>
+    [Fact]
+    public async Task ResolvingBothPipelinesConcurrently_WithACrossDependentBehaviour_DoesNotDeadlock()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        for (var attempt = 0; attempt < 50; attempt++)
+        {
+            var services = new ServiceCollection();
+            services.AddSingleton<IVectorStore>(new InMemoryVectorStore());
+            services.AddSingleton<IEmbeddingGenerator<string, Embedding<float>>>(new StubEmbeddingGenerator());
+            services.AddSingleton<NeedsRetriever>();
+            services.AddRagNet(rag => rag.ConfigureIngestionPipeline(p => p.Add<NeedsRetriever>(before: typeof(StorageBehavior))));
+            await using var provider = services.BuildServiceProvider();
+            using var start = new ManualResetEventSlim();
+
+            var ingestion = Task.Run(() => { start.Wait(ct); return (object)provider.GetRequiredService<Pipeline<IngestionContext, IngestionResult>>(); }, ct);
+            var retrieval = Task.Run(() => { start.Wait(ct); return (object)provider.GetRequiredService<Pipeline<RetrievalContext, IReadOnlyList<SearchResult>>>(); }, ct);
+            start.Set();
+            var both = Task.WhenAll(ingestion, retrieval);
+            var finished = await Task.WhenAny(both, Task.Delay(TimeSpan.FromSeconds(20), ct)) == both;
+
+            Assert.True(finished, $"Resolving both pipelines at once deadlocked on attempt {attempt}.");
+            await both;
+        }
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────
@@ -465,4 +392,26 @@ public sealed class PipelineOrderTests
     }
 
     private sealed class SecondRetrieval : FirstRetrieval;
+
+    private sealed class NeedsRetriever(IRetriever retriever) : IIngestionBehavior
+    {
+        public IRetriever Retriever { get; } = retriever;
+
+        public ValueTask<IngestionResult> HandleAsync(
+            IngestionContext ctx, CancellationToken ct,
+            Func<IngestionContext, CancellationToken, ValueTask<IngestionResult>> next) => next(ctx, ct);
+    }
+
+    private sealed class StubEmbeddingGenerator : IEmbeddingGenerator<string, Embedding<float>>
+    {
+        public Task<GeneratedEmbeddings<Embedding<float>>> GenerateAsync(
+            IEnumerable<string> values,
+            EmbeddingGenerationOptions? options = null,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(new GeneratedEmbeddings<Embedding<float>>([new Embedding<float>(new float[] { 1f })]));
+
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+
+        public void Dispose() { }
+    }
 }

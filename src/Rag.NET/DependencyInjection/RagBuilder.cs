@@ -39,7 +39,8 @@ public sealed class RagBuilder(IServiceCollection services) : IRagBuilder
     /// From 4.0 that delegate runs at the same point as these hooks (#1102).
     /// </para>
     /// <para>
-    /// A hook registered after <c>AddRagNet</c> returned runs when the pipeline is first built.
+    /// A hook registered after <c>AddRagNet</c> returned runs at once. Hooks run during registration,
+    /// never while a pipeline is built, so a hook that throws throws to the code that registered it.
     /// </para>
     /// </remarks>
     /// <exception cref="InvalidOperationException"><c>AddRagNet</c> has not been called.</exception>
@@ -64,7 +65,8 @@ public sealed class RagBuilder(IServiceCollection services) : IRagBuilder
     /// <c>configure</c>. From 4.0 that delegate runs at the same point as these hooks (#1102).
     /// </para>
     /// <para>
-    /// A hook registered after <c>AddRagNet</c> returned runs when the pipeline is first built.
+    /// A hook registered after <c>AddRagNet</c> returned runs at once. Hooks run during registration,
+    /// never while a pipeline is built, so a hook that throws throws to the code that registered it.
     /// </para>
     /// </remarks>
     /// <exception cref="InvalidOperationException"><c>AddRagNet</c> has not been called.</exception>

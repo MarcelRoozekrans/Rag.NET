@@ -1,4 +1,3 @@
-using System.Runtime.ExceptionServices;
 using Microsoft.Extensions.DependencyInjection;
 using Rag.NET.Models;
 using Rag.NET.Pipeline;
@@ -167,81 +166,56 @@ public sealed class RetrievalPipelineBuilder
     }
 
     private readonly Queue<Action<RetrievalPipelineBuilder>> _hooks = new();
-    private readonly Lock _queueLock = new();
-    private Lock _buildGate = new();
+    private readonly Lock _hooksLock = new();
+    private bool _hooksReleased;
 
-    /// <summary>
-    /// Makes this builder serialise its builds on <paramref name="gate"/>, the gate the other
-    /// pipeline of the same <c>AddRagNet</c> call uses.
-    /// </summary>
-    /// <param name="gate">The gate both builders share.</param>
+    /// <summary>Queues a hook from <see cref="RagBuilder.ConfigureRetrievalPipeline"/>, or runs it.</summary>
+    /// <param name="hook">The hook.</param>
     /// <remarks>
-    /// A hook may build the other pipeline. With a gate per builder, two concurrent builds whose
-    /// hooks build each other's pipeline each held one gate and waited for the other. One shared,
-    /// re-entrant gate has no such cycle. It also serialises builds across the two pipelines,
-    /// which costs nothing: each is built once per container.
+    /// Until <c>AddRagNet</c> has run the queue, the hook waits there, so it sees what every
+    /// <c>Use*</c> call in <c>configure</c> placed. After that it runs at once, on the caller's
+    /// thread: whatever it can see is already placed. Either way a hook runs during registration,
+    /// never inside <see cref="Build"/>, so no lock is held while it runs and a hook that throws
+    /// throws to the code that registered it.
     /// </remarks>
-    internal void ShareBuildGate(Lock gate) => _buildGate = gate;
-    private ExceptionDispatchInfo? _hookFailure;
-
-    /// <summary>Queues a hook from <see cref="RagBuilder.ConfigureRetrievalPipeline"/>.</summary>
-    /// <param name="hook">The hook to run once the chain is final.</param>
     internal void AddHook(Action<RetrievalPipelineBuilder> hook)
     {
-        lock (_queueLock)
+        lock (_hooksLock)
         {
-            _hooks.Enqueue(hook);
+            if (!_hooksReleased)
+            {
+                _hooks.Enqueue(hook);
+                return;
+            }
         }
+
+        hook(this);
     }
 
     /// <summary>
-    /// Runs every queued hook once, in the order they were queued.
+    /// Runs every queued hook once, in the order they were queued, and runs later hooks at once.
     /// </summary>
     /// <remarks>
-    /// <para>
-    /// <c>AddRagNet</c> calls this after <c>configure</c> and its <c>Wire*</c> steps, so the hooks
-    /// see the chain every <c>Use*</c> call placed. <see cref="Build"/> calls it again for a hook
-    /// registered after <c>AddRagNet</c> returned, so none is lost.
-    /// </para>
-    /// <para>
-    /// Two locks. The build gate is held across the whole drain, and <see cref="Build"/> holds it
-    /// across composition too, so no build composes the chain while another caller's hook is still
-    /// changing it; it is re-entrant, so a hook may build or register on its own builder. The queue
-    /// lock guards only the queue and is never held while a hook runs, so a hook that registers on
-    /// the other builder cannot deadlock against a concurrent build of that builder. A hook that throws leaves the chain half
-    /// changed; its exception is kept and thrown by every later call, so no later build returns that
-    /// chain.
-    /// </para>
+    /// <c>AddRagNet</c> calls this after <c>configure</c> and its <c>Wire*</c> steps. A hook that
+    /// registers another hook queues it behind itself. The lock guards only the queue: hooks run
+    /// outside it, because a hook is user code and may resolve services or build pipelines, and
+    /// holding a lock across that is how lock-order deadlocks start.
     /// </remarks>
     internal void RunHooks()
     {
-        lock (_buildGate)
+        while (true)
         {
-            _hookFailure?.Throw();
-            while (TryDequeueHook(out var hook))
+            Action<RetrievalPipelineBuilder> hook;
+            lock (_hooksLock)
             {
-                try
+                if (!_hooks.TryDequeue(out hook!))
                 {
-                    hook(this);
-                }
-                catch (Exception ex)
-                {
-                    _hookFailure = ExceptionDispatchInfo.Capture(ex);
-                    throw;
+                    _hooksReleased = true;
+                    return;
                 }
             }
 
-            // A hook may build this pipeline itself and catch a later hook's failure there; the
-            // drain then ends normally, so the stored failure is checked once more.
-            _hookFailure?.Throw();
-        }
-    }
-
-    private bool TryDequeueHook(out Action<RetrievalPipelineBuilder> hook)
-    {
-        lock (_queueLock)
-        {
-            return _hooks.TryDequeue(out hook!);
+            hook(this);
         }
     }
 
@@ -286,22 +260,18 @@ public sealed class RetrievalPipelineBuilder
 
     public Pipeline<RetrievalContext, IReadOnlyList<SearchResult>> Build(IServiceProvider sp)
     {
-        lock (_buildGate)
+        _chain.LogWarnings(sp, typeof(RetrievalPipelineBuilder));
+        var types = _chain.Snapshot();
+        Func<RetrievalContext, CancellationToken, ValueTask<IReadOnlyList<SearchResult>>> chain =
+            static (_, _) => ValueTask.FromResult<IReadOnlyList<SearchResult>>([]);
+
+        for (var i = types.Length - 1; i >= 0; i--)
         {
-            RunHooks();
-            _chain.LogWarnings(sp, typeof(RetrievalPipelineBuilder));
-            var types = _chain.Types;
-            Func<RetrievalContext, CancellationToken, ValueTask<IReadOnlyList<SearchResult>>> chain =
-                static (_, _) => ValueTask.FromResult<IReadOnlyList<SearchResult>>([]);
-
-            for (var i = types.Count - 1; i >= 0; i--)
-            {
-                var behavior = (IRetrievalBehavior)sp.GetRequiredService(types[i]);
-                var next = chain;
-                chain = (ctx, ct) => behavior.HandleAsync(ctx, ct, next);
-            }
-
-            return new Pipeline<RetrievalContext, IReadOnlyList<SearchResult>>(chain);
+            var behavior = (IRetrievalBehavior)sp.GetRequiredService(types[i]);
+            var next = chain;
+            chain = (ctx, ct) => behavior.HandleAsync(ctx, ct, next);
         }
+
+        return new Pipeline<RetrievalContext, IReadOnlyList<SearchResult>>(chain);
     }
 }

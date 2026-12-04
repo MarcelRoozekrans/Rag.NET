@@ -42,8 +42,10 @@ with an anchor that is missing appends innermost, `Replace` of a missing type do
 - **`RagBuilder.ConfigureIngestionPipeline(Action<IngestionPipelineBuilder>)`** and
   **`ConfigureRetrievalPipeline(Action<RetrievalPipelineBuilder>)`**. `AddRagNet` runs them after
   `configure` and after the `Wire*` steps, in the order they were registered. They see the final
-  chain. `Build` runs a hook registered later, under the lock it composes under, so no build
-  composes while a hook runs. A hook that throws fails every later build with its exception.
+  chain. A hook registered after `AddRagNet` returned runs at once. Hooks run during
+  registration, never inside `Build`, and `Build` holds no lock while it resolves behaviours: three
+  review rounds on #1158 each found a lock-order deadlock in a design that ran hooks or resolved
+  behaviours under a lock. A hook that throws throws to the code that registered it.
 - **`Move<T>(after:, before:)`** places a behaviour that is already in the chain. A behaviour not
   in the chain is inserted, as `Add` would. This is how a host overrides a `Use*` default from a
   hook; `Add` stays idempotent, so it cannot.
