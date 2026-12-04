@@ -2,6 +2,7 @@ using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Rag.NET.Abstractions;
+using Rag.NET.Models;
 using Rag.NET.AnswerGeneration;
 using Rag.NET.DependencyInjection;
 using Rag.NET.Pipeline;
@@ -144,6 +145,12 @@ public static class RagBuilderExtensions
             new TrustLevelRetrievalGuard(
                 sp.GetRequiredService<TrustLevelGuardOptions>(),
                 sp.GetService<ILogger<TrustLevelRetrievalGuard>>()));
+        if (opts.Untagged != UntaggedChunks.Allow)
+        {
+            UntaggedChunkStartupCheck.Register(builder.Services, new UntaggedChunkCheck(
+                ReservedMetadataKeys.TrustLevel, nameof(UseTrustLevelGuard), opts.Untagged,
+                opts.DropUntrusted ? "treats them as untrusted and drops them" : "treats them as untrusted"));
+        }
         return builder;
     }
 
@@ -223,6 +230,11 @@ public static class RagBuilderExtensions
                 sp.GetRequiredService<ICallerContext>(),
                 sp.GetService<ILogger<RbacRetrievalGuard>>(),
                 opts));
+        if (opts.Untagged != UntaggedChunks.Allow)
+        {
+            UntaggedChunkStartupCheck.Register(builder.Services, new UntaggedChunkCheck(
+                ReservedMetadataKeys.AllowedRoles, nameof(UseRbac), opts.Untagged, "returns them to no caller"));
+        }
         return builder;
     }
 
