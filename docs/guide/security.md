@@ -461,13 +461,14 @@ register a hosted service. At host start it counts, in the background, the store
 `allowed_roles` or `trust_level` and logs one entry per key: a warning with the count, or information
 when there are none. The count never fails the application:
 
-- It needs a store that implements `IChunkMetadataCountable`. The in-memory store and pgvector do,
-  and the resilient and federated wrappers pass it through. With another store the check logs a
+- It needs a store that implements `IChunkMetadataCountable`. The in-memory store, pgvector, Qdrant
+  and Azure AI Search do, and the resilient and federated wrappers pass it through. With another store the check logs a
   warning that no count is available; the guard still applies.
 - A count that throws logs a warning with the exception.
 - It is an `IHostedService`, so it runs under the .NET Generic Host or ASP.NET Core. A console app
   that builds a service provider without a host never runs it.
-- It scans the store once: pgvector counts with one query that reads the whole `rag_chunks` table.
+- It scans the store once: pgvector counts with one query that reads the whole `rag_chunks` table;
+  Qdrant and Azure AI Search count with one filtered count request.
 
 **Tagging a stored corpus.** `ragnet tag` sets `allowed_roles` or `trust_level` on chunks that are
 already stored, without ingesting them again, so the count can reach zero before you choose `Deny`:

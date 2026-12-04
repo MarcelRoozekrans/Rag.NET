@@ -97,9 +97,10 @@ The answer is the request and the number of chunks changed, or that would change
 }
 ```
 
-It needs a store that can set metadata in place: `PgVector` can, and so can `InMemory`, though an
-in-memory store is empty in a new process. With `Qdrant` the command exits 1 and says the store
-cannot do it. It tags the vector store only; a BM25 keyword index configured in your own
+It needs a store that can set metadata in place: `PgVector` and `Qdrant` can, and so can
+`InMemory`, though an in-memory store is empty in a new process. On Qdrant the write rewrites each
+changed point's payload, a page at a time; it is not one transaction, so run it again if chunks were
+stored while it ran. It tags the vector store only; a BM25 keyword index configured in your own
 application keeps its own copy of the metadata and needs a re-ingest.
 
 ### Re-ingesting the same file makes a second document

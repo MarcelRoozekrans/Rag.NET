@@ -57,8 +57,8 @@ Checked against main at a41b69dd.
 5. **Two pull requests.** The first carries Qdrant's count and write and Azure AI Search's count;
    the second the four scanned stores with a shared scan helper.
 6. **Docs.** `docs/guide/extending.md` lists the new implementers of both capabilities and says
-   that the scanned stores pass over the whole store. The CLI README no longer says Qdrant cannot
-   be tagged. Each store's README names the capability.
+   that the scanned stores pass over the whole store. The CLI README, the CLI guide and the security
+   guide no longer say Qdrant cannot be tagged or counted.
 
 ## Tests to write first
 
