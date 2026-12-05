@@ -10,7 +10,13 @@ namespace Rag.NET.Storage;
 /// Write-through SQLite-backed BM25 index. Wraps <see cref="InMemoryBm25Index"/>.
 /// Lazy-initialises on first use: creates tables, applies stale guard, loads persisted data.
 /// </summary>
-public sealed class SqliteBm25Index : IBm25Index
+/// <remarks>
+/// It keeps its own copy of each chunk's metadata, which keyword and ensemble hits carry. It
+/// implements <see cref="IChunkMetadataWritable"/> and <see cref="IChunkMetadataCountable"/> so that
+/// copy can be tagged and counted like the vector store's (#1166); <c>ChunkMetadataTagger</c>
+/// writes both.
+/// </remarks>
+public sealed class SqliteBm25Index : IBm25Index, IChunkMetadataWritable, IChunkMetadataCountable
 {
     private readonly InMemoryBm25Index _memory;
     private readonly string _dbPath;
@@ -108,6 +114,99 @@ public sealed class SqliteBm25Index : IBm25Index
         }, cancellationToken);
     }
 
+    /// <inheritdoc />
+    /// <remarks>Counts the persisted rows, which the in-memory copy mirrors.</remarks>
+    public Task<long> CountChunksMissingKeyAsync(
+        string key, IDictionary<string, MetadataValue>? filter, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(key);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        cancellationToken.ThrowIfCancellationRequested();
+        EnsureInitialised();
+
+        using var conn = SqliteStoreHelper.OpenConnection(_dbPath);
+        long count = 0;
+        foreach (var (_, chunk) in ReadRows(conn, transaction: null))
+        {
+            if (!chunk.Metadata.ContainsKey(key) && MetadataFilterMatcher.Matches(chunk, filter))
+                count++;
+        }
+
+        return Task.FromResult(count);
+    }
+
+    /// <inheritdoc />
+    /// <remarks>The same read as <see cref="SetChunkMetadataAsync"/>, without the write.</remarks>
+    public Task<long> CountChunksToSetAsync(
+        string key,
+        MetadataValue value,
+        IDictionary<string, MetadataValue>? filter,
+        bool overwrite,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(key);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        cancellationToken.ThrowIfCancellationRequested();
+        EnsureInitialised();
+
+        using var conn = SqliteStoreHelper.OpenConnection(_dbPath);
+        long count = 0;
+        foreach (var (_, chunk) in ReadRows(conn, transaction: null))
+        {
+            if (InMemoryBm25Index.WouldChange(chunk, key, value, filter, overwrite))
+                count++;
+        }
+
+        return Task.FromResult(count);
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// One transaction reads the rows, picks those that change, and rewrites their serialized
+    /// metadata, so the persisted write is all or nothing. The in-memory copy that searches read is
+    /// updated after the commit, from the rows the transaction changed.
+    /// </remarks>
+    public Task<long> SetChunkMetadataAsync(
+        string key,
+        MetadataValue value,
+        IDictionary<string, MetadataValue>? filter,
+        bool overwrite,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(key);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        cancellationToken.ThrowIfCancellationRequested();
+        EnsureInitialised();
+
+        var changes = new List<(int DocId, IDictionary<string, MetadataValue> Metadata)>();
+        using (var conn = SqliteStoreHelper.OpenConnection(_dbPath))
+        using (var transaction = conn.BeginTransaction())
+        {
+            foreach (var (docId, chunk) in ReadRows(conn, transaction))
+            {
+                if (InMemoryBm25Index.WouldChange(chunk, key, value, filter, overwrite))
+                    changes.Add((docId, InMemoryBm25Index.WithEntry(chunk.Metadata, key, value)));
+            }
+
+            using var update = conn.CreateCommand();
+            update.Transaction = transaction;
+            update.CommandText = "UPDATE bm25_docs SET metadata_json = $meta WHERE doc_id = $docId";
+            var meta = update.Parameters.Add("$meta", SqliteType.Text);
+            var id = update.Parameters.Add("$docId", SqliteType.Integer);
+            foreach (var (docId, metadata) in changes)
+            {
+                meta.Value = MetadataSerializer.SerializeMetadata(metadata);
+                id.Value = docId;
+                update.ExecuteNonQuery();
+            }
+
+            transaction.Commit();
+        }
+
+        _memory.ReplaceMetadata(changes);
+        return Task.FromResult((long)changes.Count);
+    }
+
     public async Task ClearAsync(CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -199,7 +298,14 @@ public sealed class SqliteBm25Index : IBm25Index
 
     private void LoadIntoMemory(SqliteConnection conn)
     {
+        foreach (ref readonly var row in CollectionsMarshal.AsSpan(ReadRows(conn, transaction: null)))
+            _memory.AddWithId(row.docId, row.chunk);
+    }
+
+    private static List<(int docId, TextChunk chunk)> ReadRows(SqliteConnection conn, SqliteTransaction? transaction)
+    {
         using var cmd = conn.CreateCommand();
+        cmd.Transaction = transaction;
         cmd.CommandText = "SELECT doc_id, document_id, chunk_index, start_position, end_position, chunk_text, metadata_json FROM bm25_docs";
         using var reader = cmd.ExecuteReader();
         var rows = new List<(int docId, TextChunk chunk)>();
@@ -224,7 +330,6 @@ public sealed class SqliteBm25Index : IBm25Index
             rows.Add((docId, chunk));
         }
 
-        foreach (ref readonly var row in CollectionsMarshal.AsSpan(rows))
-            _memory.AddWithId(row.docId, row.chunk);
+        return rows;
     }
 }
