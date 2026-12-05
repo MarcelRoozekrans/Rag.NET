@@ -1,9 +1,11 @@
 using System.Buffers.Text;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using NRedisStack.RedisStackCommands;
 using NRedisStack.Search;
+using NRedisStack.Search.Aggregation;
 using NRedisStack.Search.Literals.Enums;
 using Rag.NET.Abstractions;
 using Rag.NET.Models;
@@ -52,7 +54,8 @@ namespace Rag.NET.VectorStores.Redis;
 /// approximation.
 /// </para>
 /// </summary>
-public sealed class RedisVectorStore : IVectorStore, ICollectionManageable, IChunkLookup, IDisposable
+public sealed class RedisVectorStore
+    : IVectorStore, ICollectionManageable, IChunkLookup, IChunkMetadataCountable, IDisposable
 {
     /// <summary>The field the KNN clause aliases its distance into.</summary>
     private const string ScoreField = "vector_score";
@@ -71,6 +74,12 @@ public sealed class RedisVectorStore : IVectorStore, ICollectionManageable, IChu
     private readonly string _keyPrefix;
     private readonly int _vectorDimensions;
     private readonly IReadOnlyList<string> _filterableKeys;
+
+    /// <summary>
+    /// Rows per aggregate-cursor read of <see cref="CountChunksMissingKeyAsync"/>. Internal so the
+    /// container tests can prove the count reads past the first page with a handful of chunks.
+    /// </summary>
+    internal int ScanPageSize { get; set; } = 500;
 
     /// <summary>Creates a store against a Redis connection string.</summary>
     /// <param name="configuration">A StackExchange.Redis configuration string, e.g. <c>localhost:6379</c>.</param>
@@ -551,6 +560,90 @@ public sealed class RedisVectorStore : IVectorStore, ICollectionManageable, IChu
         }
 
         return chunks;
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// <para>
+    /// <b>A scan, not a query.</b> RediSearch filters only on attributes its schema names, and an
+    /// absent key also needs <c>INDEXMISSING</c>, so neither the key nor an undeclared filter key
+    /// can be queried on an existing index. This pages through every document of the index with
+    /// <c>FT.AGGREGATE * LOAD … WITHCURSOR</c> and counts each chunk's serialized
+    /// <c>metadata</c> field locally with <see cref="MetadataFilterMatcher.Matches"/>. It is exact
+    /// and needs no filterable key to be declared; it costs one pass over the index (#1162).
+    /// </para>
+    /// <para>
+    /// <b>The index, not a key scan.</b> The aggregate reads exactly the hashes the index holds,
+    /// the set search reads. <c>SCAN</c> over the key prefix would walk every key of a shared Redis
+    /// and meet keys this store did not write, the reason <see cref="DeleteByDocumentIdAsync"/>
+    /// avoids it too.
+    /// </para>
+    /// <para>
+    /// It does not initialise: before the index exists the count is zero and nothing is created.
+    /// </para>
+    /// </remarks>
+    public async Task<long> CountChunksMissingKeyAsync(
+        string key,
+        IDictionary<string, MetadataValue>? filter,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(key);
+
+        if (!await CollectionExistsAsync(_indexName, cancellationToken).ConfigureAwait(false))
+            return 0;
+
+        return await ChunkMetadataScan.CountMissingKeyAsync(ScanChunksAsync(cancellationToken), key, filter, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>Every chunk of the index, read through an aggregate cursor.</summary>
+    /// <param name="cancellationToken">Cancels the scan.</param>
+    /// <returns>The chunks, with empty text: the scan loads identity and metadata only.</returns>
+    /// <remarks>
+    /// <c>AggregateAsyncEnumerable</c> issues the cursor reads, and the cursor deletes when the
+    /// enumeration stops early, so an abandoned count leaves no cursor open on the server.
+    /// </remarks>
+    private async IAsyncEnumerable<TextChunk> ScanChunksAsync(
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        var request = new AggregationRequest("*")
+            .Load(new FieldName(DocumentIdField), new FieldName(ChunkIndexField), new FieldName(MetadataField))
+            .Cursor(ScanPageSize)
+            .Dialect(2);
+
+        await foreach (var row in Database.FT().AggregateAsyncEnumerable(_indexName, request)
+                           .WithCancellation(cancellationToken).ConfigureAwait(false))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            yield return MapAggregateRow(row);
+        }
+    }
+
+    /// <summary>Materialises a chunk from one aggregate row, which carries the loaded fields.</summary>
+    /// <param name="row">The row.</param>
+    /// <returns>The chunk it encodes, with empty text.</returns>
+    private static TextChunk MapAggregateRow(Row row)
+    {
+        var documentId = string.Empty;
+        var chunkIndex = 0;
+        RedisValue metadata = RedisValue.Null;
+        foreach (var field in row)
+        {
+            if (string.Equals(field.Key, DocumentIdField, StringComparison.Ordinal))
+                documentId = field.Value.ToString();
+            else if (string.Equals(field.Key, ChunkIndexField, StringComparison.Ordinal))
+                chunkIndex = (int)field.Value;
+            else if (string.Equals(field.Key, MetadataField, StringComparison.Ordinal))
+                metadata = field.Value;
+        }
+
+        return new TextChunk
+        {
+            Text = string.Empty,
+            DocumentId = new DocumentId(documentId),
+            ChunkIndex = chunkIndex,
+            Metadata = DecodeMetadata(metadata, documentId, chunkIndex),
+        };
     }
 
     /// <summary>Materialises a chunk from the hash <see cref="StoreAsync"/> wrote.</summary>

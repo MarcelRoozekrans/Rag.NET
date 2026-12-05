@@ -1,0 +1,134 @@
+using Rag.NET.Abstractions;
+using Rag.NET.Models;
+using Xunit;
+
+namespace Rag.NET.Pinecone.Tests;
+
+/// <summary>
+/// <see cref="PineconeVectorStore"/>'s count of chunks missing a metadata key (#1162), against
+/// Pinecone Local, because the work is paging the namespace with <c>list</c> and <c>fetch</c>.
+/// </summary>
+/// <remarks>
+/// One index for the whole class, deleted in teardown, as in <c>PineconeChunkLookupTests</c>:
+/// Pinecone Local has ten data-plane ports, so each test uses its own namespace instead of its own
+/// index.
+/// </remarks>
+[Collection("PineconeLocal")]
+public class PineconeMetadataCountTests : IAsyncLifetime
+{
+    private readonly PineconeContainerFixture _fixture;
+    private readonly string _indexName = $"count-{Guid.CreateVersion7():N}";
+    private PineconeVectorStore _admin = null!;
+
+    public PineconeMetadataCountTests(PineconeContainerFixture fixture)
+    {
+        _fixture = fixture;
+    }
+
+    public async ValueTask InitializeAsync()
+    {
+        _admin = CreateStore(_indexName, @namespace: null);
+        await _admin.CreateCollectionAsync(_indexName, 3, TestContext.Current.CancellationToken);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _admin.DeleteCollectionAsync(_indexName, TestContext.Current.CancellationToken);
+        _admin.Dispose();
+    }
+
+    private PineconeVectorStore CreateStore(string indexName, string? @namespace) =>
+        new(new PineconeOptions
+        {
+            ApiKey = "pclocal", // Pinecone Local ignores API keys but the client requires one.
+            IndexName = indexName,
+            VectorDimensions = 3,
+            Endpoint = _fixture.Endpoint,
+            Namespace = @namespace,
+        });
+
+    private PineconeVectorStore CreateStore() => CreateStore(_indexName, $"ns-{Guid.CreateVersion7():N}");
+
+    private static EmbeddedChunk Chunk(string documentId, int chunkIndex, params (string Key, MetadataValue Value)[] metadata)
+    {
+        var dict = new Dictionary<string, MetadataValue>(StringComparer.Ordinal);
+        foreach (var (key, value) in metadata)
+            dict[key] = value;
+        return new EmbeddedChunk
+        {
+            Chunk = new TextChunk
+            {
+                DocumentId = new DocumentId(documentId), ChunkIndex = chunkIndex, Text = "t", Metadata = dict,
+            },
+            Embedding = new ReadOnlyMemory<float>([1f, 0f, 0f]),
+        };
+    }
+
+    [Fact]
+    public async Task CountChunksMissingKey_CountsOnlyChunksWithoutTheKey()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var store = CreateStore();
+        await store.StoreAsync(
+        [
+            Chunk("a", 0),
+            Chunk("a", 1, ("allowed_roles", "hr")),
+            Chunk("b", 0, ("source", "wiki")),
+        ], ct);
+
+        IChunkMetadataCountable countable = store;
+
+        Assert.True(countable.SupportsMetadataCount);
+        Assert.Equal(2L, await countable.CountChunksMissingKeyAsync("allowed_roles", null, ct));
+    }
+
+    [Fact]
+    public async Task CountChunksMissingKey_AppliesTheFilterWithTypedEquality()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var store = CreateStore();
+        await store.StoreAsync(
+        [
+            Chunk("a", 0, ("source", "wiki"), ("tier", 3)),
+            Chunk("a", 1, ("source", "wiki"), ("tier", 3), ("allowed_roles", "hr")),
+            Chunk("b", 0, ("source", "mail"), ("tier", 3)),
+            Chunk("b", 1, ("source", "wiki")),
+        ], ct);
+
+        var filter = new Dictionary<string, MetadataValue>(StringComparer.Ordinal)
+        {
+            ["source"] = "wiki",
+            ["tier"] = 3,
+        };
+        var stringFilter = new Dictionary<string, MetadataValue>(StringComparer.Ordinal)
+        {
+            ["source"] = "wiki",
+            ["tier"] = "3",
+        };
+
+        Assert.Equal(1L, await store.CountChunksMissingKeyAsync("allowed_roles", filter, ct));
+        Assert.Equal(0L, await store.CountChunksMissingKeyAsync("allowed_roles", stringFilter, ct));
+    }
+
+    [Fact]
+    public async Task CountChunksMissingKey_ReadsEveryPage()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var store = CreateStore();
+        store.ScanPageSize = 2;
+        await store.StoreAsync([Chunk("a", 0), Chunk("a", 1), Chunk("a", 2), Chunk("a", 3), Chunk("a", 4)], ct);
+
+        Assert.Equal(5L, await store.CountChunksMissingKeyAsync("allowed_roles", null, ct));
+    }
+
+    [Fact]
+    public async Task CountChunksMissingKey_BeforeTheIndexExists_IsZeroAndCreatesNothing()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var indexName = $"absent-{Guid.CreateVersion7():N}";
+        using var store = CreateStore(indexName, @namespace: null);
+
+        Assert.Equal(0L, await store.CountChunksMissingKeyAsync("allowed_roles", null, ct));
+        Assert.False(await store.CollectionExistsAsync(indexName, ct));
+    }
+}

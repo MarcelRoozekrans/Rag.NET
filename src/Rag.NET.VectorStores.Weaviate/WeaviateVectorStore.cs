@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
@@ -8,6 +9,7 @@ using Rag.NET.Abstractions;
 using Rag.NET.Models;
 using Rag.NET.Models.Options;
 using Rag.NET.Telemetry;
+using Rag.NET.VectorStores;
 using ZeroAlloc.Rest;
 using ZeroAlloc.Results;
 
@@ -30,13 +32,20 @@ namespace Rag.NET.Weaviate;
 /// (<see cref="IHybridSearchable.HybridScoreScale"/>) and is never thresholded by it.
 /// </para>
 /// </summary>
-public sealed class WeaviateVectorStore : IVectorStore, IHybridSearchable, ICollectionManageable, IChunkLookup, IDisposable
+public sealed class WeaviateVectorStore
+    : IVectorStore, IHybridSearchable, ICollectionManageable, IChunkLookup, IChunkMetadataCountable, IDisposable
 {
     private readonly IWeaviateApi _api;
     private readonly WeaviateOptions _options;
     private readonly HttpClient? _ownedHttpClient;
     private readonly SemaphoreSlim _initLock = new(1, 1);
     private volatile bool _initialized;
+
+    /// <summary>
+    /// Objects per cursor page of <see cref="CountChunksMissingKeyAsync"/>. Internal so the
+    /// container tests can prove the count reads past the first page with a handful of chunks.
+    /// </summary>
+    internal int ScanPageSize { get; set; } = 500;
 
     public WeaviateVectorStore(WeaviateOptions options)
     {
@@ -522,22 +531,105 @@ public sealed class WeaviateVectorStore : IVectorStore, IHybridSearchable, IColl
 
         var chunks = new List<TextChunk>(keys.Count);
         foreach (var hit in hits.EnumerateArray())
-        {
-            var documentId = hit.GetProperty("document_id").GetString()!;
-            var chunkIndex = hit.GetProperty("chunk_index").GetInt32();
-            chunks.Add(new TextChunk
-            {
-                Text = hit.GetProperty("text").GetString() ?? string.Empty,
-                DocumentId = new DocumentId(documentId),
-                ChunkIndex = chunkIndex,
-                Metadata = MetadataSerializer.DeserializeMetadataOrThrow(
-                    hit.GetProperty("metadata_json").GetString(),
-                    $"Weaviate object {DeterministicObjectId(documentId, chunkIndex)} " +
-                    $"(document '{documentId}', chunk {chunkIndex}), metadata_json property"),
-            });
-        }
+            chunks.Add(ReadChunk(hit));
 
         return chunks;
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// <para>
+    /// <b>A scan, not a query.</b> Weaviate cannot select objects that lack a property unless the
+    /// class was created with <c>indexNullState</c>, which this store does not set and which cannot
+    /// be added to an existing class. So this pages through every object of the class with
+    /// Weaviate's cursor, <c>after</c> the last object id read, and counts each chunk's
+    /// <c>metadata_json</c> locally with <see cref="MetadataFilterMatcher.Matches"/>. It is exact
+    /// and works on every existing class; it costs one pass over the class (#1162).
+    /// </para>
+    /// <para>
+    /// It does not initialise: before the class exists the count is zero and nothing is created.
+    /// </para>
+    /// </remarks>
+    public async Task<long> CountChunksMissingKeyAsync(
+        string key,
+        IDictionary<string, MetadataValue>? filter,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(key);
+
+        if (!await CollectionExistsAsync(_options.ClassName, cancellationToken).ConfigureAwait(false))
+            return 0;
+
+        return await ChunkMetadataScan.CountMissingKeyAsync(ScanChunksAsync(cancellationToken), key, filter, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>Every chunk of the class, one cursor page at a time.</summary>
+    /// <param name="cancellationToken">Cancels the scan.</param>
+    /// <returns>The chunks, in object id order.</returns>
+    private async IAsyncEnumerable<TextChunk> ScanChunksAsync(
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        string? after = null;
+        while (true)
+        {
+            var hits = await ExecuteGetQueryAsync(BuildScanQuery(after), cancellationToken).ConfigureAwait(false);
+            if (hits.ValueKind != JsonValueKind.Array)
+                yield break;
+
+            var read = 0;
+            foreach (var hit in hits.EnumerateArray())
+            {
+                read++;
+                after = hit.GetProperty("_additional").GetProperty("id").GetString();
+                yield return ReadChunk(hit);
+            }
+
+            if (read < ScanPageSize)
+                yield break;
+        }
+    }
+
+    /// <summary>
+    /// The <c>Get</c> query for one cursor page: no search argument and no <c>where</c>, which the
+    /// cursor does not allow, and the object id under <c>_additional</c> for the next page.
+    /// </summary>
+    /// <param name="after">The last object id of the previous page; <see langword="null"/> for the first.</param>
+    /// <returns>The GraphQL query.</returns>
+    private string BuildScanQuery(string? after)
+    {
+        var sb = new StringBuilder(160);
+        sb.Append("{ Get { ").Append(_options.ClassName).Append('(');
+        if (_options.Tenant is { } tenant)
+            sb.Append("tenant: ").Append(GraphQlString(tenant)).Append(", ");
+        sb.Append("limit: ").Append(ScanPageSize.ToString(CultureInfo.InvariantCulture));
+        if (after is not null)
+            sb.Append(", after: ").Append(GraphQlString(after));
+        sb.Append(") { document_id chunk_index metadata_json _additional { id } } } }");
+        return sb.ToString();
+    }
+
+    /// <summary>
+    /// Materialises a chunk from one object. Shared by the keyed lookup and the count's scan, so the
+    /// two cannot drift on what a stored chunk is. The scan selects no <c>text</c>, which then reads
+    /// as empty.
+    /// </summary>
+    /// <param name="hit">One object of a <c>Get</c> result.</param>
+    /// <returns>The chunk it encodes.</returns>
+    private static TextChunk ReadChunk(JsonElement hit)
+    {
+        var documentId = hit.GetProperty("document_id").GetString()!;
+        var chunkIndex = hit.GetProperty("chunk_index").GetInt32();
+        return new TextChunk
+        {
+            Text = hit.TryGetProperty("text", out var text) ? text.GetString() ?? string.Empty : string.Empty,
+            DocumentId = new DocumentId(documentId),
+            ChunkIndex = chunkIndex,
+            Metadata = MetadataSerializer.DeserializeMetadataOrThrow(
+                hit.GetProperty("metadata_json").GetString(),
+                $"Weaviate object {DeterministicObjectId(documentId, chunkIndex)} " +
+                $"(document '{documentId}', chunk {chunkIndex}), metadata_json property"),
+        };
     }
 
     /// <summary>

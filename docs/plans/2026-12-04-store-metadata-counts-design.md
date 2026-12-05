@@ -44,6 +44,11 @@ Checked against main at a41b69dd.
    indexes; it costs one pass over the store, and the startup check runs in the background. The
    operator chose this over native counts that would need new indexes, and over leaving the four
    unsupported.
+   **Amended 2026-12-05, Redis:** an `FT.AGGREGATE * LOAD … WITHCURSOR` over the index replaces
+   the `SCAN` of the key prefix. The aggregate reads exactly the hashes the index holds, the set
+   search reads, while `SCAN` walks every key of a shared Redis and can meet keys of another type
+   under the prefix, the reason the store's delete avoids it too. The operator chose this on
+   2026-12-05.
 3. **Qdrant's write scrolls, then sets both copies.** The points to change are selected by the
    metadata filter plus `IsEmpty("meta_<key>")`, or with `overwrite` by a `must_not` of the equality
    condition search already builds for that value. The write scrolls them with the `metadata`

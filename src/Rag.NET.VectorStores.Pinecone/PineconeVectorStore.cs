@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using Pinecone;
 using Rag.NET.Abstractions;
 using Rag.NET.Models;
@@ -37,7 +38,8 @@ namespace Rag.NET.Pinecone;
 /// disposal interface, so there is nothing to release.
 /// </para>
 /// </summary>
-public class PineconeVectorStore : IVectorStore, ICollectionManageable, IChunkLookup, IDisposable
+public class PineconeVectorStore
+    : IVectorStore, ICollectionManageable, IChunkLookup, IChunkMetadataCountable, IDisposable
 {
     /// <summary>
     /// Records per upsert request: 1536-dim embeddings weigh ~6 KB each, so 100 stays
@@ -62,6 +64,13 @@ public class PineconeVectorStore : IVectorStore, ICollectionManageable, IChunkLo
     private readonly PineconeOptions _options;
     private IndexClient? _index;
     private int _resolvedDimensions;
+
+    /// <summary>
+    /// Ids per <c>list</c> page, and so per <c>fetch</c>, of <see cref="CountChunksMissingKeyAsync"/>.
+    /// Pinecone's <c>list</c> allows at most 100. Internal so the container tests can prove the
+    /// count reads past the first page with a handful of chunks.
+    /// </summary>
+    internal uint ScanPageSize { get; set; } = ListPageSize;
 
     public PineconeVectorStore(PineconeOptions options)
     {
@@ -551,6 +560,79 @@ public class PineconeVectorStore : IVectorStore, ICollectionManageable, IChunkLo
             chunks.Add(BuildChunk(kvp.Value.Metadata, kvp.Key));
 
         return chunks;
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// <para>
+    /// <b>A scan, not a query.</b> Pinecone has no count by filter, so this pages through every id
+    /// in the configured namespace with <c>list</c>, fetches each page's records, and counts each
+    /// chunk's metadata locally with <see cref="MetadataFilterMatcher.Matches"/>. It is exact; it
+    /// costs one pass over the namespace (#1162). <c>list</c> needs a serverless index, which is
+    /// what <see cref="CreateCollectionAsync"/> creates.
+    /// </para>
+    /// <para>
+    /// It does not initialise: before the index exists the count is zero and nothing is created.
+    /// </para>
+    /// </remarks>
+    public async Task<long> CountChunksMissingKeyAsync(
+        string key,
+        IDictionary<string, RagMetadataValue>? filter,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(key);
+
+        if (!await CollectionExistsAsync(IndexName, cancellationToken).ConfigureAwait(false))
+            return 0;
+
+        var index = await GetIndexAsync(cancellationToken).ConfigureAwait(false);
+        return await ChunkMetadataScan.CountMissingKeyAsync(
+            ScanChunksAsync(index, cancellationToken), key, filter, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Every chunk of the namespace: one <c>list</c> page of ids, then one <c>fetch</c> of them.</summary>
+    /// <param name="index">The data-plane client.</param>
+    /// <param name="cancellationToken">Cancels the scan.</param>
+    /// <returns>The chunks.</returns>
+    private async IAsyncEnumerable<TextChunk> ScanChunksAsync(
+        IndexClient index,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        string? paginationToken = null;
+        do
+        {
+            var page = await index.ListAsync(
+                new ListRequest
+                {
+                    Namespace = _options.Namespace,
+                    PaginationToken = paginationToken,
+                    Limit = ScanPageSize,
+                },
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+
+            var ids = new List<string>();
+            foreach (var item in page.Vectors ?? [])
+            {
+                if (item.Id is { } id)
+                    ids.Add(id);
+            }
+
+            if (ids.Count > 0)
+            {
+                var response = await index.FetchAsync(
+                    new FetchRequest { Ids = ids, Namespace = _options.Namespace },
+                    cancellationToken: cancellationToken).ConfigureAwait(false);
+                if (response.Vectors is { Count: > 0 } vectors)
+                {
+                    foreach (var kvp in vectors)
+                        yield return BuildChunk(kvp.Value.Metadata, kvp.Key);
+                }
+            }
+
+            paginationToken = page.Pagination?.Next;
+        }
+        // Empty string ends the listing too, as in ListChunkIdsAsync.
+        while (!string.IsNullOrEmpty(paginationToken));
     }
 
     private async Task<List<string>> ListChunkIdsAsync(

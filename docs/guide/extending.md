@@ -262,10 +262,18 @@ inner store can do, and `FederatedVectorStore` reports whether *every* member ca
 leaves one out would understate the count. Both throw `NotSupportedException` from the count when
 the capability is missing.
 
-**Currently implemented by:** `InMemoryVectorStore`, `PgVectorStore`, `QdrantVectorStore` (#1162)
-and `AzureAISearchVectorStore` (#1162), and forwarded by `ResilientVectorStore` and
-`FederatedVectorStore` (#1068). Qdrant counts with `IsEmpty` on the key's `meta_*` payload copy;
-Azure AI Search with `$count` and `not metadata_entries/any(...)`.
+**Currently implemented by:** `InMemoryVectorStore`, `PgVectorStore`, `QdrantVectorStore`,
+`AzureAISearchVectorStore`, `WeaviateVectorStore`, `ChromaVectorStore`, `RedisVectorStore` and
+`PineconeVectorStore` (#1162), and forwarded by `ResilientVectorStore` and `FederatedVectorStore`
+(#1068). Qdrant counts with `IsEmpty` on the key's `meta_*` payload copy; Azure AI Search with
+`$count` and `not metadata_entries/any(...)`.
+
+**Weaviate, Chroma, Redis and Pinecone pass over the whole store.** None of them can select a
+chunk by an absent key on data it already holds, so each reads every stored chunk's metadata page
+by page and counts with `MetadataFilterMatcher.Matches`: Weaviate with its cursor, Chroma with
+`get` and an offset, Redis with an `FT.AGGREGATE` cursor over its index, and Pinecone with `list`
+and `fetch` in the configured namespace. The count is exact and needs no schema change, and the
+cost grows with the store: one read of every chunk.
 
 ### Optional: `IChunkMetadataWritable`
 

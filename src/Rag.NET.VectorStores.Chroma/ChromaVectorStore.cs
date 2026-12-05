@@ -1,6 +1,7 @@
 using System.Collections.Frozen;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Microsoft.Extensions.Http.Resilience;
 using Polly;
@@ -8,6 +9,7 @@ using Rag.NET.Abstractions;
 using Rag.NET.Models;
 using Rag.NET.Models.Options;
 using Rag.NET.Telemetry;
+using Rag.NET.VectorStores;
 using ZeroAlloc.Rest;
 using ZeroAlloc.Results;
 
@@ -36,7 +38,8 @@ namespace Rag.NET.Chroma;
 /// failure throws.
 /// </para>
 /// </summary>
-public sealed class ChromaVectorStore : IVectorStore, ICollectionManageable, IChunkLookup, IDisposable
+public sealed class ChromaVectorStore
+    : IVectorStore, ICollectionManageable, IChunkLookup, IChunkMetadataCountable, IDisposable
 {
     private static readonly FrozenDictionary<string, string> CosineSpaceMetadata =
         new Dictionary<string, string>(StringComparer.Ordinal) { ["hnsw:space"] = "cosine" }
@@ -47,11 +50,20 @@ public sealed class ChromaVectorStore : IVectorStore, ICollectionManageable, ICh
     /// <summary>A keyed fetch ranks nothing, so it asks for no distances.</summary>
     private static readonly string[] LookupIncludeSections = ["documents", "metadatas"];
 
+    /// <summary>The count reads metadata only: identity and the entries it tests.</summary>
+    private static readonly string[] ScanIncludeSections = ["metadatas"];
+
     private readonly IChromaApi _api;
     private readonly ChromaOptions _options;
     private readonly HttpClient? _ownedHttpClient;
     private readonly SemaphoreSlim _resolveLock = new(1, 1);
     private string? _collectionId;
+
+    /// <summary>
+    /// Records per page of <see cref="CountChunksMissingKeyAsync"/>. Internal so the container
+    /// tests can prove the count reads past the first page with a handful of chunks.
+    /// </summary>
+    internal int ScanPageSize { get; set; } = 500;
 
     public ChromaVectorStore(ChromaOptions options)
     {
@@ -550,6 +562,72 @@ public sealed class ChromaVectorStore : IVectorStore, ICollectionManageable, ICh
             chunks.Add(BuildChunk(foundIds[i], documents?[i], metadatas?[i]));
 
         return chunks;
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// <para>
+    /// <b>A scan, not a query.</b> Chroma's <c>where</c> has no operator for an absent key and its
+    /// count takes no filter, so this pages through every record with <c>/get</c>, a
+    /// <c>limit</c> and an <c>offset</c>, and counts each chunk's metadata locally with
+    /// <see cref="MetadataFilterMatcher.Matches"/>. It is exact and works on every existing
+    /// collection; it costs one pass over the collection (#1162). Records stored while it runs may
+    /// shift the offsets, as with any offset paging; the count is a snapshot, not a transaction.
+    /// </para>
+    /// <para>
+    /// It does not initialise: the collection is looked up by name, never resolved with
+    /// <c>get_or_create</c>, so before it exists the count is zero and nothing is created.
+    /// </para>
+    /// </remarks>
+    public async Task<long> CountChunksMissingKeyAsync(
+        string key,
+        IDictionary<string, MetadataValue>? filter,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(key);
+
+        var collection = await _api.GetCollectionAsync(
+            _options.Tenant, _options.Database, _options.CollectionName, cancellationToken).ConfigureAwait(false);
+        if (collection.IsFailure && collection.Error.StatusCode == HttpStatusCode.NotFound)
+            return 0;
+
+        var collectionId = Unwrap(collection, $"look up collection '{_options.CollectionName}'").Id;
+        return await ChunkMetadataScan.CountMissingKeyAsync(
+            ScanChunksAsync(collectionId, cancellationToken), key, filter, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Every chunk of the collection, one page at a time.</summary>
+    /// <param name="collectionId">The collection's UUID.</param>
+    /// <param name="cancellationToken">Cancels the scan.</param>
+    /// <returns>The chunks, with empty text: the scan reads metadata only.</returns>
+    private async IAsyncEnumerable<TextChunk> ScanChunksAsync(
+        string collectionId,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        var offset = 0;
+        while (true)
+        {
+            var request = new ChromaScanRequest { Limit = ScanPageSize, Offset = offset, Include = ScanIncludeSections };
+            var result = await _api.ScanRecordsAsync(
+                _options.Tenant, _options.Database, collectionId, request, cancellationToken).ConfigureAwait(false);
+            var page = Unwrap(result, $"scan collection '{_options.CollectionName}'");
+            if (page.Ids is not { Count: > 0 } ids)
+                yield break;
+
+            if (page.Metadatas is { } metadatas && metadatas.Count != ids.Count)
+            {
+                throw new InvalidOperationException(
+                    "Chroma get response returned ragged metadatas for the returned records.");
+            }
+
+            for (var i = 0; i < ids.Count; i++)
+                yield return BuildChunk(ids[i], document: null, page.Metadatas?[i]);
+
+            if (ids.Count < ScanPageSize)
+                yield break;
+
+            offset += ids.Count;
+        }
     }
 
     /// <summary>
