@@ -1,5 +1,5 @@
-**Last updated:** 2026-12-05. **Next:** #1166 is done. 3.4.0 was released on 2026-12-05; the next
-release PR carries #1176, a minor, and waits for the operator. Open: **#888**, additive; **#1128**
+**Last updated:** 2026-12-05. **Next:** #1166 is done. 3.4.0 was released on 2026-12-05. Release PR
+**#1177**, 3.5.0, carries #1176 and waits for the operator. Open: **#888**, additive; **#1128**
 when the simulator stalls again; and check that the next scheduled nightly is green.
 
 **#1176, merged** as 45daf6d4 on 2026-12-05, closes #1166. Both BM25 indexes implement
