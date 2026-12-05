@@ -12,6 +12,8 @@
          Linked, not referenced: a ProjectReference to core would pull the whole pipeline into a
          vector store. -->
     <Compile Include="..\Shared\RagTelemetrySource.cs" Link="Telemetry\RagTelemetrySource.cs" />
+    <!-- Linked, not published: see src/Shared/ChunkMetadataScan.cs. -->
+    <Compile Include="..\Shared\ChunkMetadataScan.cs" Link="Internal\ChunkMetadataScan.cs" />
   </ItemGroup>
 
   <ItemGroup>

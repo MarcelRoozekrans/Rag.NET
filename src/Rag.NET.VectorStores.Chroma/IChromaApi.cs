@@ -77,6 +77,18 @@ internal interface IChromaApi
         [Body] ChromaGetRequest body,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Reads one page of every record, by <c>limit</c> and <c>offset</c> rather than by id: the
+    /// same endpoint as <see cref="GetRecordsAsync"/> with no ids (#1162).
+    /// </summary>
+    [Post("/api/v2/tenants/{tenant}/databases/{database}/collections/{collectionId}/get")]
+    Task<Result<ChromaGetResponse, ZeroAlloc.Rest.HttpError>> ScanRecordsAsync(
+        string tenant,
+        string database,
+        string collectionId,
+        [Body] ChromaScanRequest body,
+        CancellationToken cancellationToken = default);
+
     [Post("/api/v2/tenants/{tenant}/databases/{database}/collections/{collectionId}/delete")]
     Task<Result<ChromaDeleteRecordsResponse, ZeroAlloc.Rest.HttpError>> DeleteRecordsAsync(
         string tenant,

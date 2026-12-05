@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using Pinecone;
 using Rag.NET.Abstractions;
 using Rag.NET.Models;
@@ -37,7 +38,8 @@ namespace Rag.NET.Pinecone;
 /// disposal interface, so there is nothing to release.
 /// </para>
 /// </summary>
-public class PineconeVectorStore : IVectorStore, ICollectionManageable, IChunkLookup, IDisposable
+public class PineconeVectorStore
+    : IVectorStore, ICollectionManageable, IChunkLookup, IChunkMetadataCountable, IDisposable
 {
     /// <summary>
     /// Records per upsert request: 1536-dim embeddings weigh ~6 KB each, so 100 stays
@@ -55,6 +57,12 @@ public class PineconeVectorStore : IVectorStore, ICollectionManageable, IChunkLo
     /// </summary>
     private const uint ListPageSize = 100;
 
+    /// <summary>
+    /// Ids per <c>fetch</c>: 20 records of a 20,000-dimension vector, Pinecone's maximum, and
+    /// 40 KB of metadata each come to about 2.4 MB, under gRPC's 4 MiB receive limit.
+    /// </summary>
+    private const int DefaultFetchBatchSize = 20;
+
     private static readonly TimeSpan ReadyPollInterval = TimeSpan.FromMilliseconds(500);
 
     private readonly VectorStoreInitialisationGate _initGate = new();
@@ -62,6 +70,20 @@ public class PineconeVectorStore : IVectorStore, ICollectionManageable, IChunkLo
     private readonly PineconeOptions _options;
     private IndexClient? _index;
     private int _resolvedDimensions;
+
+    /// <summary>
+    /// Ids per <c>list</c> page, and so per <c>fetch</c>, of <see cref="CountChunksMissingKeyAsync"/>.
+    /// Pinecone's <c>list</c> allows at most 100. Internal so the container tests can prove the
+    /// count reads past the first page with a handful of chunks.
+    /// </summary>
+    internal uint ScanPageSize { get; set; } = ListPageSize;
+
+    /// <summary>
+    /// Ids per <c>fetch</c>. A fetch returns each record's vector and metadata, up to about 40 KB of
+    /// metadata alone, and gRPC's default receive limit is 4 MiB, so 100 large records in one
+    /// response would fail. Internal so the container tests can make a page span several fetches.
+    /// </summary>
+    internal int FetchBatchSize { get; set; } = DefaultFetchBatchSize;
 
     public PineconeVectorStore(PineconeOptions options)
     {
@@ -475,7 +497,15 @@ public class PineconeVectorStore : IVectorStore, ICollectionManageable, IChunkLo
         var text = metadata.TryGetValue("text", out var textValue) && textValue?.IsT0 == true
             ? textValue.AsT0
             : string.Empty;
-        var chunkMetadata = new Dictionary<string, RagMetadataValue>(StringComparer.Ordinal);
+        // document_id stays: the pipeline writes it into every chunk's metadata, and the stored
+        // value is the chunk's own document id, so dropping it would hide it from metadata filters
+        // that the other stores honour. It is the identity, so it is a string as written, never
+        // decoded: an id that looks like the date sentinel stays an id. chunk_index and text are
+        // the store's own fields.
+        var chunkMetadata = new Dictionary<string, RagMetadataValue>(StringComparer.Ordinal)
+        {
+            ["document_id"] = documentId.AsT0,
+        };
         foreach (var kvp in metadata)
         {
             if (kvp.Key is "document_id" or "chunk_index" or "text")
@@ -534,23 +564,113 @@ public class PineconeVectorStore : IVectorStore, ICollectionManageable, IChunkLo
         if (keys.Count == 0)
             return [];
 
+        // Distinct ids: a key repeated across fetch batches would otherwise come back once per batch.
         var ids = new List<string>(keys.Count);
+        var seen = new HashSet<string>(keys.Count, StringComparer.Ordinal);
         for (var i = 0; i < keys.Count; i++)
-            ids.Add(RecordId(keys[i].DocumentId, keys[i].ChunkIndex));
+        {
+            var id = RecordId(keys[i].DocumentId, keys[i].ChunkIndex);
+            if (seen.Add(id))
+                ids.Add(id);
+        }
 
         var index = await GetIndexAsync(cancellationToken).ConfigureAwait(false);
-        var response = await index.FetchAsync(
-            new FetchRequest { Ids = ids, Namespace = _options.Namespace },
-            cancellationToken: cancellationToken).ConfigureAwait(false);
-
-        if (response.Vectors is not { Count: > 0 } vectors)
-            return [];
-
-        var chunks = new List<TextChunk>(vectors.Count);
-        foreach (var kvp in vectors)
-            chunks.Add(BuildChunk(kvp.Value.Metadata, kvp.Key));
+        var chunks = new List<TextChunk>(keys.Count);
+        await foreach (var chunk in FetchChunksAsync(index, ids, cancellationToken).ConfigureAwait(false))
+            chunks.Add(chunk);
 
         return chunks;
+    }
+
+    /// <summary>
+    /// Fetches the records for <paramref name="ids"/> in batches of <see cref="FetchBatchSize"/>, so
+    /// no single response passes gRPC's receive limit. Ids with no record are absent.
+    /// </summary>
+    /// <param name="index">The data-plane client.</param>
+    /// <param name="ids">The record ids.</param>
+    /// <param name="cancellationToken">Cancels the fetches.</param>
+    /// <returns>The chunks that exist.</returns>
+    private async IAsyncEnumerable<TextChunk> FetchChunksAsync(
+        IndexClient index,
+        List<string> ids,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        for (var offset = 0; offset < ids.Count; offset += FetchBatchSize)
+        {
+            var count = Math.Min(FetchBatchSize, ids.Count - offset);
+            var response = await index.FetchAsync(
+                new FetchRequest { Ids = ids.GetRange(offset, count), Namespace = _options.Namespace },
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+            if (response.Vectors is not { Count: > 0 } vectors)
+                continue;
+
+            foreach (var kvp in vectors)
+                yield return BuildChunk(kvp.Value.Metadata, kvp.Key);
+        }
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// <para>
+    /// <b>A scan, not a query.</b> Pinecone has no count by filter, so this pages through every id
+    /// in the configured namespace with <c>list</c>, fetches each page's records, and counts each
+    /// chunk's metadata locally with <see cref="MetadataFilterMatcher.Matches"/>. It is exact; it
+    /// costs one pass over the namespace (#1162). <c>list</c> needs a serverless index, which is
+    /// what <see cref="CreateCollectionAsync"/> creates.
+    /// </para>
+    /// <para>
+    /// It does not initialise: before the index exists the count is zero and nothing is created.
+    /// </para>
+    /// </remarks>
+    public async Task<long> CountChunksMissingKeyAsync(
+        string key,
+        IDictionary<string, RagMetadataValue>? filter,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(key);
+
+        if (!await CollectionExistsAsync(IndexName, cancellationToken).ConfigureAwait(false))
+            return 0;
+
+        var index = await GetIndexAsync(cancellationToken).ConfigureAwait(false);
+        return await ChunkMetadataScan.CountMissingKeyAsync(
+            ScanChunksAsync(index, cancellationToken), key, filter, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Every chunk of the namespace: one <c>list</c> page of ids, then one <c>fetch</c> of them.</summary>
+    /// <param name="index">The data-plane client.</param>
+    /// <param name="cancellationToken">Cancels the scan.</param>
+    /// <returns>The chunks.</returns>
+    private async IAsyncEnumerable<TextChunk> ScanChunksAsync(
+        IndexClient index,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        string? paginationToken = null;
+        do
+        {
+            var page = await index.ListAsync(
+                new ListRequest
+                {
+                    Namespace = _options.Namespace,
+                    PaginationToken = paginationToken,
+                    Limit = ScanPageSize,
+                },
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+
+            var ids = new List<string>();
+            foreach (var item in page.Vectors ?? [])
+            {
+                if (item.Id is { } id)
+                    ids.Add(id);
+            }
+
+            await foreach (var chunk in FetchChunksAsync(index, ids, cancellationToken).ConfigureAwait(false))
+                yield return chunk;
+
+            paginationToken = page.Pagination?.Next;
+        }
+        // Empty string ends the listing too, as in ListChunkIdsAsync.
+        while (!string.IsNullOrEmpty(paginationToken));
     }
 
     private async Task<List<string>> ListChunkIdsAsync(
