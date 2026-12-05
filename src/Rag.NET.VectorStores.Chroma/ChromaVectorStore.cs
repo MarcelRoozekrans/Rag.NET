@@ -484,11 +484,16 @@ public sealed class ChromaVectorStore
 
         // document_id stays: the pipeline writes it into every chunk's metadata, and the stored
         // value is the chunk's own document id, so dropping it would hide it from metadata filters
-        // that the other stores honour. chunk_index is the store's own field and is not metadata.
-        var chunkMetadata = new Dictionary<string, MetadataValue>(StringComparer.Ordinal);
+        // that the other stores honour. It is the identity, so it is a string as written, never
+        // decoded: an id that looks like the date sentinel stays an id. chunk_index is the store's
+        // own field and is not metadata.
+        var chunkMetadata = new Dictionary<string, MetadataValue>(StringComparer.Ordinal)
+        {
+            ["document_id"] = documentId.GetString()!,
+        };
         foreach (var kvp in metadata)
         {
-            if (kvp.Key is "chunk_index")
+            if (kvp.Key is "document_id" or "chunk_index")
                 continue;
             chunkMetadata[kvp.Key] = FromChromaValue(kvp.Value);
         }

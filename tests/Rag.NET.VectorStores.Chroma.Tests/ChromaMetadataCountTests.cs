@@ -112,6 +112,24 @@ public class ChromaMetadataCountTests
         Assert.Equal((MetadataValue)"a", found.Metadata["document_id"]);
     }
 
+    /// <summary>
+    /// The <c>document_id</c> entry is the chunk's identity, so it reads back as a string even when
+    /// the id looks like the store's date sentinel.
+    /// </summary>
+    [Fact]
+    public async Task ADocumentIdShapedLikeADateSentinel_ReadsBackAsAString()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        const string documentId = "$date:2026-01-01T00:00:00.0000000+00:00";
+        using var store = CreateStore(UniqueClassName());
+        await store.StoreAsync([Chunk(documentId, 0, ("document_id", documentId))], ct);
+
+        var found = Assert.Single(await store.GetChunksAsync([new ChunkKey(documentId, 0)], ct));
+
+        Assert.Equal(MetadataValueKind.String, found.Metadata["document_id"].Kind);
+        Assert.Equal((MetadataValue)documentId, found.Metadata["document_id"]);
+    }
+
     [Fact]
     public async Task CountChunksMissingKey_ReadsEveryPage()
     {

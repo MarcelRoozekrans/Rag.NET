@@ -499,11 +499,16 @@ public class PineconeVectorStore
             : string.Empty;
         // document_id stays: the pipeline writes it into every chunk's metadata, and the stored
         // value is the chunk's own document id, so dropping it would hide it from metadata filters
-        // that the other stores honour. chunk_index and text are the store's own fields.
-        var chunkMetadata = new Dictionary<string, RagMetadataValue>(StringComparer.Ordinal);
+        // that the other stores honour. It is the identity, so it is a string as written, never
+        // decoded: an id that looks like the date sentinel stays an id. chunk_index and text are
+        // the store's own fields.
+        var chunkMetadata = new Dictionary<string, RagMetadataValue>(StringComparer.Ordinal)
+        {
+            ["document_id"] = documentId.AsT0,
+        };
         foreach (var kvp in metadata)
         {
-            if (kvp.Key is "chunk_index" or "text")
+            if (kvp.Key is "document_id" or "chunk_index" or "text")
                 continue;
             if (kvp.Value is { } value)
                 chunkMetadata[kvp.Key] = FromPineconeValue(value);
@@ -559,9 +564,15 @@ public class PineconeVectorStore
         if (keys.Count == 0)
             return [];
 
+        // Distinct ids: a key repeated across fetch batches would otherwise come back once per batch.
         var ids = new List<string>(keys.Count);
+        var seen = new HashSet<string>(keys.Count, StringComparer.Ordinal);
         for (var i = 0; i < keys.Count; i++)
-            ids.Add(RecordId(keys[i].DocumentId, keys[i].ChunkIndex));
+        {
+            var id = RecordId(keys[i].DocumentId, keys[i].ChunkIndex);
+            if (seen.Add(id))
+                ids.Add(id);
+        }
 
         var index = await GetIndexAsync(cancellationToken).ConfigureAwait(false);
         var chunks = new List<TextChunk>(keys.Count);

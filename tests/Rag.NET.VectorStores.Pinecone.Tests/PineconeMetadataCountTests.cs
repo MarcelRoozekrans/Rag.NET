@@ -134,6 +134,38 @@ public class PineconeMetadataCountTests : IAsyncLifetime
         Assert.Equal((MetadataValue)"a", found.Metadata["document_id"]);
     }
 
+    /// <summary>
+    /// The <c>document_id</c> entry is the chunk's identity, so it reads back as a string even when
+    /// the id looks like the store's date sentinel.
+    /// </summary>
+    [Fact]
+    public async Task ADocumentIdShapedLikeADateSentinel_ReadsBackAsAString()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        const string documentId = "$date:2026-01-01T00:00:00.0000000+00:00";
+        using var store = CreateStore();
+        await store.StoreAsync([Chunk(documentId, 0, ("document_id", documentId))], ct);
+
+        var found = Assert.Single(await store.GetChunksAsync([new ChunkKey(documentId, 0)], ct));
+
+        Assert.Equal(MetadataValueKind.String, found.Metadata["document_id"].Kind);
+        Assert.Equal((MetadataValue)documentId, found.Metadata["document_id"]);
+    }
+
+    /// <summary>A key repeated across fetch batches still returns its chunk once.</summary>
+    [Fact]
+    public async Task GetChunks_WithARepeatedKeyAcrossFetchBatches_ReturnsTheChunkOnce()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var store = CreateStore();
+        store.FetchBatchSize = 1;
+        await store.StoreAsync([Chunk("a", 0)], ct);
+
+        var found = await store.GetChunksAsync([new ChunkKey("a", 0), new ChunkKey("a", 0)], ct);
+
+        Assert.Single(found);
+    }
+
     [Fact]
     public async Task CountChunksMissingKey_ReadsEveryPage()
     {
