@@ -145,4 +145,37 @@ public sealed class InMemoryBm25IndexMetadataWriteTests
 
         Assert.Equal("b", Assert.Single(index.Search("policy", 10)).chunk.DocumentId.Value);
     }
+
+    [Fact]
+    public async Task GetValues_ReturnsEveryChunkWithItsValueOrNone()
+    {
+        using var index = Index();
+
+        var values = await index.GetChunkMetadataValuesAsync("allowed_roles", TestContext.Current.CancellationToken);
+
+        Assert.Equal(3, values.Count);
+        Assert.Contains((new ChunkKey("a", 0), (MetadataValue?)null), values);
+        Assert.Contains((new ChunkKey("a", 1), (MetadataValue?)"sales"), values);
+        Assert.Contains((new ChunkKey("b", 0), (MetadataValue?)null), values);
+    }
+
+    [Fact]
+    public async Task SetValues_SetsEachNamedChunk_SkipsAnEqualValue_AndLeavesTheRest()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var index = Index();
+        var values = new Dictionary<ChunkKey, MetadataValue>
+        {
+            [new ChunkKey("a", 0)] = "hr",
+            [new ChunkKey("a", 1)] = "sales",
+            [new ChunkKey("z", 9)] = "hr",
+        };
+
+        Assert.Equal(1, await index.SetChunkMetadataValuesAsync("allowed_roles", values, ct));
+        Assert.Equal("hr", Hit(index, "a", 0).Metadata["allowed_roles"]);
+        Assert.Equal("wiki", Hit(index, "a", 0).Metadata["provider_id"]);
+        Assert.Equal("sales", Hit(index, "a", 1).Metadata["allowed_roles"]);
+        Assert.False(Hit(index, "b", 0).Metadata.ContainsKey("allowed_roles"));
+        Assert.True(((IChunkMetadataSyncable)index).SupportsMetadataSync);
+    }
 }

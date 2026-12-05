@@ -494,7 +494,8 @@ for the options and the stores it supports.
 and keyword and ensemble hits read that copy. Tag the store without it and a keyword hit of the
 same chunk is still untagged: with `Untagged` unset or `Allow` it reaches every caller, with `Deny`
 it reaches none. In your own application, tag through `ChunkMetadataTagger`, which `AddRagNet`
-registers. It writes the vector store and the registered index together and returns both counts:
+registers. It writes the vector store, brings the registered index in line with it, and returns
+both counts:
 
 ```csharp
 var tagger = services.GetRequiredService<ChunkMetadataTagger>();
@@ -505,11 +506,20 @@ var result = await tagger.SetChunkMetadataAsync("allowed_roles", "hr", filter, o
 // result.StoreChunks and result.KeywordIndexChunks
 ```
 
+**The store is the source of truth.** The tagger writes the store with the arguments' semantics:
+without `overwrite`, only chunks missing the key change. It then sets the index's value of every
+chunk whose store copy matches the filter to the store's value. Copies that disagreed before the
+call agree after it. A chunk tagged `sales` in the store and untagged in the index gets `sales` in
+the index too, not `hr`. A value that only the index held is replaced by the store's. An index
+chunk the store does not hold is left alone.
+
 Both bundled indexes, `InMemoryBm25Index` and the `SqliteBm25Index` that `UseSqlitePersistence`
-registers, take the write. Before writing either copy, the tagger checks that both can, and throws
-`NotSupportedException` naming the one that cannot. The two writes are not one transaction: if the
-second fails, run the same call again. Without `overwrite` it changes only chunks still missing the
-key, and with it an equal value is not changed again, so the repeat completes the write.
+registers, support this. The tagger reads the store through `IChunkLookup`, which every bundled
+store implements, and the index through `IChunkMetadataSyncable`. Before writing either copy, it
+checks those capabilities and throws `NotSupportedException` naming the one that is missing. The
+two writes are not one transaction: if the second fails, run the same call again. The store has
+nothing left to change, and the index still follows it, so the repeat completes the write. Writes
+through one tagger run one at a time.
 
 
 ## PII Detection and Redaction

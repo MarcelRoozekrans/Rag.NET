@@ -143,8 +143,69 @@ public sealed class SqliteBm25IndexMetadataWriteTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task OverlappingWrites_LeaveTheSearchCopyAtTheLatestCommittedState()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var index = Open();
+        index.Add(Chunk("a", 0));
+        var firstCommitted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseFirst = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        index.AfterMetadataCommitForTest = async () =>
+        {
+            index.AfterMetadataCommitForTest = null;
+            firstCommitted.SetResult();
+            await releaseFirst.Task;
+        };
+
+        var first = index.SetChunkMetadataAsync("allowed_roles", "hr", null, overwrite: false, ct);
+        await firstCommitted.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        var second = index.SetChunkMetadataAsync("trust_level", "internal", null, overwrite: false, ct);
+        _ = await Task.WhenAny(second, Task.Delay(TimeSpan.FromMilliseconds(200), ct));
+        releaseFirst.SetResult();
+        await Task.WhenAll(first, second).WaitAsync(TimeSpan.FromSeconds(10), ct);
+
+        var metadata = Hit(index, "a", 0).Metadata;
+        Assert.Equal("hr", metadata["allowed_roles"]);
+        Assert.Equal("internal", metadata["trust_level"]);
+    }
+
+    [Fact]
     public async Task CountMissingKey_OnAFreshDatabase_IsZero()
     {
         Assert.Equal(0, await Open().CountChunksMissingKeyAsync("allowed_roles", null, TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task GetValues_ReturnsEveryPersistedChunkWithItsValueOrNone()
+    {
+        var index = Seeded();
+
+        var values = await Open().GetChunkMetadataValuesAsync("allowed_roles", TestContext.Current.CancellationToken);
+
+        Assert.Equal(3, values.Count);
+        Assert.Contains((new ChunkKey("a", 0), (MetadataValue?)null), values);
+        Assert.Contains((new ChunkKey("a", 1), (MetadataValue?)"sales"), values);
+        Assert.True(((IChunkMetadataSyncable)index).SupportsMetadataSync);
+    }
+
+    [Fact]
+    public async Task SetValues_SetsEachNamedChunk_SkipsAnEqualValue_AndSurvivesARestart()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var index = Seeded();
+        var values = new Dictionary<ChunkKey, MetadataValue>
+        {
+            [new ChunkKey("a", 0)] = "hr",
+            [new ChunkKey("a", 1)] = "sales",
+            [new ChunkKey("z", 9)] = "hr",
+        };
+
+        Assert.Equal(1, await index.SetChunkMetadataValuesAsync("allowed_roles", values, ct));
+        Assert.Equal("hr", Hit(index, "a", 0).Metadata["allowed_roles"]);
+
+        var reopened = Open();
+        Assert.Equal("hr", Hit(reopened, "a", 0).Metadata["allowed_roles"]);
+        Assert.Equal("wiki", Hit(reopened, "a", 0).Metadata["provider_id"]);
+        Assert.False(Hit(reopened, "b", 0).Metadata.ContainsKey("allowed_roles"));
     }
 }

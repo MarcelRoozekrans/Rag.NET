@@ -81,3 +81,32 @@ Each step starts with its failing tests.
 3. `ChunkMetadataTagger`, its registration, and `ragnet tag` on it.
 4. The startup check's index entry.
 5. The docs, then one PR that closes #1166.
+
+## Amendment, 2026-12-05: the store is the source of truth
+
+CodeRabbit's review of the PR showed that decision 2 left copies that already disagreed still
+disagreeing. Each copy applied the write's semantics on its own. A chunk tagged `sales` in the store
+and untagged in the index ended `sales` in the store and `hr` in the index, so dense and keyword
+hits disagreed on who could see it. The operator chose to make the copies consistent, with the
+vector store as the source of truth, over documenting the gap or refusing on divergence.
+
+- `ChunkMetadataTagger` writes the store with the arguments' semantics. Then, for every chunk the
+  index holds whose store copy matches the filter, it sets the index's value for the key to the
+  store's. A value only the index held is replaced. An index chunk the store does not hold is
+  left alone.
+- It reads the store through the existing `IChunkLookup`, in batches. It reads and writes the index
+  through a new optional public interface, `IChunkMetadataSyncable`, in Abstractions:
+  `GetChunkMetadataValuesAsync` returns each chunk's value for a key, and
+  `SetChunkMetadataValuesAsync` sets a value per chunk. Both bundled indexes implement it. The
+  interface is additive, so the change stays non-breaking.
+- Before writing either copy, the tagger checks that the store supports `IChunkMetadataWritable`
+  and, with an index, `IChunkLookup`, and that the index supports `IChunkMetadataSyncable`. It
+  throws `NotSupportedException` naming what is missing.
+- The dry run predicts the store's value per chunk from the same rule and counts the index chunks
+  whose value would change.
+- A repeat after a failed index write completes it: the store has nothing left to change, and the
+  index still follows the store.
+- From the same review, writes through one tagger run one at a time. The SQLite index also
+  serializes its metadata writes from read to publish, so its in-memory copy is updated in commit
+  order.
+

@@ -16,12 +16,18 @@ namespace Rag.NET.Storage;
 /// copy can be tagged and counted like the vector store's (#1166); <c>ChunkMetadataTagger</c>
 /// writes both.
 /// </remarks>
-public sealed class SqliteBm25Index : IBm25Index, IChunkMetadataWritable, IChunkMetadataCountable
+public sealed class SqliteBm25Index : IBm25Index, IChunkMetadataWritable, IChunkMetadataCountable, IChunkMetadataSyncable
 {
     private readonly InMemoryBm25Index _memory;
     private readonly string _dbPath;
     private readonly string? _collectionName;
     private readonly SemaphoreSlim _initLock = new(1, 1);
+
+    // Serializes SetChunkMetadataAsync from its read to its publish to the search copy, so the
+    // search copy is updated in commit order. Without it a write that committed first can publish
+    // its older snapshot over a later one, and a repeat cannot repair that: the persisted rows
+    // already hold the value.
+    private readonly SemaphoreSlim _metadataWriteLock = new(1, 1);
     private volatile bool _initialised;
     private bool _disposed;
 
@@ -164,9 +170,10 @@ public sealed class SqliteBm25Index : IBm25Index, IChunkMetadataWritable, IChunk
     /// <remarks>
     /// One transaction reads the rows, picks those that change, and rewrites their serialized
     /// metadata, so the persisted write is all or nothing. The in-memory copy that searches read is
-    /// updated after the commit, from the rows the transaction changed.
+    /// updated after the commit, from the rows the transaction changed. Writes on one instance run
+    /// one at a time, so the search copy always ends at the latest committed state.
     /// </remarks>
-    public Task<long> SetChunkMetadataAsync(
+    public async Task<long> SetChunkMetadataAsync(
         string key,
         MetadataValue value,
         IDictionary<string, MetadataValue>? filter,
@@ -178,13 +185,84 @@ public sealed class SqliteBm25Index : IBm25Index, IChunkMetadataWritable, IChunk
         cancellationToken.ThrowIfCancellationRequested();
         EnsureInitialised();
 
+        await _metadataWriteLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await WriteMetadataAsync(
+                key,
+                chunk => InMemoryBm25Index.WouldChange(chunk, key, value, filter, overwrite) ? value : (MetadataValue?)null)
+                .ConfigureAwait(false);
+        }
+        finally
+        {
+            _metadataWriteLock.Release();
+        }
+    }
+
+    /// <inheritdoc />
+    /// <remarks>Reads the persisted rows, which the in-memory copy mirrors.</remarks>
+    public Task<IReadOnlyList<(ChunkKey Key, MetadataValue? Value)>> GetChunkMetadataValuesAsync(
+        string key, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(key);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        cancellationToken.ThrowIfCancellationRequested();
+        EnsureInitialised();
+
+        using var conn = SqliteStoreHelper.OpenConnection(_dbPath);
+        var values = new List<(ChunkKey Key, MetadataValue? Value)>();
+        foreach (var (_, chunk) in ReadRows(conn, transaction: null))
+        {
+            values.Add((
+                new ChunkKey(chunk.DocumentId.Value, chunk.ChunkIndex),
+                chunk.Metadata.TryGetValue(key, out var value) ? value : (MetadataValue?)null));
+        }
+
+        return Task.FromResult<IReadOnlyList<(ChunkKey Key, MetadataValue? Value)>>(values);
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// One transaction, then the in-memory copy, in the same order and under the same lock as
+    /// <see cref="SetChunkMetadataAsync"/>.
+    /// </remarks>
+    public async Task<long> SetChunkMetadataValuesAsync(
+        string key, IReadOnlyDictionary<ChunkKey, MetadataValue> values, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(key);
+        ArgumentNullException.ThrowIfNull(values);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        cancellationToken.ThrowIfCancellationRequested();
+        EnsureInitialised();
+
+        await _metadataWriteLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await WriteMetadataAsync(
+                key,
+                chunk => values.TryGetValue(new ChunkKey(chunk.DocumentId.Value, chunk.ChunkIndex), out var value)
+                    && !(chunk.Metadata.TryGetValue(key, out var existing) && existing == value)
+                        ? value
+                        : (MetadataValue?)null)
+                .ConfigureAwait(false);
+        }
+        finally
+        {
+            _metadataWriteLock.Release();
+        }
+    }
+
+    // Sets key on each row for which newValue returns a value, in one transaction, then publishes
+    // the changed rows to the in-memory copy. The caller holds _metadataWriteLock.
+    private async Task<long> WriteMetadataAsync(string key, Func<TextChunk, MetadataValue?> newValue)
+    {
         var changes = new List<(int DocId, IDictionary<string, MetadataValue> Metadata)>();
         using (var conn = SqliteStoreHelper.OpenConnection(_dbPath))
         using (var transaction = conn.BeginTransaction())
         {
             foreach (var (docId, chunk) in ReadRows(conn, transaction))
             {
-                if (InMemoryBm25Index.WouldChange(chunk, key, value, filter, overwrite))
+                if (newValue(chunk) is { } value)
                     changes.Add((docId, InMemoryBm25Index.WithEntry(chunk.Metadata, key, value)));
             }
 
@@ -203,9 +281,15 @@ public sealed class SqliteBm25Index : IBm25Index, IChunkMetadataWritable, IChunk
             transaction.Commit();
         }
 
+        if (AfterMetadataCommitForTest is { } hook)
+            await hook().ConfigureAwait(false);
+
         _memory.ReplaceMetadata(changes);
-        return Task.FromResult((long)changes.Count);
+        return changes.Count;
     }
+
+    /// <summary>Test hook: runs after the metadata write commits and before the search copy is updated.</summary>
+    internal Func<Task>? AfterMetadataCommitForTest { get; set; }
 
     public async Task ClearAsync(CancellationToken cancellationToken = default)
     {
@@ -224,6 +308,7 @@ public sealed class SqliteBm25Index : IBm25Index, IChunkMetadataWritable, IChunk
         _disposed = true;
         _memory.Dispose();
         _initLock.Dispose();
+        _metadataWriteLock.Dispose();
     }
 
     public ValueTask DisposeAsync()

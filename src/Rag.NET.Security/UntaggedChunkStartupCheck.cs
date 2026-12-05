@@ -157,14 +157,14 @@ internal sealed partial class UntaggedChunkStartupCheck(
 
     [LoggerMessage(EventId = 1068006, EventName = "untagged_index_chunks_denied", Level = LogLevel.Warning,
         Message = "{Count} chunks in the keyword index {IndexType} have no '{Key}' metadata, and {Guard} with " +
-            "Untagged = Deny {Effect}. ChunkMetadataTagger tags the index together with the store.")]
+            "Untagged = Deny {Effect}. ChunkMetadataTagger brings the index in line with the store.")]
     private static partial void LogIndexUntaggedDenied(
         ILogger logger, long count, string indexType, string key, string guard, string effect);
 
     [LoggerMessage(EventId = 1068007, EventName = "untagged_index_chunks_not_chosen", Level = LogLevel.Warning,
         Message = "{Count} chunks in the keyword index {IndexType} have no '{Key}' metadata. {Guard} lets them " +
             "through today as keyword hits; Rag.NET 4.0 will deny them by default. Set Untagged to Allow or Deny " +
-            "in the {Guard} options to choose; ChunkMetadataTagger tags the index together with the store.")]
+            "in the {Guard} options to choose; ChunkMetadataTagger brings the index in line with the store.")]
     private static partial void LogIndexUntaggedNotChosen(ILogger logger, long count, string indexType, string key, string guard);
 
     [LoggerMessage(EventId = 1068008, EventName = "untagged_index_chunks_none", Level = LogLevel.Information,

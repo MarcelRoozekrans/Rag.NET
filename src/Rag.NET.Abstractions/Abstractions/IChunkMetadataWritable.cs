@@ -24,7 +24,7 @@ namespace Rag.NET.Abstractions;
 /// <b>Only this instance's copy.</b> A keyword index such as an <see cref="IBm25Index"/> keeps its
 /// own copy of each chunk's metadata, so a store's write does not reach it. The bundled indexes
 /// implement this interface too, and <c>ChunkMetadataTagger</c> in the Rag.NET package writes the
-/// store and the index together.
+/// store and brings the index in line with it, through <see cref="IChunkMetadataSyncable"/>.
 /// </para>
 /// <para>
 /// <b>Probed on the registered instance, like <see cref="IChunkMetadataCountable"/>.</b> A

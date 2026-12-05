@@ -102,8 +102,8 @@ It needs a store that can set metadata in place: `PgVector` and `Qdrant` can, an
 changed point's payload, a page at a time; it is not one transaction, so run it again if chunks were
 stored while it ran.
 
-The command writes through `ChunkMetadataTagger`, which tags the vector store and the BM25 keyword
-index together, and `Chunks` is the store's count. The CLI configures no persisted keyword index, so
+The command writes through `ChunkMetadataTagger`, which tags the vector store and brings the BM25
+keyword index in line with it, and `Chunks` is the store's count. The CLI configures no persisted keyword index, so
 the index it tags is its own empty one. A keyword index configured in your own application, such as
 the one `UseSqlitePersistence` registers, keeps its own copy of the metadata: tag it from that
 application with `ChunkMetadataTagger`, as

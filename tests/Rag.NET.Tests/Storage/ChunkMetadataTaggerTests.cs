@@ -76,7 +76,8 @@ public sealed class ChunkMetadataTaggerTests
 
         var result = await tagger.CountChunksToSetAsync("allowed_roles", "hr", null, overwrite: true, ct);
 
-        Assert.Equal(new ChunkMetadataTagResult(3, 4), result);
+        // c:0 is in the index only, so the store has no value for it to follow.
+        Assert.Equal(new ChunkMetadataTagResult(3, 3), result);
         Assert.Equal(2, await store.CountChunksMissingKeyAsync("allowed_roles", null, ct));
         Assert.Equal(3, await index.CountChunksMissingKeyAsync("allowed_roles", null, ct));
     }
@@ -93,7 +94,7 @@ public sealed class ChunkMetadataTaggerTests
             tagger.SetChunkMetadataAsync("allowed_roles", "hr", null, overwrite: false, ct));
 
         Assert.Contains(nameof(PlainIndex), ex.Message, StringComparison.Ordinal);
-        Assert.Contains(nameof(IChunkMetadataWritable), ex.Message, StringComparison.Ordinal);
+        Assert.Contains(nameof(IChunkMetadataSyncable), ex.Message, StringComparison.Ordinal);
         Assert.Equal(2, await store.CountChunksMissingKeyAsync("allowed_roles", null, ct));
     }
 
@@ -143,6 +144,75 @@ public sealed class ChunkMetadataTaggerTests
     }
 
     [Fact]
+    public async Task Set_WhenTheStoreKeepsADifferentValue_TheIndexFollowsTheStore()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var store = await StoreAsync(ct);
+        using var index = Index();
+        await index.SetChunkMetadataAsync("allowed_roles", "finance", Filter("provider_id", "mail"), overwrite: false, ct);
+        var tagger = new ChunkMetadataTagger(store, index);
+
+        var result = await tagger.SetChunkMetadataAsync("allowed_roles", "hr", null, overwrite: false, ct);
+
+        // The store fills a:0 and b:0 and keeps sales on a:1; the index copies all three values,
+        // so b:0 loses the finance only the index held.
+        Assert.Equal(new ChunkMetadataTagResult(2, 2), result);
+        var values = (await index.GetChunkMetadataValuesAsync("allowed_roles", ct)).ToDictionary(e => e.Key, e => e.Value);
+        Assert.Equal("hr", values[new ChunkKey("a", 0)]);
+        Assert.Equal("sales", values[new ChunkKey("a", 1)]);
+        Assert.Equal("hr", values[new ChunkKey("b", 0)]);
+    }
+
+    [Fact]
+    public async Task Set_AppliesTheFilterToTheStoreCopy_AndLeavesOtherIndexChunksAlone()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var store = await StoreAsync(ct);
+        using var index = Index();
+        var tagger = new ChunkMetadataTagger(store, index);
+
+        var result = await tagger.SetChunkMetadataAsync("allowed_roles", "hr", Filter("provider_id", "mail"), overwrite: false, ct);
+
+        Assert.Equal(new ChunkMetadataTagResult(1, 1), result);
+        var values = (await index.GetChunkMetadataValuesAsync("allowed_roles", ct)).ToDictionary(e => e.Key, e => e.Value);
+        Assert.Null(values[new ChunkKey("a", 0)]);
+        Assert.Equal("hr", values[new ChunkKey("b", 0)]);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Count_PredictsWhatTheSetThenChanges(bool overwrite)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var store = await StoreAsync(ct);
+        using var index = Index();
+        await index.SetChunkMetadataAsync("allowed_roles", "finance", Filter("provider_id", "mail"), overwrite: false, ct);
+        var tagger = new ChunkMetadataTagger(store, index);
+
+        var predicted = await tagger.CountChunksToSetAsync("allowed_roles", "hr", null, overwrite, ct);
+
+        Assert.Equal(predicted, await tagger.SetChunkMetadataAsync("allowed_roles", "hr", null, overwrite, ct));
+    }
+
+    [Fact]
+    public async Task Set_WhenTheStoreCannotLookUpChunks_ThrowsBeforeWritingEither()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var inner = await StoreAsync(ct);
+        using var index = Index();
+        var tagger = new ChunkMetadataTagger(new WriteOnlyStore(inner), index);
+
+        var ex = await Assert.ThrowsAsync<NotSupportedException>(() =>
+            tagger.SetChunkMetadataAsync("allowed_roles", "hr", null, overwrite: false, ct));
+
+        Assert.Contains(nameof(WriteOnlyStore), ex.Message, StringComparison.Ordinal);
+        Assert.Contains(nameof(IChunkLookup), ex.Message, StringComparison.Ordinal);
+        Assert.Equal(2, await inner.CountChunksMissingKeyAsync("allowed_roles", null, ct));
+        Assert.Equal(2, await index.CountChunksMissingKeyAsync("allowed_roles", null, ct));
+    }
+
+    [Fact]
     public async Task Set_WithNoIndex_TagsTheStoreAlone()
     {
         var ct = TestContext.Current.CancellationToken;
@@ -173,7 +243,78 @@ public sealed class ChunkMetadataTaggerTests
         Assert.Equal(0, await ((IChunkMetadataCountable)index).CountChunksMissingKeyAsync("allowed_roles", null, ct));
     }
 
-    private sealed class FailingOnceIndex : IBm25Index, IChunkMetadataWritable, IChunkMetadataCountable
+    [Fact]
+    public async Task OverlappingSets_LeaveBothCopiesWithTheSameValue()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var store = await StoreAsync(ct);
+        using var index = new GatedIndex();
+        index.Add(Chunk("a", 0, ("provider_id", "wiki")));
+        var tagger = new ChunkMetadataTagger(store, index);
+        var filter = Filter("provider_id", "wiki");
+
+        var first = tagger.SetChunkMetadataAsync("allowed_roles", "hr", filter, overwrite: true, ct);
+        await index.FirstWriteStarted.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        var second = tagger.SetChunkMetadataAsync("allowed_roles", "finance", filter, overwrite: true, ct);
+        _ = await Task.WhenAny(second, Task.Delay(TimeSpan.FromMilliseconds(200), ct));
+        index.ReleaseFirstWrite();
+        await Task.WhenAll(first, second).WaitAsync(TimeSpan.FromSeconds(10), ct);
+
+        Assert.Equal(0, await store.CountChunksToSetAsync("allowed_roles", "finance", filter, overwrite: true, ct));
+        Assert.Equal(0, await index.CountChunksToSetAsync("allowed_roles", "finance", filter, overwrite: true, ct));
+    }
+
+    // Holds its first write until released, after the tagger has already written the store.
+    private sealed class GatedIndex : IBm25Index, IChunkMetadataSyncable
+    {
+        private readonly InMemoryBm25Index _inner = new();
+        private readonly TaskCompletionSource _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _writes;
+
+        public Task FirstWriteStarted => _started.Task;
+
+        public void ReleaseFirstWrite() => _release.SetResult();
+
+        public int Add(TextChunk chunk) => _inner.Add(chunk);
+
+        public void Remove(string documentId) => _inner.Remove(documentId);
+
+        public IReadOnlyList<(TextChunk chunk, double score)> Search(
+            string query, int topK, IDictionary<string, MetadataValue>? metadataFilter = null) =>
+            _inner.Search(query, topK, metadataFilter);
+
+        public Task ClearAsync(CancellationToken cancellationToken = default) => _inner.ClearAsync(cancellationToken);
+
+        public Task InitializeAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+        public Task<IReadOnlyList<(ChunkKey Key, MetadataValue? Value)>> GetChunkMetadataValuesAsync(
+            string key, CancellationToken cancellationToken = default) =>
+            _inner.GetChunkMetadataValuesAsync(key, cancellationToken);
+
+        public Task<long> CountChunksToSetAsync(
+            string key, MetadataValue value, IDictionary<string, MetadataValue>? filter, bool overwrite,
+            CancellationToken cancellationToken = default) =>
+            _inner.CountChunksToSetAsync(key, value, filter, overwrite, cancellationToken);
+
+        public async Task<long> SetChunkMetadataValuesAsync(
+            string key, IReadOnlyDictionary<ChunkKey, MetadataValue> values, CancellationToken cancellationToken = default)
+        {
+            if (Interlocked.Increment(ref _writes) == 1)
+            {
+                _started.SetResult();
+                await _release.Task.WaitAsync(cancellationToken);
+            }
+
+            return await _inner.SetChunkMetadataValuesAsync(key, values, cancellationToken);
+        }
+
+        public void Dispose() => _inner.Dispose();
+
+        public ValueTask DisposeAsync() => _inner.DisposeAsync();
+    }
+
+    private sealed class FailingOnceIndex : IBm25Index, IChunkMetadataSyncable, IChunkMetadataCountable
     {
         private readonly InMemoryBm25Index _inner = new();
         private bool _failed;
@@ -194,14 +335,12 @@ public sealed class ChunkMetadataTaggerTests
             string key, IDictionary<string, MetadataValue>? filter, CancellationToken cancellationToken = default) =>
             _inner.CountChunksMissingKeyAsync(key, filter, cancellationToken);
 
-        public Task<long> CountChunksToSetAsync(
-            string key, MetadataValue value, IDictionary<string, MetadataValue>? filter, bool overwrite,
-            CancellationToken cancellationToken = default) =>
-            _inner.CountChunksToSetAsync(key, value, filter, overwrite, cancellationToken);
+        public Task<IReadOnlyList<(ChunkKey Key, MetadataValue? Value)>> GetChunkMetadataValuesAsync(
+            string key, CancellationToken cancellationToken = default) =>
+            _inner.GetChunkMetadataValuesAsync(key, cancellationToken);
 
-        public Task<long> SetChunkMetadataAsync(
-            string key, MetadataValue value, IDictionary<string, MetadataValue>? filter, bool overwrite,
-            CancellationToken cancellationToken = default)
+        public Task<long> SetChunkMetadataValuesAsync(
+            string key, IReadOnlyDictionary<ChunkKey, MetadataValue> values, CancellationToken cancellationToken = default)
         {
             if (!_failed)
             {
@@ -209,7 +348,7 @@ public sealed class ChunkMetadataTaggerTests
                 throw new IOException("disk full");
             }
 
-            return _inner.SetChunkMetadataAsync(key, value, filter, overwrite, cancellationToken);
+            return _inner.SetChunkMetadataValuesAsync(key, values, cancellationToken);
         }
 
         public void Dispose() => _inner.Dispose();
@@ -237,6 +376,30 @@ public sealed class ChunkMetadataTaggerTests
         }
 
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    // Can write but not look chunks up, so the tagger cannot read the values the index must follow.
+    private sealed class WriteOnlyStore(InMemoryVectorStore inner) : IVectorStore, IChunkMetadataWritable
+    {
+        public Task StoreAsync(IReadOnlyList<EmbeddedChunk> chunks, CancellationToken cancellationToken = default) =>
+            inner.StoreAsync(chunks, cancellationToken);
+
+        public Task<IReadOnlyList<SearchResult>> SearchAsync(
+            ReadOnlyMemory<float> queryEmbedding, SearchOptions options, CancellationToken cancellationToken = default) =>
+            inner.SearchAsync(queryEmbedding, options, cancellationToken);
+
+        public Task DeleteByDocumentIdAsync(string documentId, CancellationToken cancellationToken = default) =>
+            inner.DeleteByDocumentIdAsync(documentId, cancellationToken);
+
+        public Task<long> CountChunksToSetAsync(
+            string key, MetadataValue value, IDictionary<string, MetadataValue>? filter, bool overwrite,
+            CancellationToken cancellationToken = default) =>
+            inner.CountChunksToSetAsync(key, value, filter, overwrite, cancellationToken);
+
+        public Task<long> SetChunkMetadataAsync(
+            string key, MetadataValue value, IDictionary<string, MetadataValue>? filter, bool overwrite,
+            CancellationToken cancellationToken = default) =>
+            inner.SetChunkMetadataAsync(key, value, filter, overwrite, cancellationToken);
     }
 
     private sealed class PlainStore : IVectorStore

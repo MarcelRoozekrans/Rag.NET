@@ -4,39 +4,63 @@ using Rag.NET.Models;
 namespace Rag.NET.Storage;
 
 /// <summary>
-/// Sets a metadata value on stored chunks in place, in the vector store and in the keyword index
-/// together, so that a dense hit and a keyword hit of the same chunk carry the same tags (#1166).
+/// Sets a metadata value on stored chunks in place, in the vector store, and brings the keyword
+/// index's copy in line with it, so that a dense hit and a keyword hit of the same chunk carry the
+/// same tags (#1166).
 /// </summary>
 /// <remarks>
 /// <para>
 /// <b>Why it exists.</b> An <see cref="IBm25Index"/> keeps its own copy of each chunk's metadata,
 /// and keyword and ensemble hits read that copy. Tagging only the store's copy, through its
 /// <see cref="IChunkMetadataWritable"/>, leaves keyword hits untagged: with untagged chunks allowed
-/// they reach every caller, with them denied they reach none. This service writes both copies, so a
-/// host cannot forget the second. <c>AddRagNet</c> registers it over the registered
+/// they reach every caller, with them denied they reach none. This service writes both, so a host
+/// cannot forget the second. <c>AddRagNet</c> registers it over the registered
 /// <see cref="IVectorStore"/> and <see cref="IBm25Index"/>, and the <c>ragnet tag</c> command uses
 /// it.
 /// </para>
 /// <para>
-/// <b>Never tags one copy and not the other for lack of support.</b> Before writing, it checks that
-/// every copy implements <see cref="IChunkMetadataWritable"/> and supports the write, and throws
-/// <see cref="NotSupportedException"/> naming the one that does not.
+/// <b>The store is the source of truth.</b> The store is written with the arguments' semantics.
+/// Then, for every chunk the index holds whose store copy matches the filter, the index's value
+/// for the key is set to the store's. Copies that disagreed before the call agree after it: a value
+/// only the index held is replaced, and a value the store kept without <c>overwrite</c> is copied to
+/// the index. An index chunk the store does not hold is left alone. This reads the store through
+/// <see cref="IChunkLookup"/> and the index through <see cref="IChunkMetadataSyncable"/>.
+/// </para>
+/// <para>
+/// <b>Never writes one copy for lack of support in the other.</b> Before writing, it checks that
+/// the store supports <see cref="IChunkMetadataWritable"/> and, with an index, that the store
+/// supports <see cref="IChunkLookup"/> and the index <see cref="IChunkMetadataSyncable"/>. It throws
+/// <see cref="NotSupportedException"/> naming what is missing.
 /// </para>
 /// <para>
 /// <b>Not one transaction.</b> The store is written first, then the index. If the second write
-/// fails, the same call again completes it: without <c>overwrite</c> it changes only chunks still
-/// missing the key, and with it an equal value is not changed again.
+/// fails, the same call again completes it: the store has nothing left to change, and the index
+/// still follows the store.
+/// </para>
+/// <para>
+/// <b>Concurrency.</b> Writes through one tagger run one at a time, so overlapping calls cannot
+/// interleave between the store's write and the index's. A write that reaches a copy some other
+/// way, such as the store's own <see cref="IChunkMetadataWritable"/>, is not serialized with it.
 /// </para>
 /// </remarks>
 public sealed class ChunkMetadataTagger
 {
+    // Chunk keys per IChunkLookup request.
+    private const int LookupBatchSize = 256;
+
     private readonly IVectorStore _store;
     private readonly IBm25Index? _keywordIndex;
 
+    // Serializes the paired write, so no other write through this tagger runs between the store's
+    // write and the index's: two overlapping overwrites with different values would otherwise
+    // leave the store with one and the index with the other.
+    private readonly SemaphoreSlim _writeLock = new(1, 1);
+
     /// <summary>Creates a tagger over a vector store and, optionally, a keyword index.</summary>
-    /// <param name="store">The vector store whose copy of the metadata is written.</param>
+    /// <param name="store">The vector store, whose copy of the metadata is the source of truth.</param>
     /// <param name="keywordIndex">
-    /// The keyword index whose copy is written too, or <see langword="null"/> to tag the store alone.
+    /// The keyword index brought in line with the store, or <see langword="null"/> to tag the store
+    /// alone.
     /// </param>
     public ChunkMetadataTagger(IVectorStore store, IBm25Index? keywordIndex = null)
     {
@@ -52,13 +76,13 @@ public sealed class ChunkMetadataTagger
     /// <param name="key">The metadata key to set, such as <c>allowed_roles</c>.</param>
     /// <param name="value">The value to set.</param>
     /// <param name="filter">
-    /// Restricts the count to chunks matching every entry, with the semantics of
+    /// Restricts the count to chunks whose store copy matches every entry, with the semantics of
     /// <see cref="MetadataFilterMatcher.Matches"/>; <see langword="null"/> or empty counts every chunk.
     /// </param>
-    /// <param name="overwrite">Whether a chunk that holds a different value counts.</param>
+    /// <param name="overwrite">Whether a chunk that holds a different value in the store counts.</param>
     /// <param name="cancellationToken">Cancels the count.</param>
     /// <returns>The count in the store and in the keyword index.</returns>
-    /// <exception cref="NotSupportedException">The store or the keyword index cannot set metadata.</exception>
+    /// <exception cref="NotSupportedException">A copy lacks a capability the write needs.</exception>
     public async Task<ChunkMetadataTagResult> CountChunksToSetAsync(
         string key,
         MetadataValue value,
@@ -67,32 +91,39 @@ public sealed class ChunkMetadataTagger
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(key);
-        var (store, index) = Writables();
+        var (store, lookup, index) = Capabilities();
 
         var storeChunks = await store.CountChunksToSetAsync(key, value, filter, overwrite, cancellationToken)
             .ConfigureAwait(false);
-        long? indexChunks = index is null
-            ? null
-            : await index.CountChunksToSetAsync(key, value, filter, overwrite, cancellationToken).ConfigureAwait(false);
-        return new ChunkMetadataTagResult(storeChunks, indexChunks);
+        if (index is null)
+            return new ChunkMetadataTagResult(storeChunks, null);
+
+        // The value each store copy will hold after the write, as the write itself decides it.
+        var targets = await IndexTargetsAsync(
+            key, lookup!, index, filter,
+            chunk => chunk.Metadata.TryGetValue(key, out var existing) && !(overwrite && existing != value)
+                ? existing
+                : value,
+            cancellationToken).ConfigureAwait(false);
+        return new ChunkMetadataTagResult(storeChunks, targets.Count);
     }
 
     /// <summary>
-    /// Sets <paramref name="key"/> to <paramref name="value"/> in the store's and the keyword index's
-    /// copy of the chunks that match <paramref name="filter"/> and lack the key, or, with
-    /// <paramref name="overwrite"/>, hold a different value.
+    /// Sets <paramref name="key"/> to <paramref name="value"/> on the store's copy of the chunks that
+    /// match <paramref name="filter"/> and lack the key, or, with <paramref name="overwrite"/>, hold a
+    /// different value; then sets the keyword index's copy of those chunks to the store's value.
     /// </summary>
     /// <param name="key">The metadata key to set, such as <c>allowed_roles</c>.</param>
     /// <param name="value">The value to set.</param>
     /// <param name="filter">
-    /// Restricts the write to chunks matching every entry, with the semantics of
+    /// Restricts the write to chunks whose store copy matches every entry, with the semantics of
     /// <see cref="MetadataFilterMatcher.Matches"/>; <see langword="null"/> or empty writes every chunk.
     /// </param>
-    /// <param name="overwrite">Whether a different existing value is replaced.</param>
+    /// <param name="overwrite">Whether a different existing value in the store is replaced.</param>
     /// <param name="cancellationToken">Cancels the write.</param>
     /// <returns>The chunks changed in the store and in the keyword index.</returns>
     /// <exception cref="NotSupportedException">
-    /// The store or the keyword index cannot set metadata; neither copy was written.
+    /// A copy lacks a capability the write needs; neither copy was written.
     /// </exception>
     public async Task<ChunkMetadataTagResult> SetChunkMetadataAsync(
         string key,
@@ -102,34 +133,81 @@ public sealed class ChunkMetadataTagger
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(key);
-        var (store, index) = Writables();
+        var (store, lookup, index) = Capabilities();
 
-        var storeChunks = await store.SetChunkMetadataAsync(key, value, filter, overwrite, cancellationToken)
-            .ConfigureAwait(false);
-        long? indexChunks = index is null
-            ? null
-            : await index.SetChunkMetadataAsync(key, value, filter, overwrite, cancellationToken).ConfigureAwait(false);
-        return new ChunkMetadataTagResult(storeChunks, indexChunks);
+        await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var storeChunks = await store.SetChunkMetadataAsync(key, value, filter, overwrite, cancellationToken)
+                .ConfigureAwait(false);
+            if (index is null)
+                return new ChunkMetadataTagResult(storeChunks, null);
+
+            // Read back what the store now holds, so the index follows the store as it is.
+            var targets = await IndexTargetsAsync(
+                key, lookup!, index, filter,
+                chunk => chunk.Metadata.TryGetValue(key, out var held) ? held : (MetadataValue?)null,
+                cancellationToken).ConfigureAwait(false);
+            var indexChunks = await index.SetChunkMetadataValuesAsync(key, targets, cancellationToken)
+                .ConfigureAwait(false);
+            return new ChunkMetadataTagResult(storeChunks, indexChunks);
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
     }
 
-    private (IChunkMetadataWritable Store, IChunkMetadataWritable? Index) Writables()
+    // The value each index chunk must take to match its store copy, for the chunks whose store copy
+    // matches the filter and whose index value differs.
+    private static async Task<Dictionary<ChunkKey, MetadataValue>> IndexTargetsAsync(
+        string key,
+        IChunkLookup lookup,
+        IChunkMetadataSyncable index,
+        IDictionary<string, MetadataValue>? filter,
+        Func<TextChunk, MetadataValue?> storeValue,
+        CancellationToken cancellationToken)
     {
-        if (_store is not IChunkMetadataWritable { SupportsMetadataWrite: true } store)
+        var indexValues = new Dictionary<ChunkKey, MetadataValue?>();
+        foreach (var (chunkKey, indexValue) in await index.GetChunkMetadataValuesAsync(key, cancellationToken).ConfigureAwait(false))
+            indexValues[chunkKey] = indexValue;
+
+        var targets = new Dictionary<ChunkKey, MetadataValue>();
+        foreach (var batch in indexValues.Keys.Chunk(LookupBatchSize))
         {
-            var storeType = _store is IVectorStoreDecorator decorator ? decorator.InnerStoreType : _store.GetType();
-            throw NotWritable("vector store", storeType);
+            foreach (var chunk in await lookup.GetChunksAsync(batch, cancellationToken).ConfigureAwait(false))
+            {
+                if (!MetadataFilterMatcher.Matches(chunk, filter) || storeValue(chunk) is not { } target)
+                    continue;
+
+                var chunkKey = new ChunkKey(chunk.DocumentId.Value, chunk.ChunkIndex);
+                if (indexValues.TryGetValue(chunkKey, out var current) && current != target)
+                    targets[chunkKey] = target;
+            }
         }
 
-        if (_keywordIndex is null)
-            return (store, null);
-
-        if (_keywordIndex is not IChunkMetadataWritable { SupportsMetadataWrite: true } index)
-            throw NotWritable("keyword index", _keywordIndex.GetType());
-
-        return (store, index);
+        return targets;
     }
 
-    private static NotSupportedException NotWritable(string copy, Type type) =>
-        new($"The {copy}, {type.Name}, cannot set chunk metadata in place: it does not implement " +
-            $"{nameof(IChunkMetadataWritable)}. No copy was changed.");
+    private (IChunkMetadataWritable Store, IChunkLookup? Lookup, IChunkMetadataSyncable? Index) Capabilities()
+    {
+        var storeType = _store is IVectorStoreDecorator decorator ? decorator.InnerStoreType : _store.GetType();
+        if (_store is not IChunkMetadataWritable { SupportsMetadataWrite: true } store)
+            throw Missing("vector store", storeType, nameof(IChunkMetadataWritable));
+
+        if (_keywordIndex is null)
+            return (store, null, null);
+
+        if (_store is not IChunkLookup { SupportsChunkLookup: true } lookup)
+            throw Missing("vector store", storeType, nameof(IChunkLookup));
+
+        if (_keywordIndex is not IChunkMetadataSyncable { SupportsMetadataSync: true } index)
+            throw Missing("keyword index", _keywordIndex.GetType(), nameof(IChunkMetadataSyncable));
+
+        return (store, lookup, index);
+    }
+
+    private static NotSupportedException Missing(string copy, Type type, string capability) =>
+        new($"The {copy}, {type.Name}, does not implement {capability}, which tagging chunk metadata " +
+            "in place needs. No copy was changed.");
 }

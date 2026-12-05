@@ -14,7 +14,7 @@ namespace Rag.NET.Search;
 /// copy can be tagged and counted like the vector store's (#1166);
 /// <c>ChunkMetadataTagger</c> writes both.
 /// </remarks>
-public sealed class InMemoryBm25Index : IBm25Index, IChunkMetadataWritable, IChunkMetadataCountable
+public sealed class InMemoryBm25Index : IBm25Index, IChunkMetadataWritable, IChunkMetadataCountable, IChunkMetadataSyncable
 {
     private const double K1 = 1.5;
     private const double B = 0.75;
@@ -331,6 +331,68 @@ public sealed class InMemoryBm25Index : IBm25Index, IChunkMetadataWritable, IChu
             }
 
             foreach (var docId in changed)
+            {
+                var (chunk, length) = _docs[docId];
+                _docs[docId] = (chunk with { Metadata = WithEntry(chunk.Metadata, key, value) }, length);
+            }
+
+            return Task.FromResult((long)changed.Count);
+        }
+        finally
+        {
+            _lock.ExitWriteLock();
+        }
+    }
+
+    /// <inheritdoc />
+    public Task<IReadOnlyList<(ChunkKey Key, MetadataValue? Value)>> GetChunkMetadataValuesAsync(
+        string key, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(key);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        _lock.EnterReadLock();
+        try
+        {
+            var values = new List<(ChunkKey Key, MetadataValue? Value)>(_docs.Count);
+            foreach (var (chunk, _) in _docs.Values)
+            {
+                values.Add((
+                    new ChunkKey(chunk.DocumentId.Value, chunk.ChunkIndex),
+                    chunk.Metadata.TryGetValue(key, out var value) ? value : (MetadataValue?)null));
+            }
+
+            return Task.FromResult<IReadOnlyList<(ChunkKey Key, MetadataValue? Value)>>(values);
+        }
+        finally
+        {
+            _lock.ExitReadLock();
+        }
+    }
+
+    /// <inheritdoc />
+    /// <remarks>Runs under the write lock, like <see cref="SetChunkMetadataAsync"/>.</remarks>
+    public Task<long> SetChunkMetadataValuesAsync(
+        string key, IReadOnlyDictionary<ChunkKey, MetadataValue> values, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(key);
+        ArgumentNullException.ThrowIfNull(values);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        _lock.EnterWriteLock();
+        try
+        {
+            var changed = new List<(int DocId, MetadataValue Value)>();
+            foreach (var (docId, (chunk, _)) in _docs)
+            {
+                if (values.TryGetValue(new ChunkKey(chunk.DocumentId.Value, chunk.ChunkIndex), out var value)
+                    && !(chunk.Metadata.TryGetValue(key, out var existing) && existing == value))
+                {
+                    changed.Add((docId, value));
+                }
+            }
+
+            foreach (var (docId, value) in changed)
             {
                 var (chunk, length) = _docs[docId];
                 _docs[docId] = (chunk with { Metadata = WithEntry(chunk.Metadata, key, value) }, length);

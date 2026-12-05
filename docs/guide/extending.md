@@ -323,13 +323,45 @@ write scrolls the selected points and sets both copies on each one. Each update 
 the point's serialized metadata is still what the write read, so a concurrent store or write is
 never overwritten with stale metadata; a point skipped that way is retried.
 
-**Write both copies with `ChunkMetadataTagger`.** `AddRagNet` registers it over the registered
-`IVectorStore` and `IBm25Index`. Its `CountChunksToSetAsync` and `SetChunkMetadataAsync` take the
-interface's arguments and return a `ChunkMetadataTagResult` with `StoreChunks` and
-`KeywordIndexChunks`, which is `null` for a tagger built without an index. It checks that both
-copies support the write before writing either and throws `NotSupportedException` naming the one
-that does not. It writes the store, then the index; a repeat of the same call completes a write
-whose second half failed. `ragnet tag` runs through it.
+**Keep both copies in step with `ChunkMetadataTagger`.** `AddRagNet` registers it over the
+registered `IVectorStore` and `IBm25Index`. Its `CountChunksToSetAsync` and `SetChunkMetadataAsync`
+take the interface's arguments and return a `ChunkMetadataTagResult` with `StoreChunks` and
+`KeywordIndexChunks`, which is `null` for a tagger built without an index. The store is the source
+of truth. The tagger writes the store, then sets the index's value of every chunk whose store copy
+matches the filter to the store's value. It reads the store through `IChunkLookup` and the index
+through `IChunkMetadataSyncable`, below, and checks every capability it needs before writing
+either copy. A repeat of the same call completes a write whose second half failed. `ragnet tag`
+runs through it.
+
+### Optional: `IChunkMetadataSyncable`
+
+Implement on a custom `IBm25Index`, or any other copy of chunk metadata, so `ChunkMetadataTagger`
+can bring it in line with the vector store:
+
+```csharp
+public interface IChunkMetadataSyncable
+{
+    bool SupportsMetadataSync => true;
+
+    Task<IReadOnlyList<(ChunkKey Key, MetadataValue? Value)>> GetChunkMetadataValuesAsync(
+        string key,
+        CancellationToken cancellationToken = default);
+
+    Task<long> SetChunkMetadataValuesAsync(
+        string key,
+        IReadOnlyDictionary<ChunkKey, MetadataValue> values,
+        CancellationToken cancellationToken = default);
+}
+```
+
+`GetChunkMetadataValuesAsync` returns every chunk the copy holds, with its value for `key`, or
+`null` when it has none. `SetChunkMetadataValuesAsync` sets `key` on each named chunk to the value
+given for it, keeps every other metadata entry, skips a chunk the copy does not hold, and returns
+the number of chunks changed, not counting one that already held the value.
+
+**Currently implemented by:** `InMemoryBm25Index` and `SqliteBm25Index` (#1166). The SQLite index
+writes in one transaction and updates its in-memory copy after the commit, under the same lock as
+its `SetChunkMetadataAsync`.
 
 Pinecone and Chroma are like Redis: their record ids are derived (`documentId:chunkIndex`), so the
 lookup is a fetch by id with no query and no filter. Chroma needed a `/get` endpoint added to its
