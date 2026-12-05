@@ -35,6 +35,27 @@ public interface IChunkLookup
     bool SupportsChunkLookup => true;
 
     /// <summary>
+    /// Whether a lookup on this instance resolves every chunk the store holds, not only some of them.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>Why it exists.</b> <see cref="SupportsChunkLookup"/> may be true when only part of the
+    /// store can be read: a federation reports it when any member can, which suits a reader that
+    /// treats a missing chunk as deleted. <c>ChunkMetadataTagger</c> cannot. It writes metadata to
+    /// the whole store and must read back every chunk it may have changed, to bring the keyword
+    /// index in line (#1166).
+    /// </para>
+    /// <para>
+    /// <b>The default.</b> It equals <see cref="SupportsChunkLookup"/>, except on an
+    /// <see cref="IVectorStoreDecorator"/>, where it is <see langword="false"/>: a decorator written
+    /// before this member existed cannot say what its inner store covers, so it is not trusted. A
+    /// decorator overrides it to forward its inner store's answer, and a store that can read only
+    /// part of its chunks overrides it to say so.
+    /// </para>
+    /// </remarks>
+    bool SupportsLookupOfEveryChunk => SupportsChunkLookup && this is not IVectorStoreDecorator;
+
+    /// <summary>
     /// Returns the chunks for the given keys. Keys with no stored chunk are absent from the result
     /// rather than an error, and the order of the result is not the order of the keys.
     /// </summary>

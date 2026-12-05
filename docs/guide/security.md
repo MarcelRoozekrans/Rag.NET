@@ -517,8 +517,9 @@ alone.
 
 Both bundled indexes, `InMemoryBm25Index` and the `SqliteBm25Index` that `UseSqlitePersistence`
 registers, support this. The tagger reads the store through `IChunkLookup`, which every bundled
-store implements, and the index through `IChunkMetadataSyncable`. A federated store must support
-lookups in every member. Before writing either copy, it
+store implements, and the index through `IChunkMetadataSyncable`. The store must report
+`IChunkLookup.SupportsLookupOfEveryChunk`: a federated store needs lookups in every member, and a
+custom decorator must forward its inner store's answer. Before writing either copy, it
 checks those capabilities and throws `NotSupportedException` naming the one that is missing. The
 two writes are not one transaction: if the second fails, run the same call again. The store has
 nothing left to change, and the index still follows it, so the repeat completes the write. Writes

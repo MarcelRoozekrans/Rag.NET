@@ -200,6 +200,8 @@ public interface IChunkLookup
 {
     bool SupportsChunkLookup => true;
 
+    bool SupportsLookupOfEveryChunk => SupportsChunkLookup && this is not IVectorStoreDecorator;
+
     Task<IReadOnlyList<TextChunk>> GetChunksAsync(
         IReadOnlyList<ChunkKey> keys,
         CancellationToken cancellationToken = default);
@@ -220,6 +222,14 @@ query. The result order is unspecified — callers that need an order re-associa
 forward it, so an `is IChunkLookup` test alone would report the capability for every decorated
 store. Leave the default `true` in your own store; `ResilientVectorStore` overrides it to report
 what its inner store can do, and `FederatedVectorStore` reports whether *any* member can.
+
+`SupportsLookupOfEveryChunk` says whether a lookup resolves every chunk the store holds, not only
+some. `ChunkMetadataTagger` needs that: it writes metadata to the whole store and reads back each
+chunk to bring the keyword index in line. It defaults to `SupportsChunkLookup`, so a plain store
+needs nothing. On an `IVectorStoreDecorator` the default is `false`, because a decorator that does
+not override it cannot say what its inner store covers. A decorator should forward its inner
+store's answer, as `ResilientVectorStore` does. `FederatedVectorStore` reports whether *every*
+member can, asking each member in turn, so a nested or decorated member answers for itself.
 
 **Currently implemented by:** `InMemoryVectorStore`, `PgVectorStore`, `QdrantVectorStore`,
 `RedisVectorStore`, `WeaviateVectorStore`, `PineconeVectorStore`, `ChromaVectorStore`

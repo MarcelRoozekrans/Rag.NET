@@ -30,7 +30,7 @@ namespace Rag.NET.Storage;
 /// support it contributes nothing rather than failing the lookup.
 /// </para>
 /// </remarks>
-public sealed class FederatedVectorStore : IVectorStore, IScoreScaleAware, IChunkLookup, IChunkMetadataCountable, IChunkMetadataWritable, ICompleteChunkLookup
+public sealed class FederatedVectorStore : IVectorStore, IScoreScaleAware, IChunkLookup, IChunkMetadataCountable, IChunkMetadataWritable
 {
     private const string SourceStoreMetadataKey = "source.store";
 
@@ -114,15 +114,18 @@ public sealed class FederatedVectorStore : IVectorStore, IScoreScaleAware, IChun
         }
     }
 
-    /// <summary>Whether every federated store, and every store a nested one federates, can serve chunk lookups.</summary>
-    /// <remarks>See <see cref="ICompleteChunkLookup"/> for why this is all, not any.</remarks>
-    bool ICompleteChunkLookup.SupportsLookupOfEveryChunk
+    /// <summary>Whether a lookup resolves every chunk in every federated store.</summary>
+    /// <remarks>
+    /// All, not any, unlike <see cref="SupportsChunkLookup"/>, and asked of each member in turn, so a
+    /// nested federation or a decorated member answers for what it holds.
+    /// </remarks>
+    public bool SupportsLookupOfEveryChunk
     {
         get
         {
             for (var i = 0; i < _stores.Count; i++)
             {
-                if (!ICompleteChunkLookup.CanLookUpEveryChunk(_stores[i]))
+                if (_stores[i] is not IChunkLookup { SupportsLookupOfEveryChunk: true })
                 {
                     return false;
                 }

@@ -25,7 +25,8 @@ namespace Rag.NET.Storage;
 /// only the index held is replaced or removed, and a value the store kept without <c>overwrite</c>
 /// is copied to the index. The filter selects what the store writes, not what the index follows,
 /// so a filter on the key being overwritten still reaches the index. An index chunk the store does
-/// not hold is left alone. A federated store must be able to look up chunks in every member. This reads the store through
+/// not hold is left alone. The store must report <see cref="IChunkLookup.SupportsLookupOfEveryChunk"/>:
+/// a federated store needs lookups in every member, and a decorator must forward the answer. This reads the store through
 /// <see cref="IChunkLookup"/> and the index through <see cref="IChunkMetadataSyncable"/>.
 /// </para>
 /// <para>
@@ -217,10 +218,16 @@ public sealed class ChunkMetadataTagger
         if (_keywordIndex is null)
             return (store, null, null);
 
-        if (_store is not IChunkLookup { SupportsChunkLookup: true } lookup
-            || !ICompleteChunkLookup.CanLookUpEveryChunk(_store))
-        {
+        if (_store is not IChunkLookup { SupportsChunkLookup: true } lookup)
             throw Missing("vector store", storeType, nameof(IChunkLookup));
+
+        if (!lookup.SupportsLookupOfEveryChunk)
+        {
+            throw new NotSupportedException(
+                $"The vector store, {_store.GetType().Name}, cannot look up every chunk it holds: its " +
+                $"{nameof(IChunkLookup)}.{nameof(IChunkLookup.SupportsLookupOfEveryChunk)} is false. A federated " +
+                "store needs lookups in every member, and a decorator must forward its inner store's answer. " +
+                "No copy was changed.");
         }
 
         if (_keywordIndex is not IChunkMetadataSyncable { SupportsMetadataSync: true } index)

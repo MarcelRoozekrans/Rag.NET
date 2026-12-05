@@ -368,6 +368,59 @@ public sealed class ChunkMetadataTaggerTests
         Assert.Equal(new ChunkMetadataTagResult(2, 2), result);
     }
 
+    [Fact]
+    public async Task Set_OnACustomDecoratorOverAFederationWithAMemberThatCannotLookUp_ThrowsBeforeWritingEither()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var first = await StoreAsync(ct);
+        using var inner = new InMemoryVectorStore();
+        var federated = new FederatedVectorStore([first, new WriteOnlyStore(inner)], new FederatedStoreOptions());
+        using var index = Index();
+        var tagger = new ChunkMetadataTagger(new AnsweringDecorator(federated), index);
+
+        var ex = await Assert.ThrowsAsync<NotSupportedException>(() =>
+            tagger.SetChunkMetadataAsync("allowed_roles", "hr", null, overwrite: false, ct));
+
+        Assert.Contains(nameof(IChunkLookup), ex.Message, StringComparison.Ordinal);
+        Assert.Equal(2, await first.CountChunksMissingKeyAsync("allowed_roles", null, ct));
+    }
+
+    [Fact]
+    public async Task Set_OnACustomDecoratorThatDoesNotAnswerCompleteness_ThrowsBeforeWritingEither()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var store = await StoreAsync(ct);
+        using var index = Index();
+        var tagger = new ChunkMetadataTagger(new ForwardingDecorator(store), index);
+
+        var ex = await Assert.ThrowsAsync<NotSupportedException>(() =>
+            tagger.SetChunkMetadataAsync("allowed_roles", "hr", null, overwrite: false, ct));
+
+        Assert.Contains(nameof(IChunkLookup.SupportsLookupOfEveryChunk), ex.Message, StringComparison.Ordinal);
+        Assert.Equal(2, await store.CountChunksMissingKeyAsync("allowed_roles", null, ct));
+    }
+
+    [Fact]
+    public async Task Set_OnACustomDecoratorThatForwardsCompleteness_TagsBothCopies()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var store = await StoreAsync(ct);
+        using var index = Index();
+        var tagger = new ChunkMetadataTagger(new AnsweringDecorator(store), index);
+
+        var result = await tagger.SetChunkMetadataAsync("allowed_roles", "hr", null, overwrite: false, ct);
+
+        Assert.Equal(new ChunkMetadataTagResult(2, 2), result);
+    }
+
+    [Fact]
+    public void SupportsLookupOfEveryChunk_DefaultsToSupportsChunkLookup_ForAStoreThatIsNotADecorator()
+    {
+        using var store = new InMemoryVectorStore();
+
+        Assert.True(((IChunkLookup)store).SupportsLookupOfEveryChunk);
+    }
+
     private static async Task<MetadataValue?> IndexValueAsync(
         IChunkMetadataSyncable index, string docId, int chunkIndex, CancellationToken ct) =>
         (await index.GetChunkMetadataValuesAsync("allowed_roles", ct)).Single(e => e.Key == new ChunkKey(docId, chunkIndex)).Value;
@@ -560,6 +613,47 @@ public sealed class ChunkMetadataTaggerTests
             string key, MetadataValue value, IDictionary<string, MetadataValue>? filter, bool overwrite,
             CancellationToken cancellationToken = default) =>
             inner.SetChunkMetadataAsync(key, value, filter, overwrite, cancellationToken);
+    }
+
+    // A third-party decorator written before SupportsLookupOfEveryChunk existed: it forwards the
+    // store, lookup and write, and takes the interface's default for completeness.
+    private class ForwardingDecorator(IVectorStore inner)
+        : IVectorStore, IChunkLookup, IChunkMetadataWritable, IVectorStoreDecorator
+    {
+        protected IVectorStore Inner => inner;
+
+        public Type InnerStoreType => inner.GetType();
+
+        public bool SupportsChunkLookup => inner is IChunkLookup { SupportsChunkLookup: true };
+
+        public Task StoreAsync(IReadOnlyList<EmbeddedChunk> chunks, CancellationToken cancellationToken = default) =>
+            inner.StoreAsync(chunks, cancellationToken);
+
+        public Task<IReadOnlyList<SearchResult>> SearchAsync(
+            ReadOnlyMemory<float> queryEmbedding, SearchOptions options, CancellationToken cancellationToken = default) =>
+            inner.SearchAsync(queryEmbedding, options, cancellationToken);
+
+        public Task DeleteByDocumentIdAsync(string documentId, CancellationToken cancellationToken = default) =>
+            inner.DeleteByDocumentIdAsync(documentId, cancellationToken);
+
+        public Task<IReadOnlyList<TextChunk>> GetChunksAsync(IReadOnlyList<ChunkKey> keys, CancellationToken cancellationToken = default) =>
+            ((IChunkLookup)inner).GetChunksAsync(keys, cancellationToken);
+
+        public Task<long> CountChunksToSetAsync(
+            string key, MetadataValue value, IDictionary<string, MetadataValue>? filter, bool overwrite,
+            CancellationToken cancellationToken = default) =>
+            ((IChunkMetadataWritable)inner).CountChunksToSetAsync(key, value, filter, overwrite, cancellationToken);
+
+        public Task<long> SetChunkMetadataAsync(
+            string key, MetadataValue value, IDictionary<string, MetadataValue>? filter, bool overwrite,
+            CancellationToken cancellationToken = default) =>
+            ((IChunkMetadataWritable)inner).SetChunkMetadataAsync(key, value, filter, overwrite, cancellationToken);
+    }
+
+    // The same decorator updated to forward the inner store's completeness answer.
+    private sealed class AnsweringDecorator(IVectorStore inner) : ForwardingDecorator(inner), IChunkLookup
+    {
+        public bool SupportsLookupOfEveryChunk => Inner is IChunkLookup { SupportsLookupOfEveryChunk: true };
     }
 
     private sealed class PlainStore : IVectorStore

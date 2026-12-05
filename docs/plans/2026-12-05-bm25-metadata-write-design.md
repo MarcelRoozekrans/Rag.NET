@@ -123,9 +123,11 @@ Corrected after the second review, also by CodeRabbit:
 - A `FederatedVectorStore` reports lookup support when any member has it, but the tagger writes to
   every member, so it requires lookup support on every member.
 
-Corrected after the third review: the every-member lookup rule is an internal capability,
-`ICompleteChunkLookup`, rather than a check on the outermost type. A `FederatedVectorStore` answers
-it recursively, so a nested federation counts each of its members, and `ResilientVectorStore`
-forwards it, so a decorated federation is checked like a bare one. The public `SupportsChunkLookup`
-stays any-member.
-
+Corrected after the third and fourth reviews: the every-member lookup rule is the public
+`IChunkLookup.SupportsLookupOfEveryChunk`, a default interface member, rather than a check on the
+outermost type. The operator chose the public member over filing the gap. It defaults to
+`SupportsChunkLookup`, except on an `IVectorStoreDecorator`, where it defaults to false, so a decorator
+that does not know about it is refused rather than trusted. `FederatedVectorStore` answers it by
+asking each member, so a nested federation counts each of its members, and `ResilientVectorStore`
+forwards it, so a decorated federation is checked like a bare one. `SupportsChunkLookup` stays
+any-member. The member is additive, so the change stays non-breaking.

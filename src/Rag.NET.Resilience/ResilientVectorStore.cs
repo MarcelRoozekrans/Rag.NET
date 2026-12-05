@@ -2,7 +2,6 @@ using Polly;
 using Rag.NET.Abstractions;
 using Rag.NET.Models;
 using Rag.NET.Models.Options;
-using Rag.NET.Storage;
 
 namespace Rag.NET.Resilience;
 
@@ -40,7 +39,7 @@ namespace Rag.NET.Resilience;
 /// — it meant not reached at all.
 /// </para>
 /// </remarks>
-public class ResilientVectorStore : IVectorStore, IScoreScaleAware, IChunkLookup, IChunkMetadataCountable, IChunkMetadataWritable, IVectorStoreDecorator, ICompleteChunkLookup
+public class ResilientVectorStore : IVectorStore, IScoreScaleAware, IChunkLookup, IChunkMetadataCountable, IChunkMetadataWritable, IVectorStoreDecorator
 {
     /// <summary>Creates a decorator over <paramref name="inner"/>.</summary>
     /// <param name="inner">The store to decorate.</param>
@@ -110,7 +109,7 @@ public class ResilientVectorStore : IVectorStore, IScoreScaleAware, IChunkLookup
     public bool SupportsChunkLookup => Inner is IChunkLookup { SupportsChunkLookup: true };
 
     /// <summary>Forwards the inner store's answer, so a decorated federation is checked like a bare one.</summary>
-    bool ICompleteChunkLookup.SupportsLookupOfEveryChunk => ICompleteChunkLookup.CanLookUpEveryChunk(Inner);
+    public bool SupportsLookupOfEveryChunk => Inner is IChunkLookup { SupportsLookupOfEveryChunk: true };
 
     /// <inheritdoc/>
     /// <remarks>
