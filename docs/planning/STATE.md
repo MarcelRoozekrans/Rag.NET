@@ -1,8 +1,21 @@
-**Last updated:** 2026-12-05. **Next:** the second half of **#1162**: `IChunkMetadataCountable`
-on Weaviate, Chroma, Redis and Pinecone by a paged scan, on a new branch from main. Release PR
-**#1171**, 3.4.0, carries #1170 and waits for the operator. Also open: **#1166**, the BM25 write,
-which needs a design choice; **#888**, additive; **#1128** when the simulator stalls again; and
-check that the next scheduled nightly is green.
+**Last updated:** 2026-12-05. **Next:** #1162 is done. Release PR **#1171**, 3.4.0, now carries
+#1170 and #1173 and waits for the operator. Open: **#1166**, the BM25 write, which needs a design
+choice; **#888**, additive; **#1128** when the simulator stalls again; and check that the next
+scheduled nightly is green.
+
+**#1173, merged** as e99c5ad4 on 2026-12-05, closes #1162. Weaviate, Chroma, Redis and Pinecone
+implement `IChunkMetadataCountable` by a paged scan through `src/Shared/ChunkMetadataScan.cs`:
+Weaviate's cursor, Chroma's `get` with an offset, an `FT.AGGREGATE` cursor over the Redis index and
+Pinecone's `list` plus `fetch`. Before its collection exists each counts zero and creates nothing.
+The operator chose the aggregate cursor over the recorded `SCAN` for Redis; the design record
+carries the amendment. RediSearch indexes by key prefix, so an index named `<idx>:x` already lands
+in `<idx>`'s index; the cursor does not change that. Three rounds, the third approved: six
+CodeRabbit findings, all fixed, five test-first. Chroma and Pinecone now keep `document_id` in read
+metadata, as a string; the Chroma and Weaviate scans stop only on an empty page; Pinecone fetches
+at most 20 ids per request and dedups lookup ids; `RedisVectorStore.CollectionExistsAsync` reads
+only an unknown-index error as absent. CodeRabbit does not review pushes on its own here, so each
+round needs one `@coderabbitai review`, and it rate-limited twice for about 47 minutes. `/tmp` is
+shared with other sessions: keep helper scripts in the session's own task directory.
 
 **#1170, merged** as e2345c1c on 2026-12-05: the first half of #1162, which stays open. Design
 record `docs/plans/2026-12-04-store-metadata-counts-design.md`; the operator chose every
@@ -20,13 +33,6 @@ windows. Five rounds, the fifth approved by the operator: eleven CodeRabbit find
 test-first, one declined: strict-mode collections, since the store creates no payload indexes at
 all. Locally the Azure AI Search simulator runs only with `DOTNET_hostBuilder__reloadConfigOnChange`
 false in the container, a change made for one run and not committed.
-
-**Next step, the second PR.** Decision 2 of the design record: each of the four pages through
-every chunk's serialized metadata and counts with `MetadataFilterMatcher.Matches`, through a
-shared scan helper. Weaviate with a cursor, Chroma with `get` and offset, Redis with `SCAN` over its
-key prefix, Pinecone with `list` plus `fetch`. A missing collection counts zero and is not created.
-Mirror `PgVectorMetadataCountTests` per store in the Docker tier; then list them in
-`docs/guide/extending.md` and `docs/guide/security.md`, and close #1162 from that PR.
 
 **3.3.0 was merged by a routine, not the operator.** The homelab "GitHub maintenance" scheduled
 task merged release PR #1165 on 2026-12-05 at 03:21 UTC; its release run succeeded. Before writing
