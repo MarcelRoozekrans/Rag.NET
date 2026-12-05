@@ -8,7 +8,13 @@ namespace Rag.NET.Search;
 /// Thread-safe in-memory BM25 inverted index.
 /// Parameters: k1=1.5, b=0.75 (Lucene defaults).
 /// </summary>
-public sealed class InMemoryBm25Index : IBm25Index
+/// <remarks>
+/// It keeps its own copy of each chunk's metadata, which keyword and ensemble hits carry. It
+/// implements <see cref="IChunkMetadataWritable"/> and <see cref="IChunkMetadataCountable"/> so that
+/// copy can be tagged and counted like the vector store's (#1166);
+/// <c>ChunkMetadataTagger</c> writes both.
+/// </remarks>
+public sealed class InMemoryBm25Index : IBm25Index, IChunkMetadataWritable, IChunkMetadataCountable
 {
     private const double K1 = 1.5;
     private const double B = 0.75;
@@ -242,6 +248,146 @@ public sealed class InMemoryBm25Index : IBm25Index
             _lock.ExitReadLock();
         }
     }
+
+    /// <inheritdoc />
+    public Task<long> CountChunksMissingKeyAsync(
+        string key, IDictionary<string, MetadataValue>? filter, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(key);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        long count = 0;
+        _lock.EnterReadLock();
+        try
+        {
+            foreach (var (chunk, _) in _docs.Values)
+            {
+                if (!chunk.Metadata.ContainsKey(key) && MetadataFilterMatcher.Matches(chunk, filter))
+                    count++;
+            }
+        }
+        finally
+        {
+            _lock.ExitReadLock();
+        }
+
+        return Task.FromResult(count);
+    }
+
+    /// <inheritdoc />
+    public Task<long> CountChunksToSetAsync(
+        string key,
+        MetadataValue value,
+        IDictionary<string, MetadataValue>? filter,
+        bool overwrite,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(key);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        long count = 0;
+        _lock.EnterReadLock();
+        try
+        {
+            foreach (var (chunk, _) in _docs.Values)
+            {
+                if (WouldChange(chunk, key, value, filter, overwrite))
+                    count++;
+            }
+        }
+        finally
+        {
+            _lock.ExitReadLock();
+        }
+
+        return Task.FromResult(count);
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Runs under the write lock, so a search sees every chunk before or after the write, never a
+    /// mix. A changed chunk is replaced by a copy with a new metadata dictionary: the chunk the
+    /// caller indexed is never mutated. The postings stay as they are, since the text does not
+    /// change.
+    /// </remarks>
+    public Task<long> SetChunkMetadataAsync(
+        string key,
+        MetadataValue value,
+        IDictionary<string, MetadataValue>? filter,
+        bool overwrite,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(key);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        _lock.EnterWriteLock();
+        try
+        {
+            var changed = new List<int>();
+            foreach (var (docId, (chunk, _)) in _docs)
+            {
+                if (WouldChange(chunk, key, value, filter, overwrite))
+                    changed.Add(docId);
+            }
+
+            foreach (var docId in changed)
+            {
+                var (chunk, length) = _docs[docId];
+                _docs[docId] = (chunk with { Metadata = WithEntry(chunk.Metadata, key, value) }, length);
+            }
+
+            return Task.FromResult((long)changed.Count);
+        }
+        finally
+        {
+            _lock.ExitWriteLock();
+        }
+    }
+
+    /// <summary>
+    /// Replaces the metadata of the chunks under the given internal ids, skipping an id no longer
+    /// indexed.
+    /// </summary>
+    /// <remarks>
+    /// Internal, for <c>SqliteBm25Index</c>: it decides which rows change inside its own
+    /// transaction, then brings this copy in line with what it committed.
+    /// </remarks>
+    internal void ReplaceMetadata(IReadOnlyList<(int DocId, IDictionary<string, MetadataValue> Metadata)> changes)
+    {
+        _lock.EnterWriteLock();
+        try
+        {
+            foreach (var (docId, metadata) in changes)
+            {
+                if (_docs.TryGetValue(docId, out var entry))
+                    _docs[docId] = (entry.chunk with { Metadata = metadata }, entry.length);
+            }
+        }
+        finally
+        {
+            _lock.ExitWriteLock();
+        }
+    }
+
+    /// <summary>
+    /// Whether setting <paramref name="key"/> to <paramref name="value"/> changes
+    /// <paramref name="chunk"/>: it matches the filter and lacks the key, or, with
+    /// <paramref name="overwrite"/>, holds a different value. The semantics
+    /// <see cref="IChunkMetadataWritable"/> states, shared with <c>SqliteBm25Index</c>.
+    /// </summary>
+    internal static bool WouldChange(
+        TextChunk chunk,
+        string key,
+        MetadataValue value,
+        IDictionary<string, MetadataValue>? filter,
+        bool overwrite) =>
+        (!chunk.Metadata.TryGetValue(key, out var existing) || (overwrite && existing != value))
+        && MetadataFilterMatcher.Matches(chunk, filter);
+
+    /// <summary>Returns a copy of <paramref name="metadata"/> with <paramref name="key"/> set.</summary>
+    internal static Dictionary<string, MetadataValue> WithEntry(
+        IDictionary<string, MetadataValue> metadata, string key, MetadataValue value) =>
+        new(metadata, StringComparer.Ordinal) { [key] = value };
 
     public Task ClearAsync(CancellationToken cancellationToken = default)
     {
