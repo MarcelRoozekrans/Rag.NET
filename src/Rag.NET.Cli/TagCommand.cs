@@ -1,11 +1,13 @@
 using Rag.NET.Abstractions;
 using Rag.NET.Models;
+using Rag.NET.Storage;
 
 namespace Rag.NET.Cli;
 
 /// <summary>
 /// Runs the <c>tag</c> command: sets <c>allowed_roles</c> or <c>trust_level</c> on stored chunks
-/// in place, through the store's <see cref="IChunkMetadataWritable"/> capability.
+/// in place, through <see cref="ChunkMetadataTagger"/>, which writes the vector store's and the
+/// keyword index's copy together.
 /// </summary>
 /// <remarks>
 /// It exists to prepare a corpus for deny-by-default: a chunk without <c>allowed_roles</c> is
@@ -70,23 +72,32 @@ internal static class TagCommand
 
     /// <summary>
     /// Counts, or with <see cref="Request.DryRun"/> off sets, the chunks <paramref name="request"/>
-    /// selects.
+    /// selects in <paramref name="store"/> alone.
     /// </summary>
     /// <exception cref="InvalidOperationException">
     /// The store cannot set metadata; the message names the store and the capability.
     /// </exception>
-    public static async Task<Outcome> RunAsync(IVectorStore store, Request request, CancellationToken cancellationToken)
+    public static Task<Outcome> RunAsync(IVectorStore store, Request request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(store);
-        ArgumentNullException.ThrowIfNull(request);
+        return RunAsync(new ChunkMetadataTagger(store), request, cancellationToken);
+    }
 
-        if (store is not IChunkMetadataWritable { SupportsMetadataWrite: true } writable)
-        {
-            var storeType = store is IVectorStoreDecorator decorator ? decorator.InnerStoreType : store.GetType();
-            throw new InvalidOperationException(
-                $"The configured vector store, {storeType.Name}, cannot set chunk metadata in place: it " +
-                $"does not implement {nameof(IChunkMetadataWritable)}. Re-ingest with the metadata instead.");
-        }
+    /// <summary>
+    /// Counts, or with <see cref="Request.DryRun"/> off sets, the chunks <paramref name="request"/>
+    /// selects, through <paramref name="tagger"/>: in the vector store and the keyword index together.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="Outcome.Chunks"/> reports the vector store's count. The CLI configures no persisted
+    /// keyword index, so the index it tags is the process's own, empty one.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">
+    /// The store or the keyword index cannot set metadata; the message names it and the capability.
+    /// </exception>
+    public static async Task<Outcome> RunAsync(ChunkMetadataTagger tagger, Request request, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(tagger);
+        ArgumentNullException.ThrowIfNull(request);
 
         IDictionary<string, MetadataValue>? filter = null;
         if (request.Where.Count > 0)
@@ -96,13 +107,21 @@ internal static class TagCommand
                 filter[key] = value;
         }
 
-        var chunks = request.DryRun
-            ? await writable.CountChunksToSetAsync(request.Key, request.Value, filter, request.Overwrite, cancellationToken)
-                .ConfigureAwait(false)
-            : await writable.SetChunkMetadataAsync(request.Key, request.Value, filter, request.Overwrite, cancellationToken)
-                .ConfigureAwait(false);
+        ChunkMetadataTagResult result;
+        try
+        {
+            result = request.DryRun
+                ? await tagger.CountChunksToSetAsync(request.Key, request.Value, filter, request.Overwrite, cancellationToken)
+                    .ConfigureAwait(false)
+                : await tagger.SetChunkMetadataAsync(request.Key, request.Value, filter, request.Overwrite, cancellationToken)
+                    .ConfigureAwait(false);
+        }
+        catch (NotSupportedException ex)
+        {
+            throw new InvalidOperationException($"{ex.Message} Re-ingest with the metadata instead.", ex);
+        }
 
-        return new Outcome(request.Key, request.Value, request.Where, request.Overwrite, request.DryRun, chunks);
+        return new Outcome(request.Key, request.Value, request.Where, request.Overwrite, request.DryRun, result.StoreChunks);
     }
 
     private static bool TrySplit(string token, out string key, out string value)

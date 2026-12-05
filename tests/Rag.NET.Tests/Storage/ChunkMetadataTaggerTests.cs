@@ -1,0 +1,254 @@
+using Microsoft.Extensions.DependencyInjection;
+using Rag.NET.Abstractions;
+using Rag.NET.DependencyInjection;
+using Rag.NET.Models;
+using Rag.NET.Models.Options;
+using Rag.NET.Search;
+using Rag.NET.Storage;
+using Xunit;
+
+namespace Rag.NET.Tests.Storage;
+
+/// <summary>
+/// Covers <see cref="ChunkMetadataTagger"/> (#1166): the vector store and the keyword index each
+/// keep a copy of a chunk's metadata, and tagging one without the other leaves keyword hits
+/// untagged.
+/// </summary>
+public sealed class ChunkMetadataTaggerTests
+{
+    private static async Task<InMemoryVectorStore> StoreAsync(CancellationToken ct)
+    {
+        var store = new InMemoryVectorStore();
+        await store.StoreAsync(
+        [
+            Embedded(Chunk("a", 0, ("provider_id", "wiki"))),
+            Embedded(Chunk("a", 1, ("provider_id", "wiki"), ("allowed_roles", "sales"))),
+            Embedded(Chunk("b", 0, ("provider_id", "mail"))),
+        ], ct);
+        return store;
+    }
+
+    private static InMemoryBm25Index Index()
+    {
+        var index = new InMemoryBm25Index();
+        index.Add(Chunk("a", 0, ("provider_id", "wiki")));
+        index.Add(Chunk("a", 1, ("provider_id", "wiki"), ("allowed_roles", "sales")));
+        index.Add(Chunk("b", 0, ("provider_id", "mail")));
+        return index;
+    }
+
+    private static TextChunk Chunk(string docId, int index, params (string Key, string Value)[] metadata)
+    {
+        var dict = new Dictionary<string, MetadataValue>(StringComparer.Ordinal);
+        foreach (var (key, value) in metadata)
+            dict[key] = value;
+        return new TextChunk { Text = "policy text", DocumentId = new DocumentId(docId), ChunkIndex = index, Metadata = dict };
+    }
+
+    private static EmbeddedChunk Embedded(TextChunk chunk) => new() { Chunk = chunk, Embedding = new float[] { 1f, 0f } };
+
+    private static Dictionary<string, MetadataValue> Filter(string key, string value) =>
+        new(StringComparer.Ordinal) { [key] = value };
+
+    [Fact]
+    public async Task Set_TagsTheStoreAndTheIndexTogether_AndReturnsBothCounts()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var store = await StoreAsync(ct);
+        using var index = Index();
+        var tagger = new ChunkMetadataTagger(store, index);
+
+        var result = await tagger.SetChunkMetadataAsync("allowed_roles", "hr", Filter("provider_id", "wiki"), overwrite: false, ct);
+
+        Assert.Equal(new ChunkMetadataTagResult(1, 1), result);
+        Assert.Equal(1, await store.CountChunksMissingKeyAsync("allowed_roles", null, ct));
+        Assert.Equal(1, await index.CountChunksMissingKeyAsync("allowed_roles", null, ct));
+    }
+
+    [Fact]
+    public async Task Count_CountsBothCopies_AndChangesNothing()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var store = await StoreAsync(ct);
+        using var index = Index();
+        index.Add(Chunk("c", 0));
+        var tagger = new ChunkMetadataTagger(store, index);
+
+        var result = await tagger.CountChunksToSetAsync("allowed_roles", "hr", null, overwrite: true, ct);
+
+        Assert.Equal(new ChunkMetadataTagResult(3, 4), result);
+        Assert.Equal(2, await store.CountChunksMissingKeyAsync("allowed_roles", null, ct));
+        Assert.Equal(3, await index.CountChunksMissingKeyAsync("allowed_roles", null, ct));
+    }
+
+    [Fact]
+    public async Task Set_WhenTheIndexCannotWrite_ThrowsBeforeTaggingTheStore()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var store = await StoreAsync(ct);
+        using var index = new PlainIndex();
+        var tagger = new ChunkMetadataTagger(store, index);
+
+        var ex = await Assert.ThrowsAsync<NotSupportedException>(() =>
+            tagger.SetChunkMetadataAsync("allowed_roles", "hr", null, overwrite: false, ct));
+
+        Assert.Contains(nameof(PlainIndex), ex.Message, StringComparison.Ordinal);
+        Assert.Contains(nameof(IChunkMetadataWritable), ex.Message, StringComparison.Ordinal);
+        Assert.Equal(2, await store.CountChunksMissingKeyAsync("allowed_roles", null, ct));
+    }
+
+    [Fact]
+    public async Task Set_WhenTheStoreCannotWrite_ThrowsBeforeTaggingTheIndex()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var index = Index();
+        var tagger = new ChunkMetadataTagger(new PlainStore(), index);
+
+        var ex = await Assert.ThrowsAsync<NotSupportedException>(() =>
+            tagger.SetChunkMetadataAsync("allowed_roles", "hr", null, overwrite: false, ct));
+
+        Assert.Contains(nameof(PlainStore), ex.Message, StringComparison.Ordinal);
+        Assert.Contains(nameof(IChunkMetadataWritable), ex.Message, StringComparison.Ordinal);
+        Assert.Equal(2, await index.CountChunksMissingKeyAsync("allowed_roles", null, ct));
+    }
+
+    [Fact]
+    public async Task Count_WhenACopyCannotWrite_Throws()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var store = await StoreAsync(ct);
+        using var index = new PlainIndex();
+
+        await Assert.ThrowsAsync<NotSupportedException>(() =>
+            new ChunkMetadataTagger(store, index).CountChunksToSetAsync("allowed_roles", "hr", null, overwrite: false, ct));
+    }
+
+    [Fact]
+    public async Task Set_RepeatedAfterTheIndexWriteFailed_CompletesIt()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var store = await StoreAsync(ct);
+        using var index = new FailingOnceIndex();
+        index.Add(Chunk("a", 0, ("provider_id", "wiki")));
+        index.Add(Chunk("b", 0, ("provider_id", "mail")));
+        var tagger = new ChunkMetadataTagger(store, index);
+
+        await Assert.ThrowsAsync<IOException>(() =>
+            tagger.SetChunkMetadataAsync("allowed_roles", "hr", null, overwrite: false, ct));
+        var result = await tagger.SetChunkMetadataAsync("allowed_roles", "hr", null, overwrite: false, ct);
+
+        Assert.Equal(new ChunkMetadataTagResult(0, 2), result);
+        Assert.Equal(0, await store.CountChunksMissingKeyAsync("allowed_roles", null, ct));
+        Assert.Equal(0, await index.CountChunksMissingKeyAsync("allowed_roles", null, ct));
+    }
+
+    [Fact]
+    public async Task Set_WithNoIndex_TagsTheStoreAlone()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var store = await StoreAsync(ct);
+
+        var result = await new ChunkMetadataTagger(store).SetChunkMetadataAsync("allowed_roles", "hr", null, overwrite: false, ct);
+
+        Assert.Equal(new ChunkMetadataTagResult(2, null), result);
+        Assert.Equal(0, await store.CountChunksMissingKeyAsync("allowed_roles", null, ct));
+    }
+
+    [Fact]
+    public async Task AddRagNet_RegistersATaggerOverTheRegisteredStoreAndIndex()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var store = await StoreAsync(ct);
+        var services = new ServiceCollection();
+        services.AddSingleton<IVectorStore>(store);
+        services.AddRagNet();
+        await using var provider = services.BuildServiceProvider();
+        var index = provider.GetRequiredService<IBm25Index>();
+        index.Add(Chunk("a", 0));
+
+        var result = await provider.GetRequiredService<ChunkMetadataTagger>()
+            .SetChunkMetadataAsync("allowed_roles", "hr", null, overwrite: false, ct);
+
+        Assert.Equal(new ChunkMetadataTagResult(2, 1), result);
+        Assert.Equal(0, await ((IChunkMetadataCountable)index).CountChunksMissingKeyAsync("allowed_roles", null, ct));
+    }
+
+    private sealed class FailingOnceIndex : IBm25Index, IChunkMetadataWritable, IChunkMetadataCountable
+    {
+        private readonly InMemoryBm25Index _inner = new();
+        private bool _failed;
+
+        public int Add(TextChunk chunk) => _inner.Add(chunk);
+
+        public void Remove(string documentId) => _inner.Remove(documentId);
+
+        public IReadOnlyList<(TextChunk chunk, double score)> Search(
+            string query, int topK, IDictionary<string, MetadataValue>? metadataFilter = null) =>
+            _inner.Search(query, topK, metadataFilter);
+
+        public Task ClearAsync(CancellationToken cancellationToken = default) => _inner.ClearAsync(cancellationToken);
+
+        public Task InitializeAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+        public Task<long> CountChunksMissingKeyAsync(
+            string key, IDictionary<string, MetadataValue>? filter, CancellationToken cancellationToken = default) =>
+            _inner.CountChunksMissingKeyAsync(key, filter, cancellationToken);
+
+        public Task<long> CountChunksToSetAsync(
+            string key, MetadataValue value, IDictionary<string, MetadataValue>? filter, bool overwrite,
+            CancellationToken cancellationToken = default) =>
+            _inner.CountChunksToSetAsync(key, value, filter, overwrite, cancellationToken);
+
+        public Task<long> SetChunkMetadataAsync(
+            string key, MetadataValue value, IDictionary<string, MetadataValue>? filter, bool overwrite,
+            CancellationToken cancellationToken = default)
+        {
+            if (!_failed)
+            {
+                _failed = true;
+                throw new IOException("disk full");
+            }
+
+            return _inner.SetChunkMetadataAsync(key, value, filter, overwrite, cancellationToken);
+        }
+
+        public void Dispose() => _inner.Dispose();
+
+        public ValueTask DisposeAsync() => _inner.DisposeAsync();
+    }
+
+    private sealed class PlainIndex : IBm25Index
+    {
+        public int Add(TextChunk chunk) => 0;
+
+        public void Remove(string documentId)
+        {
+        }
+
+        public IReadOnlyList<(TextChunk chunk, double score)> Search(
+            string query, int topK, IDictionary<string, MetadataValue>? metadataFilter = null) => [];
+
+        public Task ClearAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+        public Task InitializeAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+        public void Dispose()
+        {
+        }
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    private sealed class PlainStore : IVectorStore
+    {
+        public Task StoreAsync(IReadOnlyList<EmbeddedChunk> chunks, CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+
+        public Task<IReadOnlyList<SearchResult>> SearchAsync(
+            ReadOnlyMemory<float> queryEmbedding, SearchOptions options, CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<SearchResult>>([]);
+
+        public Task DeleteByDocumentIdAsync(string documentId, CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+    }
+}

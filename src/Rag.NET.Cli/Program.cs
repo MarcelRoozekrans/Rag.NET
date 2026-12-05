@@ -13,6 +13,7 @@ using Microsoft.Extensions.Logging;
 using Rag.NET.Abstractions;
 using Rag.NET.Cli;
 using Rag.NET.Hosting.DependencyInjection;
+using Rag.NET.Storage;
 
 var parsed = CliArguments.Parse(args);
 
@@ -111,7 +112,7 @@ static async Task<int> RunAsync(
     {
         if (tagRequest is not null)
         {
-            return await RunTagAsync(host.Services.GetRequiredService<IVectorStore>(), tagRequest, cancellationToken)
+            return await RunTagAsync(host.Services.GetRequiredService<ChunkMetadataTagger>(), tagRequest, cancellationToken)
                 .ConfigureAwait(false);
         }
 
@@ -148,9 +149,9 @@ static async Task<int> RunQueryAsync(
 }
 
 static async Task<int> RunTagAsync(
-    IVectorStore store, TagCommand.Request request, CancellationToken cancellationToken)
+    ChunkMetadataTagger tagger, TagCommand.Request request, CancellationToken cancellationToken)
 {
-    var result = await TagCommand.RunAsync(store, request, cancellationToken).ConfigureAwait(false);
+    var result = await TagCommand.RunAsync(tagger, request, cancellationToken).ConfigureAwait(false);
     CliOutput.WriteJson(Console.Out, result);
     return 0;
 }
