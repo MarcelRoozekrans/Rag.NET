@@ -1,17 +1,22 @@
-**Last updated:** 2026-12-05. **Next:** build **#1166** on branch `feat/bm25-metadata-write`,
-which holds the approved design record `docs/plans/2026-12-05-bm25-metadata-write-design.md`.
-Follow its build order, test-first, and open one PR that closes #1166 and includes the record.
-Release PR **#1171**, 3.4.0, carries #1170 and #1173 and waits for the operator. Also open:
-**#888**, additive; **#1128** when the simulator stalls again; and check that the next scheduled
-nightly is green.
+**Last updated:** 2026-12-05. **Next:** #1166 is done. 3.4.0 was released on 2026-12-05. Release PR
+**#1177**, 3.5.0, carries #1176 and waits for the operator. Open: **#888**, additive; **#1128**
+when the simulator stalls again; and check that the next scheduled nightly is green.
 
-**#1166, designed** on 2026-12-05; the operator chose every recommended option, and wants it
-non-breaking because breaking changes wait for 4.0. `SqliteBm25Index` and `InMemoryBm25Index`
-implement the existing `IChunkMetadataWritable` and `IChunkMetadataCountable`, no new interface.
-A new public `ChunkMetadataTagger`, registered by `AddRagNet`, writes the vector store and the BM25
-index together, checks both are writable before writing either, and `ragnet tag` moves onto it.
-`UntaggedChunkStartupCheck` logs a second entry for a registered countable index. `AddRagNet`
-always registers an index, the in-memory one by default, so an empty index logs the "none" entry.
+**#1176, merged** as 45daf6d4 on 2026-12-05, closes #1166. Both BM25 indexes implement
+`IChunkMetadataWritable`, `IChunkMetadataCountable` and a new optional `IChunkMetadataSyncable`:
+the per-chunk read and write of one key, with null meaning remove. A public `ChunkMetadataTagger`,
+registered by `AddRagNet`, treats the vector store as the source of truth. It writes the store with
+the interface's semantics, then sets the index's value of every chunk it holds to the store's value.
+The filter selects only the store write. It reads the store through `IChunkLookup` and requires the
+new default member `IChunkLookup.SupportsLookupOfEveryChunk`. That member is false on an
+`IVectorStoreDecorator` that does not override it, all-members on `FederatedVectorStore` and
+forwarded by `ResilientVectorStore`. `InMemoryVectorStore.GetChunksAsync` now also returns
+sparse-only chunks. `ragnet tag` runs through the tagger, and `UntaggedChunkStartupCheck` logs a
+second entry per key for a countable index, event ids 1068006 to 1068009. The design record
+`docs/plans/2026-12-05-bm25-metadata-write-design.md` carries the amendments. The operator chose
+store-as-truth over documenting the gap, and the public member over filing it. Five CodeRabbit
+rounds with ten findings, all fixed test-first; the operator authorised the fifth round and the
+branch update after it. CodeRabbit rate-limited every round for 28 to 45 minutes.
 
 **#1173, merged** as e99c5ad4 on 2026-12-05, closes #1162. Weaviate, Chroma, Redis and Pinecone
 implement `IChunkMetadataCountable` by a paged scan through `src/Shared/ChunkMetadataScan.cs`:
