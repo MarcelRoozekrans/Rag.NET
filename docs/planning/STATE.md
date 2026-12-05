@@ -1,9 +1,41 @@
-**Last updated:** 2026-12-04. **Next:** the operator picks the next item. Candidates: **#1162**,
-the count on the six other stores, which now also holds Qdrant's `IChunkMetadataWritable`;
-**#1166**, the same write on both BM25 indexes, which needs a design choice between the same
-interface and a sibling capability; **#888**, additive. Release PR **#1165**, 3.3.0, now carries
-#1163 and #1167 and waits for the operator. Also open: **#1128** when the simulator stalls again,
-and check that the next scheduled nightly is green.
+**Last updated:** 2026-12-05. **Next:** the second half of **#1162**: `IChunkMetadataCountable`
+on Weaviate, Chroma, Redis and Pinecone by a paged scan, on a new branch from main. Release PR
+**#1171**, 3.4.0, carries #1170 and waits for the operator. Also open: **#1166**, the BM25 write,
+which needs a design choice; **#888**, additive; **#1128** when the simulator stalls again; and
+check that the next scheduled nightly is green.
+
+**#1170, merged** as e2345c1c on 2026-12-05: the first half of #1162, which stays open. Design
+record `docs/plans/2026-12-04-store-metadata-counts-design.md`; the operator chose every
+recommended option: a paged scan for the four stores without a native predicate, two PRs, and
+Qdrant's write setting both metadata copies. Qdrant implements `IChunkMetadataCountable` and
+`IChunkMetadataWritable`, so `ragnet tag` works on it; Azure AI Search implements the count with
+`$count` and `not metadata_entries/any(...)`. The Qdrant write scrolls a page, then sets the
+serialized `metadata` and `meta_<key>` per point with a selector on the id and the exact
+`metadata` it read, so a concurrent store or write is never overwritten; skipped points retry, up
+to five passes, then it throws. It counts each applied point once, by id, and uses strong write
+ordering. `MetaFieldPath` quotes keys with characters other than letters, digits, `_` and `-`, since
+Qdrant reads a dot as nesting, and rejects a double quote or a backslash; this also fixed search
+filters on dotted keys. Three internal test hooks on `QdrantVectorStore` open the concurrency
+windows. Five rounds, the fifth approved by the operator: eleven CodeRabbit findings, ten fixed
+test-first, one declined: strict-mode collections, since the store creates no payload indexes at
+all. Locally the Azure AI Search simulator runs only with `DOTNET_hostBuilder__reloadConfigOnChange`
+false in the container, a change made for one run and not committed.
+
+**Next step, the second PR.** Decision 2 of the design record: each of the four pages through
+every chunk's serialized metadata and counts with `MetadataFilterMatcher.Matches`, through a
+shared scan helper. Weaviate with a cursor, Chroma with `get` and offset, Redis with `SCAN` over its
+key prefix, Pinecone with `list` plus `fetch`. A missing collection counts zero and is not created.
+Mirror `PgVectorMetadataCountTests` per store in the Docker tier; then list them in
+`docs/guide/extending.md` and `docs/guide/security.md`, and close #1162 from that PR.
+
+**3.3.0 was merged by a routine, not the operator.** The homelab "GitHub maintenance" scheduled
+task merged release PR #1165 on 2026-12-05 at 03:21 UTC; its release run succeeded. Before writing
+that a release PR waits for the operator, check `gh release list`.
+
+**Agents VM memory.** On 2026-12-05 about 23 idle homelab sessions each held a `voska/hass-mcp`
+container, leaving 2.5 GB free, below the test guard's 4 GB. The operator chose one shared HTTP
+hass-mcp server, a change in the docker project, not here. Until it lands, a full Docker-tier
+suite may not start locally; run the changed test classes and leave the rest to CI.
 
 **#1167, merged** as a41b69dd on 2026-12-04, closes #1071. Design record
 `docs/plans/2026-12-04-bulk-tagging-design.md`; the operator chose every recommended option.
