@@ -86,7 +86,7 @@ itself failed.
 `tag` prepares a stored corpus for deny-by-default. It sets only `allowed_roles` or
 `trust_level`; `--where key=value` selects chunks by exact metadata, by default only chunks without
 the key change, `--overwrite` replaces a different value, and `--dry-run` only counts. It needs a
-store that can set metadata in place, which `PgVector` and `InMemory` can and `Qdrant` cannot yet,
+store that can set metadata in place, which all three, `InMemory`, `Qdrant` and `PgVector`, can,
 and it tags the vector store only, not a BM25 keyword index. It exits `1` on a usage error or a
 store without the capability.
 

@@ -262,8 +262,10 @@ inner store can do, and `FederatedVectorStore` reports whether *every* member ca
 leaves one out would understate the count. Both throw `NotSupportedException` from the count when
 the capability is missing.
 
-**Currently implemented by:** `InMemoryVectorStore` and `PgVectorStore`, and forwarded by
-`ResilientVectorStore` and `FederatedVectorStore` (#1068).
+**Currently implemented by:** `InMemoryVectorStore`, `PgVectorStore`, `QdrantVectorStore` (#1162)
+and `AzureAISearchVectorStore` (#1162), and forwarded by `ResilientVectorStore` and
+`FederatedVectorStore` (#1068). Qdrant counts with `IsEmpty` on the key's `meta_*` payload copy;
+Azure AI Search with `$count` and `not metadata_entries/any(...)`.
 
 ### Optional: `IChunkMetadataWritable`
 
@@ -302,8 +304,12 @@ from both rather than creating it.
 inner store can do and runs the write through its pipeline, and `FederatedVectorStore` supports it
 only when every member does, checking all of them before it writes to any.
 
-**Currently implemented by:** `InMemoryVectorStore` and `PgVectorStore`, and forwarded by
-`ResilientVectorStore` and `FederatedVectorStore` (#1071).
+**Currently implemented by:** `InMemoryVectorStore`, `PgVectorStore` and `QdrantVectorStore`
+(#1162), and forwarded by `ResilientVectorStore` and `FederatedVectorStore` (#1071). Qdrant keeps
+each chunk's metadata twice, serialized and as typed `meta_*` payload fields for filtering, so its
+write scrolls the selected points and sets both copies on each one. Each update applies only while
+the point's serialized metadata is still what the write read, so a concurrent store or write is
+never overwritten with stale metadata; a point skipped that way is retried.
 
 Pinecone and Chroma are like Redis: their record ids are derived (`documentId:chunkIndex`), so the
 lookup is a fetch by id with no query and no filter. Chroma needed a `/get` endpoint added to its
