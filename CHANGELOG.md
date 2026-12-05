@@ -1,5 +1,13 @@
 # Changelog
 
+## [3.3.0](https://github.com/MarcelRoozekrans/Rag.NET/compare/v3.2.0...v3.3.0) (2026-12-05)
+
+
+### Features
+
+* **cli:** tag stored chunks in place for deny-by-default ([a41b69d](https://github.com/MarcelRoozekrans/Rag.NET/commit/a41b69ddba5dbd72aff77fb4963027edbfdf7fdd)), closes [#1071](https://github.com/MarcelRoozekrans/Rag.NET/issues/1071)
+* **security:** opt-in deny-by-default for untagged chunks, with a startup count ([c1ca14b](https://github.com/MarcelRoozekrans/Rag.NET/commit/c1ca14b3cb7a29b19db01d27578b160dc1ab4010))
+
 ## [3.2.0](https://github.com/MarcelRoozekrans/Rag.NET/compare/v3.1.1...v3.2.0) (2026-12-04)
 
 
