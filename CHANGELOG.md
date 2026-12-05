@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.5.0](https://github.com/MarcelRoozekrans/Rag.NET/compare/v3.4.0...v3.5.0) (2026-12-05)
+
+
+### Features
+
+* **storage:** tag the BM25 keyword index with the vector store ([#1176](https://github.com/MarcelRoozekrans/Rag.NET/issues/1176)) ([45daf6d](https://github.com/MarcelRoozekrans/Rag.NET/commit/45daf6d4c7f1d9d4603300bd1c42850df3af6f21)), closes [#1166](https://github.com/MarcelRoozekrans/Rag.NET/issues/1166)
+
 ## [3.4.0](https://github.com/MarcelRoozekrans/Rag.NET/compare/v3.3.0...v3.4.0) (2026-12-05)
 
 
