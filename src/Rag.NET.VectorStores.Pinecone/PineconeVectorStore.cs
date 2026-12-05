@@ -57,6 +57,12 @@ public class PineconeVectorStore
     /// </summary>
     private const uint ListPageSize = 100;
 
+    /// <summary>
+    /// Ids per <c>fetch</c>: 20 records of a 20,000-dimension vector, Pinecone's maximum, and
+    /// 40 KB of metadata each come to about 2.4 MB, under gRPC's 4 MiB receive limit.
+    /// </summary>
+    private const int DefaultFetchBatchSize = 20;
+
     private static readonly TimeSpan ReadyPollInterval = TimeSpan.FromMilliseconds(500);
 
     private readonly VectorStoreInitialisationGate _initGate = new();
@@ -71,6 +77,13 @@ public class PineconeVectorStore
     /// count reads past the first page with a handful of chunks.
     /// </summary>
     internal uint ScanPageSize { get; set; } = ListPageSize;
+
+    /// <summary>
+    /// Ids per <c>fetch</c>. A fetch returns each record's vector and metadata, up to about 40 KB of
+    /// metadata alone, and gRPC's default receive limit is 4 MiB, so 100 large records in one
+    /// response would fail. Internal so the container tests can make a page span several fetches.
+    /// </summary>
+    internal int FetchBatchSize { get; set; } = DefaultFetchBatchSize;
 
     public PineconeVectorStore(PineconeOptions options)
     {
@@ -484,10 +497,13 @@ public class PineconeVectorStore
         var text = metadata.TryGetValue("text", out var textValue) && textValue?.IsT0 == true
             ? textValue.AsT0
             : string.Empty;
+        // document_id stays: the pipeline writes it into every chunk's metadata, and the stored
+        // value is the chunk's own document id, so dropping it would hide it from metadata filters
+        // that the other stores honour. chunk_index and text are the store's own fields.
         var chunkMetadata = new Dictionary<string, RagMetadataValue>(StringComparer.Ordinal);
         foreach (var kvp in metadata)
         {
-            if (kvp.Key is "document_id" or "chunk_index" or "text")
+            if (kvp.Key is "chunk_index" or "text")
                 continue;
             if (kvp.Value is { } value)
                 chunkMetadata[kvp.Key] = FromPineconeValue(value);
@@ -548,18 +564,38 @@ public class PineconeVectorStore
             ids.Add(RecordId(keys[i].DocumentId, keys[i].ChunkIndex));
 
         var index = await GetIndexAsync(cancellationToken).ConfigureAwait(false);
-        var response = await index.FetchAsync(
-            new FetchRequest { Ids = ids, Namespace = _options.Namespace },
-            cancellationToken: cancellationToken).ConfigureAwait(false);
-
-        if (response.Vectors is not { Count: > 0 } vectors)
-            return [];
-
-        var chunks = new List<TextChunk>(vectors.Count);
-        foreach (var kvp in vectors)
-            chunks.Add(BuildChunk(kvp.Value.Metadata, kvp.Key));
+        var chunks = new List<TextChunk>(keys.Count);
+        await foreach (var chunk in FetchChunksAsync(index, ids, cancellationToken).ConfigureAwait(false))
+            chunks.Add(chunk);
 
         return chunks;
+    }
+
+    /// <summary>
+    /// Fetches the records for <paramref name="ids"/> in batches of <see cref="FetchBatchSize"/>, so
+    /// no single response passes gRPC's receive limit. Ids with no record are absent.
+    /// </summary>
+    /// <param name="index">The data-plane client.</param>
+    /// <param name="ids">The record ids.</param>
+    /// <param name="cancellationToken">Cancels the fetches.</param>
+    /// <returns>The chunks that exist.</returns>
+    private async IAsyncEnumerable<TextChunk> FetchChunksAsync(
+        IndexClient index,
+        List<string> ids,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        for (var offset = 0; offset < ids.Count; offset += FetchBatchSize)
+        {
+            var count = Math.Min(FetchBatchSize, ids.Count - offset);
+            var response = await index.FetchAsync(
+                new FetchRequest { Ids = ids.GetRange(offset, count), Namespace = _options.Namespace },
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+            if (response.Vectors is not { Count: > 0 } vectors)
+                continue;
+
+            foreach (var kvp in vectors)
+                yield return BuildChunk(kvp.Value.Metadata, kvp.Key);
+        }
     }
 
     /// <inheritdoc />
@@ -617,17 +653,8 @@ public class PineconeVectorStore
                     ids.Add(id);
             }
 
-            if (ids.Count > 0)
-            {
-                var response = await index.FetchAsync(
-                    new FetchRequest { Ids = ids, Namespace = _options.Namespace },
-                    cancellationToken: cancellationToken).ConfigureAwait(false);
-                if (response.Vectors is { Count: > 0 } vectors)
-                {
-                    foreach (var kvp in vectors)
-                        yield return BuildChunk(kvp.Value.Metadata, kvp.Key);
-                }
-            }
+            await foreach (var chunk in FetchChunksAsync(index, ids, cancellationToken).ConfigureAwait(false))
+                yield return chunk;
 
             paginationToken = page.Pagination?.Next;
         }

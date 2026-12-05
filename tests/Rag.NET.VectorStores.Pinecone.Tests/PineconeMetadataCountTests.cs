@@ -110,12 +110,37 @@ public class PineconeMetadataCountTests : IAsyncLifetime
         Assert.Equal(0L, await store.CountChunksMissingKeyAsync("allowed_roles", stringFilter, ct));
     }
 
+    /// <summary>
+    /// The pipeline writes <c>document_id</c> into every chunk's metadata, so a count filtered on it
+    /// must see it, and so must a lookup.
+    /// </summary>
+    [Fact]
+    public async Task CountChunksMissingKey_SeesTheDocumentIdMetadataEntry()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var store = CreateStore();
+        await store.StoreAsync(
+        [
+            Chunk("a", 0, ("document_id", "a")),
+            Chunk("a", 1, ("document_id", "a"), ("allowed_roles", "hr")),
+            Chunk("b", 0, ("document_id", "b")),
+        ], ct);
+
+        var filter = new Dictionary<string, MetadataValue>(StringComparer.Ordinal) { ["document_id"] = "a" };
+
+        Assert.Equal(1L, await store.CountChunksMissingKeyAsync("allowed_roles", filter, ct));
+        Assert.Equal(0L, await store.CountChunksMissingKeyAsync("document_id", null, ct));
+        var found = Assert.Single(await store.GetChunksAsync([new ChunkKey("a", 0)], ct));
+        Assert.Equal((MetadataValue)"a", found.Metadata["document_id"]);
+    }
+
     [Fact]
     public async Task CountChunksMissingKey_ReadsEveryPage()
     {
         var ct = TestContext.Current.CancellationToken;
         using var store = CreateStore();
-        store.ScanPageSize = 2;
+        store.ScanPageSize = 4;
+        store.FetchBatchSize = 3;
         await store.StoreAsync([Chunk("a", 0), Chunk("a", 1), Chunk("a", 2), Chunk("a", 3), Chunk("a", 4)], ct);
 
         Assert.Equal(5L, await store.CountChunksMissingKeyAsync("allowed_roles", null, ct));

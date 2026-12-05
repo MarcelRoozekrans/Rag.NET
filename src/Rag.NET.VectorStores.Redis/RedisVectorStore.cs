@@ -338,13 +338,26 @@ public sealed class RedisVectorStore
             _ = await Database.FT().InfoAsync(collectionName).ConfigureAwait(false);
             return true;
         }
-        catch (RedisServerException)
+        catch (RedisServerException exception) when (IsUnknownIndex(exception))
         {
             // "Unknown index name" is how RediSearch reports absence; there is no probe that
-            // answers without throwing.
+            // answers without throwing. Any other server error, such as an ACL that denies
+            // FT.INFO, propagates: reading it as absent would let the metadata count report zero
+            // without counting.
             return false;
         }
     }
+
+    /// <summary>Whether a server error is RediSearch reporting that the index does not exist.</summary>
+    /// <param name="exception">The error.</param>
+    /// <returns><see langword="true"/> for an unknown index.</returns>
+    /// <remarks>
+    /// RediSearch has said "Unknown index name" and, in newer versions, "no such index"; both are
+    /// matched, ignoring case.
+    /// </remarks>
+    private static bool IsUnknownIndex(RedisServerException exception) =>
+        exception.Message.Contains("unknown index name", StringComparison.OrdinalIgnoreCase)
+        || exception.Message.Contains("no such index", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The key prefix an index owns.</summary>
     /// <param name="collectionName">The index.</param>

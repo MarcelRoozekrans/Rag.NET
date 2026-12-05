@@ -88,6 +88,30 @@ public class ChromaMetadataCountTests
         Assert.Equal(0L, await store.CountChunksMissingKeyAsync("allowed_roles", stringFilter, ct));
     }
 
+    /// <summary>
+    /// The pipeline writes <c>document_id</c> into every chunk's metadata, so a count filtered on it
+    /// must see it, and so must a lookup.
+    /// </summary>
+    [Fact]
+    public async Task CountChunksMissingKey_SeesTheDocumentIdMetadataEntry()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var store = CreateStore(UniqueClassName());
+        await store.StoreAsync(
+        [
+            Chunk("a", 0, ("document_id", "a")),
+            Chunk("a", 1, ("document_id", "a"), ("allowed_roles", "hr")),
+            Chunk("b", 0, ("document_id", "b")),
+        ], ct);
+
+        var filter = new Dictionary<string, MetadataValue>(StringComparer.Ordinal) { ["document_id"] = "a" };
+
+        Assert.Equal(1L, await store.CountChunksMissingKeyAsync("allowed_roles", filter, ct));
+        Assert.Equal(0L, await store.CountChunksMissingKeyAsync("document_id", null, ct));
+        var found = Assert.Single(await store.GetChunksAsync([new ChunkKey("a", 0)], ct));
+        Assert.Equal((MetadataValue)"a", found.Metadata["document_id"]);
+    }
+
     [Fact]
     public async Task CountChunksMissingKey_ReadsEveryPage()
     {

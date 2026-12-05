@@ -482,10 +482,13 @@ public sealed class ChromaVectorStore
                 $"Chroma record '{recordId}' is missing its document_id/chunk_index metadata.");
         }
 
+        // document_id stays: the pipeline writes it into every chunk's metadata, and the stored
+        // value is the chunk's own document id, so dropping it would hide it from metadata filters
+        // that the other stores honour. chunk_index is the store's own field and is not metadata.
         var chunkMetadata = new Dictionary<string, MetadataValue>(StringComparer.Ordinal);
         foreach (var kvp in metadata)
         {
-            if (kvp.Key is "document_id" or "chunk_index")
+            if (kvp.Key is "chunk_index")
                 continue;
             chunkMetadata[kvp.Key] = FromChromaValue(kvp.Value);
         }
@@ -623,9 +626,8 @@ public sealed class ChromaVectorStore
             for (var i = 0; i < ids.Count; i++)
                 yield return BuildChunk(ids[i], document: null, page.Metadatas?[i]);
 
-            if (ids.Count < ScanPageSize)
-                yield break;
-
+            // Only an empty page ends the scan: limit is an upper bound, so a short page is not
+            // proof that the collection has no more records.
             offset += ids.Count;
         }
     }

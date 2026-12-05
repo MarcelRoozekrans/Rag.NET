@@ -120,4 +120,23 @@ public sealed class RedisMetadataCountTests : IAsyncLifetime
         Assert.Equal(0L, await store.CountChunksMissingKeyAsync("allowed_roles", null, ct));
         Assert.False(await store.CollectionExistsAsync("absent-idx", ct));
     }
+
+    /// <summary>
+    /// Only an unknown index reads as absent. Any other server error from the probe, here an ACL
+    /// that denies <c>FT.INFO</c>, must surface, or the count would report zero without counting.
+    /// </summary>
+    [Fact]
+    public async Task CountChunksMissingKey_WhenTheProbeIsDenied_Throws()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var server = _connection.GetServer(_connection.GetEndPoints()[0]);
+        await server.ExecuteAsync("ACL", "SETUSER", "limited", "on", ">pw", "~*", "+@all", "-ft.info");
+        var options = ConfigurationOptions.Parse(_container.GetConnectionString());
+        options.User = "limited";
+        options.Password = "pw";
+        await using var limited = await ConnectionMultiplexer.ConnectAsync(options);
+        using var store = new RedisVectorStore(limited, "count-idx", Dimensions);
+
+        await Assert.ThrowsAsync<RedisServerException>(() => store.CountChunksMissingKeyAsync("allowed_roles", null, ct));
+    }
 }

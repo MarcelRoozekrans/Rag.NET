@@ -585,7 +585,9 @@ public sealed class WeaviateVectorStore
                 yield return ReadChunk(hit);
             }
 
-            if (read < ScanPageSize)
+            // Only an empty page ends the scan: limit is an upper bound, so a short page is not
+            // proof that the class has no more objects.
+            if (read == 0)
                 yield break;
         }
     }
