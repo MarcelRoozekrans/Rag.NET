@@ -21,9 +21,11 @@ public class UntaggedChunkStartupCheckTests
 {
     private readonly CapturingLoggerProvider _logs = new();
 
-    private ServiceProvider Build(IVectorStore store, Action<IRagBuilder> configure)
+    private ServiceProvider Build(
+        IVectorStore store, Action<IRagBuilder> configure, Action<IServiceCollection>? before = null)
     {
         var services = new ServiceCollection();
+        before?.Invoke(services);
         services.AddLogging(b => b.AddProvider(_logs).SetMinimumLevel(LogLevel.Trace));
         services.AddSingleton(Substitute.For<IChatClient>());
         services.AddSingleton(Substitute.For<IEmbeddingGenerator<string, Embedding<float>>>());
@@ -74,6 +76,25 @@ public class UntaggedChunkStartupCheckTests
         _logs.Entries.Where(e => e.Category.EndsWith("UntaggedChunkStartupCheck", StringComparison.Ordinal))
             .Select(e => (e.Level, e.Message)).ToList();
 
+    // AddRagNet always registers a keyword index, which the check counts too (#1166); these are the
+    // vector store's entries alone.
+    private IReadOnlyList<(LogLevel Level, string Message)> StoreLogs() =>
+        CheckLogs().Where(e => !IsIndexEntry(e)).ToList();
+
+    private IReadOnlyList<(LogLevel Level, string Message)> IndexLogs() =>
+        CheckLogs().Where(IsIndexEntry).ToList();
+
+    private static bool IsIndexEntry((LogLevel Level, string Message) entry) =>
+        entry.Message.Contains("keyword index", StringComparison.Ordinal);
+
+    private static TextChunk IndexChunk(int index, bool tagged)
+    {
+        var metadata = new Dictionary<string, MetadataValue>(StringComparer.Ordinal);
+        if (tagged)
+            metadata["allowed_roles"] = "hr";
+        return new TextChunk { Text = "t", DocumentId = new DocumentId("d"), ChunkIndex = index, Metadata = metadata };
+    }
+
     [Fact]
     public async Task UseRbac_WithDeny_WarnsWithTheCountOfChunksWithoutAllowedRoles()
     {
@@ -82,7 +103,7 @@ public class UntaggedChunkStartupCheckTests
 
         await RunChecksAsync(sp);
 
-        var entry = Assert.Single(CheckLogs());
+        var entry = Assert.Single(StoreLogs());
         Assert.Equal(LogLevel.Warning, entry.Level);
         Assert.Contains("2 stored chunks", entry.Message, StringComparison.Ordinal);
         Assert.Contains("'allowed_roles'", entry.Message, StringComparison.Ordinal);
@@ -98,7 +119,7 @@ public class UntaggedChunkStartupCheckTests
 
         await RunChecksAsync(sp);
 
-        var entry = Assert.Single(CheckLogs());
+        var entry = Assert.Single(StoreLogs());
         Assert.Equal(LogLevel.Warning, entry.Level);
         Assert.Contains("3 stored chunks", entry.Message, StringComparison.Ordinal);
         Assert.Contains("4.0", entry.Message, StringComparison.Ordinal);
@@ -124,7 +145,7 @@ public class UntaggedChunkStartupCheckTests
 
         await RunChecksAsync(sp);
 
-        var entry = Assert.Single(CheckLogs());
+        var entry = Assert.Single(StoreLogs());
         Assert.Equal(LogLevel.Warning, entry.Level);
         Assert.Contains("4 stored chunks", entry.Message, StringComparison.Ordinal);
         Assert.Contains("'trust_level'", entry.Message, StringComparison.Ordinal);
@@ -143,7 +164,7 @@ public class UntaggedChunkStartupCheckTests
         Assert.Single(sp.GetServices<IHostedService>(), IsStartupCheck);
         await RunChecksAsync(sp);
 
-        var logs = CheckLogs();
+        var logs = StoreLogs();
         Assert.Equal(2, logs.Count);
         Assert.Contains(logs, e => e.Message.Contains("'allowed_roles'", StringComparison.Ordinal));
         Assert.Contains(logs, e => e.Message.Contains("'trust_level'", StringComparison.Ordinal));
@@ -157,7 +178,7 @@ public class UntaggedChunkStartupCheckTests
 
         await RunChecksAsync(sp);
 
-        var entry = Assert.Single(CheckLogs());
+        var entry = Assert.Single(StoreLogs());
         Assert.Equal(LogLevel.Information, entry.Level);
     }
 
@@ -168,7 +189,7 @@ public class UntaggedChunkStartupCheckTests
 
         await RunChecksAsync(sp);
 
-        var entry = Assert.Single(CheckLogs());
+        var entry = Assert.Single(StoreLogs());
         Assert.Equal(LogLevel.Warning, entry.Level);
         Assert.Contains(nameof(PlainStore), entry.Message, StringComparison.Ordinal);
         Assert.Contains(nameof(IChunkMetadataCountable), entry.Message, StringComparison.Ordinal);
@@ -184,7 +205,7 @@ public class UntaggedChunkStartupCheckTests
 
         await RunChecksAsync(sp);
 
-        var entry = Assert.Single(CheckLogs());
+        var entry = Assert.Single(StoreLogs());
         Assert.Contains(nameof(PlainStore), entry.Message, StringComparison.Ordinal);
     }
 
@@ -200,7 +221,7 @@ public class UntaggedChunkStartupCheckTests
 
         await RunChecksAsync(sp);
 
-        var entry = Assert.Single(CheckLogs());
+        var entry = Assert.Single(StoreLogs());
         Assert.Equal(LogLevel.Warning, entry.Level);
         Assert.Contains("store is down", _logs.Entries.Single(e => e.Level == LogLevel.Warning).Exception?.Message, StringComparison.Ordinal);
     }
@@ -230,6 +251,104 @@ public class UntaggedChunkStartupCheckTests
         var execute = Assert.IsAssignableFrom<BackgroundService>(hosted).ExecuteTask!;
         Assert.True(execute.IsCompleted);
         Assert.Empty(CheckLogs());
+    }
+
+    [Fact]
+    public async Task RegisteredIndex_WithUntaggedChunks_LogsASecondEntryNamingTheIndex()
+    {
+        using var store = await StoreAsync(untagged: 0, tagged: 2);
+        await using var sp = Build(store, rag => rag.UseRbac(o => o.Untagged = UntaggedChunks.Deny));
+        var index = sp.GetRequiredService<IBm25Index>();
+        index.Add(IndexChunk(0, tagged: false));
+        index.Add(IndexChunk(1, tagged: false));
+        index.Add(IndexChunk(2, tagged: true));
+
+        await RunChecksAsync(sp);
+
+        Assert.Equal(LogLevel.Information, Assert.Single(StoreLogs()).Level);
+        var entry = Assert.Single(IndexLogs());
+        Assert.Equal(LogLevel.Warning, entry.Level);
+        Assert.Contains("2 chunks", entry.Message, StringComparison.Ordinal);
+        Assert.Contains("'allowed_roles'", entry.Message, StringComparison.Ordinal);
+        Assert.Contains("InMemoryBm25Index", entry.Message, StringComparison.Ordinal);
+        Assert.Contains("no caller", entry.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task RegisteredIndex_WithoutAChoice_WarnsThatVersionFourDeniesThem()
+    {
+        using var store = await StoreAsync(untagged: 0, tagged: 1);
+        await using var sp = Build(store, rag => rag.UseRbac());
+        sp.GetRequiredService<IBm25Index>().Add(IndexChunk(0, tagged: false));
+
+        await RunChecksAsync(sp);
+
+        var entry = Assert.Single(IndexLogs());
+        Assert.Equal(LogLevel.Warning, entry.Level);
+        Assert.Contains("1 chunks", entry.Message, StringComparison.Ordinal);
+        Assert.Contains("4.0", entry.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task EmptyIndex_LogsTheInformationalEntry()
+    {
+        using var store = await StoreAsync(untagged: 1, tagged: 0);
+        await using var sp = Build(store, rag => rag.UseRbac(o => o.Untagged = UntaggedChunks.Deny));
+
+        await RunChecksAsync(sp);
+
+        var entry = Assert.Single(IndexLogs());
+        Assert.Equal(LogLevel.Information, entry.Level);
+        Assert.Contains("InMemoryBm25Index", entry.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task BothGuards_LogOneIndexEntryPerKey()
+    {
+        using var store = await StoreAsync(untagged: 0, tagged: 1);
+        await using var sp = Build(store, rag => rag
+            .UseRbac(o => o.Untagged = UntaggedChunks.Deny)
+            .UseTrustLevelGuard(o => o.Untagged = UntaggedChunks.Deny));
+
+        await RunChecksAsync(sp);
+
+        var logs = IndexLogs();
+        Assert.Equal(2, logs.Count);
+        Assert.Contains(logs, e => e.Message.Contains("'allowed_roles'", StringComparison.Ordinal));
+        Assert.Contains(logs, e => e.Message.Contains("'trust_level'", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task IndexThatCannotCount_LogsNoIndexEntry()
+    {
+        using var store = await StoreAsync(untagged: 1, tagged: 0);
+        await using var sp = Build(store, rag => rag.UseRbac(o => o.Untagged = UntaggedChunks.Deny),
+            services => services.AddSingleton(Substitute.For<IBm25Index>()));
+
+        await RunChecksAsync(sp);
+
+        Assert.Single(StoreLogs());
+        Assert.Empty(IndexLogs());
+    }
+
+    [Fact]
+    public async Task FailingIndexCount_LogsAWarningNamingTheIndexAndDoesNotFaultTheHost()
+    {
+        var index = Substitute.For<IBm25Index, IChunkMetadataCountable>();
+        ((IChunkMetadataCountable)index).SupportsMetadataCount.Returns(true);
+        ((IChunkMetadataCountable)index)
+            .CountChunksMissingKeyAsync(Arg.Any<string>(), Arg.Any<IDictionary<string, MetadataValue>?>(), Arg.Any<CancellationToken>())
+            .ThrowsAsync(new InvalidOperationException("index is down"));
+        using var store = await StoreAsync(untagged: 1, tagged: 0);
+        await using var sp = Build(store, rag => rag.UseRbac(o => o.Untagged = UntaggedChunks.Deny),
+            services => services.AddSingleton(index));
+
+        await RunChecksAsync(sp);
+
+        var entry = Assert.Single(IndexLogs());
+        Assert.Equal(LogLevel.Warning, entry.Level);
+        Assert.Contains(index.GetType().Name, entry.Message, StringComparison.Ordinal);
+        Assert.Contains(_logs.Entries, e => string.Equals(e.Exception?.Message, "index is down", StringComparison.Ordinal));
     }
 
     private sealed class PlainStore : IVectorStore

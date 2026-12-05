@@ -1,7 +1,17 @@
-**Last updated:** 2026-12-05. **Next:** #1162 is done. Release PR **#1171**, 3.4.0, now carries
-#1170 and #1173 and waits for the operator. Open: **#1166**, the BM25 write, which needs a design
-choice; **#888**, additive; **#1128** when the simulator stalls again; and check that the next
-scheduled nightly is green.
+**Last updated:** 2026-12-05. **Next:** build **#1166** on branch `feat/bm25-metadata-write`,
+which holds the approved design record `docs/plans/2026-12-05-bm25-metadata-write-design.md`.
+Follow its build order, test-first, and open one PR that closes #1166 and includes the record.
+Release PR **#1171**, 3.4.0, carries #1170 and #1173 and waits for the operator. Also open:
+**#888**, additive; **#1128** when the simulator stalls again; and check that the next scheduled
+nightly is green.
+
+**#1166, designed** on 2026-12-05; the operator chose every recommended option, and wants it
+non-breaking because breaking changes wait for 4.0. `SqliteBm25Index` and `InMemoryBm25Index`
+implement the existing `IChunkMetadataWritable` and `IChunkMetadataCountable`, no new interface.
+A new public `ChunkMetadataTagger`, registered by `AddRagNet`, writes the vector store and the BM25
+index together, checks both are writable before writing either, and `ragnet tag` moves onto it.
+`UntaggedChunkStartupCheck` logs a second entry for a registered countable index. `AddRagNet`
+always registers an index, the in-memory one by default, so an empty index logs the "none" entry.
 
 **#1173, merged** as e99c5ad4 on 2026-12-05, closes #1162. Weaviate, Chroma, Redis and Pinecone
 implement `IChunkMetadataCountable` by a paged scan through `src/Shared/ChunkMetadataScan.cs`:

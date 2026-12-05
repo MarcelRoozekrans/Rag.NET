@@ -200,6 +200,8 @@ public interface IChunkLookup
 {
     bool SupportsChunkLookup => true;
 
+    bool SupportsLookupOfEveryChunk => SupportsChunkLookup && this is not IVectorStoreDecorator;
+
     Task<IReadOnlyList<TextChunk>> GetChunksAsync(
         IReadOnlyList<ChunkKey> keys,
         CancellationToken cancellationToken = default);
@@ -220,6 +222,14 @@ query. The result order is unspecified — callers that need an order re-associa
 forward it, so an `is IChunkLookup` test alone would report the capability for every decorated
 store. Leave the default `true` in your own store; `ResilientVectorStore` overrides it to report
 what its inner store can do, and `FederatedVectorStore` reports whether *any* member can.
+
+`SupportsLookupOfEveryChunk` says whether a lookup resolves every chunk the store holds, not only
+some. `ChunkMetadataTagger` needs that: it writes metadata to the whole store and reads back each
+chunk to bring the keyword index in line. It defaults to `SupportsChunkLookup`, so a plain store
+needs nothing. On an `IVectorStoreDecorator` the default is `false`, because a decorator that does
+not override it cannot say what its inner store covers. A decorator should forward its inner
+store's answer, as `ResilientVectorStore` does. `FederatedVectorStore` reports whether *every*
+member can, asking each member in turn, so a nested or decorated member answers for itself.
 
 **Currently implemented by:** `InMemoryVectorStore`, `PgVectorStore`, `QdrantVectorStore`,
 `RedisVectorStore`, `WeaviateVectorStore`, `PineconeVectorStore`, `ChromaVectorStore`
@@ -265,7 +275,8 @@ the capability is missing.
 **Currently implemented by:** `InMemoryVectorStore`, `PgVectorStore`, `QdrantVectorStore`,
 `AzureAISearchVectorStore`, `WeaviateVectorStore`, `ChromaVectorStore`, `RedisVectorStore` and
 `PineconeVectorStore` (#1162), and forwarded by `ResilientVectorStore` and `FederatedVectorStore`
-(#1068). Qdrant counts with `IsEmpty` on the key's `meta_*` payload copy; Azure AI Search with
+(#1068). The BM25 indexes `InMemoryBm25Index` and `SqliteBm25Index` implement it too (#1166), and
+the startup check logs a second entry for a registered index that does. Qdrant counts with `IsEmpty` on the key's `meta_*` payload copy; Azure AI Search with
 `$count` and `not metadata_entries/any(...)`.
 
 **Weaviate, Chroma, Redis and Pinecone pass over the whole store.** None of them can select a
@@ -313,11 +324,55 @@ inner store can do and runs the write through its pipeline, and `FederatedVector
 only when every member does, checking all of them before it writes to any.
 
 **Currently implemented by:** `InMemoryVectorStore`, `PgVectorStore` and `QdrantVectorStore`
-(#1162), and forwarded by `ResilientVectorStore` and `FederatedVectorStore` (#1071). Qdrant keeps
+(#1162), and forwarded by `ResilientVectorStore` and `FederatedVectorStore` (#1071). The BM25
+indexes `InMemoryBm25Index` and `SqliteBm25Index` implement it too (#1166): an `IBm25Index` keeps
+its own copy of each chunk's metadata, and a custom index should implement it for the same reason.
+Qdrant keeps
 each chunk's metadata twice, serialized and as typed `meta_*` payload fields for filtering, so its
 write scrolls the selected points and sets both copies on each one. Each update applies only while
 the point's serialized metadata is still what the write read, so a concurrent store or write is
 never overwritten with stale metadata; a point skipped that way is retried.
+
+**Keep both copies in step with `ChunkMetadataTagger`.** `AddRagNet` registers it over the
+registered `IVectorStore` and `IBm25Index`. Its `CountChunksToSetAsync` and `SetChunkMetadataAsync`
+take the interface's arguments and return a `ChunkMetadataTagResult` with `StoreChunks` and
+`KeywordIndexChunks`, which is `null` for a tagger built without an index. The store is the source
+of truth. The tagger writes the store, then sets the index's value of every chunk it holds to the
+store's value, removing the key where the store has none. It reads the store through `IChunkLookup` and the index
+through `IChunkMetadataSyncable`, below, and checks every capability it needs before writing
+either copy. A repeat of the same call completes a write whose second half failed. `ragnet tag`
+runs through it.
+
+### Optional: `IChunkMetadataSyncable`
+
+Implement on a custom `IBm25Index`, or any other copy of chunk metadata, so `ChunkMetadataTagger`
+can bring it in line with the vector store:
+
+```csharp
+public interface IChunkMetadataSyncable
+{
+    bool SupportsMetadataSync => true;
+
+    Task<IReadOnlyList<(ChunkKey Key, MetadataValue? Value)>> GetChunkMetadataValuesAsync(
+        string key,
+        CancellationToken cancellationToken = default);
+
+    Task<long> SetChunkMetadataValuesAsync(
+        string key,
+        IReadOnlyDictionary<ChunkKey, MetadataValue?> values,
+        CancellationToken cancellationToken = default);
+}
+```
+
+`GetChunkMetadataValuesAsync` returns every chunk the copy holds, with its value for `key`, or
+`null` when it has none, and a chunk held twice once per entry. `SetChunkMetadataValuesAsync` sets
+`key` on each named chunk to the value given for it, or removes it where the value is `null`. It
+keeps every other metadata entry, changes every entry of a chunk held twice, skips a chunk the copy
+does not hold, and returns the number of entries changed, not counting one that already matched.
+
+**Currently implemented by:** `InMemoryBm25Index` and `SqliteBm25Index` (#1166). The SQLite index
+writes in one transaction and updates its in-memory copy after the commit, under the same lock as
+its `SetChunkMetadataAsync`.
 
 Pinecone and Chroma are like Redis: their record ids are derived (`documentId:chunkIndex`), so the
 lookup is a fetch by id with no query and no filter. Chroma needed a `/get` endpoint added to its

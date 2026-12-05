@@ -13,6 +13,7 @@ using Rag.NET.Parsers;
 using Rag.NET.Pipeline;
 using Rag.NET.Retrieval;
 using Rag.NET.Search;
+using Rag.NET.Storage;
 
 namespace Rag.NET.DependencyInjection;
 
@@ -74,6 +75,10 @@ public static class ServiceCollectionExtensions
 
         // Default fallback — no-op when UseSqlitePersistence() has already registered IBm25Index.
         services.TryAddSingleton<IBm25Index>(sp => sp.GetRequiredService<InMemoryBm25Index>());
+
+        // Tags the store's and the keyword index's copy of chunk metadata together (#1166).
+        services.TryAddSingleton(sp => new ChunkMetadataTagger(
+            sp.GetRequiredService<IVectorStore>(), sp.GetService<IBm25Index>()));
 
         return services;
     }

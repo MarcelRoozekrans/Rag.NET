@@ -100,8 +100,14 @@ The answer is the request and the number of chunks changed, or that would change
 It needs a store that can set metadata in place: `PgVector` and `Qdrant` can, and so can
 `InMemory`, though an in-memory store is empty in a new process. On Qdrant the write rewrites each
 changed point's payload, a page at a time; it is not one transaction, so run it again if chunks were
-stored while it ran. It tags the vector store only; a BM25 keyword index configured in your own
-application keeps its own copy of the metadata and needs a re-ingest.
+stored while it ran.
+
+The command writes through `ChunkMetadataTagger`, which tags the vector store and brings the BM25
+keyword index in line with it, and `Chunks` is the store's count. The CLI configures no persisted keyword index, so
+the index it tags is its own empty one. A keyword index configured in your own application, such as
+the one `UseSqlitePersistence` registers, keeps its own copy of the metadata: tag it from that
+application with `ChunkMetadataTagger`, as
+[the security guide](security.md#untagged-chunks-allow-or-deny) shows.
 
 ### Re-ingesting the same file makes a second document
 

@@ -114,6 +114,27 @@ public sealed class FederatedVectorStore : IVectorStore, IScoreScaleAware, IChun
         }
     }
 
+    /// <summary>Whether a lookup resolves every chunk in every federated store.</summary>
+    /// <remarks>
+    /// All, not any, unlike <see cref="SupportsChunkLookup"/>, and asked of each member in turn, so a
+    /// nested federation or a decorated member answers for what it holds.
+    /// </remarks>
+    public bool SupportsLookupOfEveryChunk
+    {
+        get
+        {
+            for (var i = 0; i < _stores.Count; i++)
+            {
+                if (_stores[i] is not IChunkLookup { SupportsLookupOfEveryChunk: true })
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+    }
+
     /// <inheritdoc/>
     /// <remarks>
     /// First store to hold a key wins, in registration order, so a chunk present in two stores is

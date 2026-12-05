@@ -1,6 +1,7 @@
 using Rag.NET.Abstractions;
 using Rag.NET.Models;
 using Rag.NET.Models.Options;
+using Rag.NET.Search;
 using Rag.NET.Storage;
 using Xunit;
 
@@ -159,6 +160,36 @@ public sealed class TagCommandTests
 
         Assert.Contains(nameof(PlainStore), ex.Message, StringComparison.Ordinal);
         Assert.Contains(nameof(IChunkMetadataWritable), ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task RunAsync_ThroughTheTagger_TagsTheStoreAndTheKeywordIndex()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var store = await StoreAsync(ct);
+        using var index = new InMemoryBm25Index();
+        index.Add(new TextChunk { Text = "t", DocumentId = new DocumentId("a"), ChunkIndex = 0 });
+
+        var outcome = await TagCommand.RunAsync(new ChunkMetadataTagger(store, index), Request("allowed_roles=hr"), ct);
+
+        Assert.Equal(2, outcome.Chunks);
+        Assert.Equal(0, await store.CountChunksMissingKeyAsync("allowed_roles", null, ct));
+        Assert.Equal(0, await index.CountChunksMissingKeyAsync("allowed_roles", null, ct));
+    }
+
+    [Fact]
+    public async Task RunAsync_ThroughTheTagger_DryRunChangesNeitherCopy()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var store = await StoreAsync(ct);
+        using var index = new InMemoryBm25Index();
+        index.Add(new TextChunk { Text = "t", DocumentId = new DocumentId("a"), ChunkIndex = 0 });
+
+        var outcome = await TagCommand.RunAsync(new ChunkMetadataTagger(store, index), Request("allowed_roles=hr", "--dry-run"), ct);
+
+        Assert.Equal(2, outcome.Chunks);
+        Assert.Equal(2, await store.CountChunksMissingKeyAsync("allowed_roles", null, ct));
+        Assert.Equal(1, await index.CountChunksMissingKeyAsync("allowed_roles", null, ct));
     }
 
     private sealed class PlainStore : IVectorStore

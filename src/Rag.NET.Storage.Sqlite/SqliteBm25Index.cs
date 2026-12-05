@@ -10,12 +10,24 @@ namespace Rag.NET.Storage;
 /// Write-through SQLite-backed BM25 index. Wraps <see cref="InMemoryBm25Index"/>.
 /// Lazy-initialises on first use: creates tables, applies stale guard, loads persisted data.
 /// </summary>
-public sealed class SqliteBm25Index : IBm25Index
+/// <remarks>
+/// It keeps its own copy of each chunk's metadata, which keyword and ensemble hits carry. It
+/// implements <see cref="IChunkMetadataWritable"/> and <see cref="IChunkMetadataCountable"/> so that
+/// copy can be tagged and counted like the vector store's (#1166); <c>ChunkMetadataTagger</c>
+/// writes both.
+/// </remarks>
+public sealed class SqliteBm25Index : IBm25Index, IChunkMetadataWritable, IChunkMetadataCountable, IChunkMetadataSyncable
 {
     private readonly InMemoryBm25Index _memory;
     private readonly string _dbPath;
     private readonly string? _collectionName;
     private readonly SemaphoreSlim _initLock = new(1, 1);
+
+    // Serializes SetChunkMetadataAsync from its read to its publish to the search copy, so the
+    // search copy is updated in commit order. Without it a write that committed first can publish
+    // its older snapshot over a later one, and a repeat cannot repair that: the persisted rows
+    // already hold the value.
+    private readonly SemaphoreSlim _metadataWriteLock = new(1, 1);
     private volatile bool _initialised;
     private bool _disposed;
 
@@ -108,6 +120,176 @@ public sealed class SqliteBm25Index : IBm25Index
         }, cancellationToken);
     }
 
+    /// <inheritdoc />
+    /// <remarks>Counts the persisted rows, which the in-memory copy mirrors.</remarks>
+    public Task<long> CountChunksMissingKeyAsync(
+        string key, IDictionary<string, MetadataValue>? filter, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(key);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        cancellationToken.ThrowIfCancellationRequested();
+        EnsureInitialised();
+
+        using var conn = SqliteStoreHelper.OpenConnection(_dbPath);
+        long count = 0;
+        foreach (var (_, chunk) in ReadRows(conn, transaction: null))
+        {
+            if (!chunk.Metadata.ContainsKey(key) && MetadataFilterMatcher.Matches(chunk, filter))
+                count++;
+        }
+
+        return Task.FromResult(count);
+    }
+
+    /// <inheritdoc />
+    /// <remarks>The same read as <see cref="SetChunkMetadataAsync"/>, without the write.</remarks>
+    public Task<long> CountChunksToSetAsync(
+        string key,
+        MetadataValue value,
+        IDictionary<string, MetadataValue>? filter,
+        bool overwrite,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(key);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        cancellationToken.ThrowIfCancellationRequested();
+        EnsureInitialised();
+
+        using var conn = SqliteStoreHelper.OpenConnection(_dbPath);
+        long count = 0;
+        foreach (var (_, chunk) in ReadRows(conn, transaction: null))
+        {
+            if (InMemoryBm25Index.WouldChange(chunk, key, value, filter, overwrite))
+                count++;
+        }
+
+        return Task.FromResult(count);
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// One transaction reads the rows, picks those that change, and rewrites their serialized
+    /// metadata, so the persisted write is all or nothing. The in-memory copy that searches read is
+    /// updated after the commit, from the rows the transaction changed. Writes on one instance run
+    /// one at a time, so the search copy always ends at the latest committed state.
+    /// </remarks>
+    public async Task<long> SetChunkMetadataAsync(
+        string key,
+        MetadataValue value,
+        IDictionary<string, MetadataValue>? filter,
+        bool overwrite,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(key);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        cancellationToken.ThrowIfCancellationRequested();
+        EnsureInitialised();
+
+        await _metadataWriteLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await WriteMetadataAsync(
+                chunk => InMemoryBm25Index.WouldChange(chunk, key, value, filter, overwrite)
+                    ? InMemoryBm25Index.WithEntry(chunk.Metadata, key, value)
+                    : null)
+                .ConfigureAwait(false);
+        }
+        finally
+        {
+            _metadataWriteLock.Release();
+        }
+    }
+
+    /// <inheritdoc />
+    /// <remarks>Reads the persisted rows, which the in-memory copy mirrors.</remarks>
+    public Task<IReadOnlyList<(ChunkKey Key, MetadataValue? Value)>> GetChunkMetadataValuesAsync(
+        string key, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(key);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        cancellationToken.ThrowIfCancellationRequested();
+        EnsureInitialised();
+
+        using var conn = SqliteStoreHelper.OpenConnection(_dbPath);
+        var values = new List<(ChunkKey Key, MetadataValue? Value)>();
+        foreach (var (_, chunk) in ReadRows(conn, transaction: null))
+        {
+            values.Add((
+                new ChunkKey(chunk.DocumentId.Value, chunk.ChunkIndex),
+                chunk.Metadata.TryGetValue(key, out var value) ? value : (MetadataValue?)null));
+        }
+
+        return Task.FromResult<IReadOnlyList<(ChunkKey Key, MetadataValue? Value)>>(values);
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// One transaction, then the in-memory copy, in the same order and under the same lock as
+    /// <see cref="SetChunkMetadataAsync"/>.
+    /// </remarks>
+    public async Task<long> SetChunkMetadataValuesAsync(
+        string key, IReadOnlyDictionary<ChunkKey, MetadataValue?> values, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(key);
+        ArgumentNullException.ThrowIfNull(values);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        cancellationToken.ThrowIfCancellationRequested();
+        EnsureInitialised();
+
+        await _metadataWriteLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await WriteMetadataAsync(
+                chunk => values.TryGetValue(new ChunkKey(chunk.DocumentId.Value, chunk.ChunkIndex), out var value)
+                    ? InMemoryBm25Index.WithValue(chunk.Metadata, key, value is null, value.GetValueOrDefault())
+                    : null)
+                .ConfigureAwait(false);
+        }
+        finally
+        {
+            _metadataWriteLock.Release();
+        }
+    }
+
+    // Rewrites each row for which newMetadata returns metadata, in one transaction, then publishes
+    // the changed rows to the in-memory copy. The caller holds _metadataWriteLock.
+    private async Task<long> WriteMetadataAsync(Func<TextChunk, IDictionary<string, MetadataValue>?> newMetadata)
+    {
+        var changes = new List<(int DocId, IDictionary<string, MetadataValue> Metadata)>();
+        using (var conn = SqliteStoreHelper.OpenConnection(_dbPath))
+        using (var transaction = conn.BeginTransaction())
+        {
+            foreach (var (docId, chunk) in ReadRows(conn, transaction))
+            {
+                if (newMetadata(chunk) is { } metadata)
+                    changes.Add((docId, metadata));
+            }
+
+            using var update = conn.CreateCommand();
+            update.Transaction = transaction;
+            update.CommandText = "UPDATE bm25_docs SET metadata_json = $meta WHERE doc_id = $docId";
+            var meta = update.Parameters.Add("$meta", SqliteType.Text);
+            var id = update.Parameters.Add("$docId", SqliteType.Integer);
+            foreach (var (docId, metadata) in changes)
+            {
+                meta.Value = MetadataSerializer.SerializeMetadata(metadata);
+                id.Value = docId;
+                update.ExecuteNonQuery();
+            }
+
+            transaction.Commit();
+        }
+
+        if (AfterMetadataCommitForTest is { } hook)
+            await hook().ConfigureAwait(false);
+
+        _memory.ReplaceMetadata(changes);
+        return changes.Count;
+    }
+
+    /// <summary>Test hook: runs after the metadata write commits and before the search copy is updated.</summary>
+    internal Func<Task>? AfterMetadataCommitForTest { get; set; }
+
     public async Task ClearAsync(CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -125,6 +307,7 @@ public sealed class SqliteBm25Index : IBm25Index
         _disposed = true;
         _memory.Dispose();
         _initLock.Dispose();
+        _metadataWriteLock.Dispose();
     }
 
     public ValueTask DisposeAsync()
@@ -199,7 +382,14 @@ public sealed class SqliteBm25Index : IBm25Index
 
     private void LoadIntoMemory(SqliteConnection conn)
     {
+        foreach (ref readonly var row in CollectionsMarshal.AsSpan(ReadRows(conn, transaction: null)))
+            _memory.AddWithId(row.docId, row.chunk);
+    }
+
+    private static List<(int docId, TextChunk chunk)> ReadRows(SqliteConnection conn, SqliteTransaction? transaction)
+    {
         using var cmd = conn.CreateCommand();
+        cmd.Transaction = transaction;
         cmd.CommandText = "SELECT doc_id, document_id, chunk_index, start_position, end_position, chunk_text, metadata_json FROM bm25_docs";
         using var reader = cmd.ExecuteReader();
         var rows = new List<(int docId, TextChunk chunk)>();
@@ -224,7 +414,6 @@ public sealed class SqliteBm25Index : IBm25Index
             rows.Add((docId, chunk));
         }
 
-        foreach (ref readonly var row in CollectionsMarshal.AsSpan(rows))
-            _memory.AddWithId(row.docId, row.chunk);
+        return rows;
     }
 }

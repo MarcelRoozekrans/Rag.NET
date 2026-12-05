@@ -459,7 +459,11 @@ now. `Allow` keeps today's behaviour through 4.0; `Deny` is 4.0's behaviour toda
 **The startup check.** Unless `Untagged` is an explicit `Allow`, `UseRbac` and `UseTrustLevelGuard`
 register a hosted service. At host start it counts, in the background, the stored chunks without
 `allowed_roles` or `trust_level` and logs one entry per key: a warning with the count, or information
-when there are none. The count never fails the application:
+when there are none. When the registered BM25 keyword index can count, which both bundled indexes
+can, it logs a second entry per key for the index, naming its type: the index keeps its own copy of
+each chunk's metadata, and keyword hits read that copy. `AddRagNet` always registers an index, so
+expect that entry; an empty in-memory index logs it as information. The count never fails the
+application:
 
 - It needs a store that implements `IChunkMetadataCountable`. Every bundled store does: the
   in-memory store, pgvector, Qdrant, Azure AI Search, Weaviate, Chroma, Redis and Pinecone, and the
@@ -484,9 +488,42 @@ ragnet tag trust_level=external --where provider_id=web-crawl
 
 By default only chunks without the key change; `--overwrite` replaces a different value too.
 `--dry-run` prints how many chunks would change. See [the CLI guide](cli.md#tagging-stored-chunks)
-for the options and the stores it supports. It tags the vector store only: a BM25 keyword index
-keeps its own copy of each chunk's metadata, and keyword hits read that copy, so re-ingest to retag
-it.
+for the options and the stores it supports.
+
+**Tag the keyword index too.** A BM25 keyword index keeps its own copy of each chunk's metadata,
+and keyword and ensemble hits read that copy. Tag the store without it and a keyword hit of the
+same chunk is still untagged: with `Untagged` unset or `Allow` it reaches every caller, with `Deny`
+it reaches none. In your own application, tag through `ChunkMetadataTagger`, which `AddRagNet`
+registers. It writes the vector store, brings the registered index in line with it, and returns
+both counts:
+
+```csharp
+var tagger = services.GetRequiredService<ChunkMetadataTagger>();
+var filter = new Dictionary<string, MetadataValue> { ["provider_id"] = "hr-share" };
+
+var preview = await tagger.CountChunksToSetAsync("allowed_roles", "hr", filter, overwrite: false);
+var result = await tagger.SetChunkMetadataAsync("allowed_roles", "hr", filter, overwrite: false);
+// result.StoreChunks and result.KeywordIndexChunks
+```
+
+**The store is the source of truth.** The tagger writes the store with the arguments' semantics:
+without `overwrite`, only chunks missing the key change. It then sets the index's value of every
+chunk it holds to the store's value, and removes the key where the store has none. Copies that
+disagreed before the call agree after it. A chunk tagged `sales` in the store and untagged in the
+index gets `sales` in the index too, not `hr`. A value that only the index held is replaced or
+removed. The filter selects what the store writes, not what the index follows, so a filter on the
+key being overwritten still reaches the index. An index chunk the store does not hold is left
+alone.
+
+Both bundled indexes, `InMemoryBm25Index` and the `SqliteBm25Index` that `UseSqlitePersistence`
+registers, support this. The tagger reads the store through `IChunkLookup`, which every bundled
+store implements, and the index through `IChunkMetadataSyncable`. The store must report
+`IChunkLookup.SupportsLookupOfEveryChunk`: a federated store needs lookups in every member, and a
+custom decorator must forward its inner store's answer. Before writing either copy, it
+checks those capabilities and throws `NotSupportedException` naming the one that is missing. The
+two writes are not one transaction: if the second fails, run the same call again. The store has
+nothing left to change, and the index still follows it, so the repeat completes the write. Writes
+through one tagger run one at a time.
 
 
 ## PII Detection and Redaction

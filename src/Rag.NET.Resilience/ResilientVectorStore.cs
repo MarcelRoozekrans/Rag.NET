@@ -108,6 +108,9 @@ public class ResilientVectorStore : IVectorStore, IScoreScaleAware, IChunkLookup
     /// </remarks>
     public bool SupportsChunkLookup => Inner is IChunkLookup { SupportsChunkLookup: true };
 
+    /// <summary>Forwards the inner store's answer, so a decorated federation is checked like a bare one.</summary>
+    public bool SupportsLookupOfEveryChunk => Inner is IChunkLookup { SupportsLookupOfEveryChunk: true };
+
     /// <inheritdoc/>
     /// <remarks>
     /// Not retried, and not pipelined: this is a keyed read whose failure mode is a store that
