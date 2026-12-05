@@ -3,8 +3,9 @@ using Rag.NET.Models;
 namespace Rag.NET.Abstractions;
 
 /// <summary>
-/// Optional capability for an <see cref="IVectorStore"/> that can set a metadata value on stored
-/// chunks in place, without storing them again and without recomputing their embeddings.
+/// Optional capability for an <see cref="IVectorStore"/> or an <see cref="IBm25Index"/> that can set
+/// a metadata value on stored chunks in place, without storing them again and without recomputing
+/// their embeddings.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -20,8 +21,10 @@ namespace Rag.NET.Abstractions;
 /// value is never counted.
 /// </para>
 /// <para>
-/// <b>Only this store's copy.</b> A keyword index such as an <see cref="IBm25Index"/> keeps its own
-/// copy of each chunk's metadata, which this capability does not reach.
+/// <b>Only this instance's copy.</b> A keyword index such as an <see cref="IBm25Index"/> keeps its
+/// own copy of each chunk's metadata, so a store's write does not reach it. The bundled indexes
+/// implement this interface too, and <c>ChunkMetadataTagger</c> in the Rag.NET package writes the
+/// store and the index together.
 /// </para>
 /// <para>
 /// <b>Probed on the registered instance, like <see cref="IChunkMetadataCountable"/>.</b> A

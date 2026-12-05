@@ -3,8 +3,8 @@ using Rag.NET.Models;
 namespace Rag.NET.Abstractions;
 
 /// <summary>
-/// Optional capability for an <see cref="IVectorStore"/> that can count its stored chunks by
-/// metadata without a query vector.
+/// Optional capability for an <see cref="IVectorStore"/> or an <see cref="IBm25Index"/> that can
+/// count its stored chunks by metadata without a query vector.
 /// </summary>
 /// <remarks>
 /// <para>

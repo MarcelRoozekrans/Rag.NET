@@ -265,7 +265,8 @@ the capability is missing.
 **Currently implemented by:** `InMemoryVectorStore`, `PgVectorStore`, `QdrantVectorStore`,
 `AzureAISearchVectorStore`, `WeaviateVectorStore`, `ChromaVectorStore`, `RedisVectorStore` and
 `PineconeVectorStore` (#1162), and forwarded by `ResilientVectorStore` and `FederatedVectorStore`
-(#1068). Qdrant counts with `IsEmpty` on the key's `meta_*` payload copy; Azure AI Search with
+(#1068). The BM25 indexes `InMemoryBm25Index` and `SqliteBm25Index` implement it too (#1166), and
+the startup check logs a second entry for a registered index that does. Qdrant counts with `IsEmpty` on the key's `meta_*` payload copy; Azure AI Search with
 `$count` and `not metadata_entries/any(...)`.
 
 **Weaviate, Chroma, Redis and Pinecone pass over the whole store.** None of them can select a
@@ -313,11 +314,22 @@ inner store can do and runs the write through its pipeline, and `FederatedVector
 only when every member does, checking all of them before it writes to any.
 
 **Currently implemented by:** `InMemoryVectorStore`, `PgVectorStore` and `QdrantVectorStore`
-(#1162), and forwarded by `ResilientVectorStore` and `FederatedVectorStore` (#1071). Qdrant keeps
+(#1162), and forwarded by `ResilientVectorStore` and `FederatedVectorStore` (#1071). The BM25
+indexes `InMemoryBm25Index` and `SqliteBm25Index` implement it too (#1166): an `IBm25Index` keeps
+its own copy of each chunk's metadata, and a custom index should implement it for the same reason.
+Qdrant keeps
 each chunk's metadata twice, serialized and as typed `meta_*` payload fields for filtering, so its
 write scrolls the selected points and sets both copies on each one. Each update applies only while
 the point's serialized metadata is still what the write read, so a concurrent store or write is
 never overwritten with stale metadata; a point skipped that way is retried.
+
+**Write both copies with `ChunkMetadataTagger`.** `AddRagNet` registers it over the registered
+`IVectorStore` and `IBm25Index`. Its `CountChunksToSetAsync` and `SetChunkMetadataAsync` take the
+interface's arguments and return a `ChunkMetadataTagResult` with `StoreChunks` and
+`KeywordIndexChunks`, which is `null` for a tagger built without an index. It checks that both
+copies support the write before writing either and throws `NotSupportedException` naming the one
+that does not. It writes the store, then the index; a repeat of the same call completes a write
+whose second half failed. `ragnet tag` runs through it.
 
 Pinecone and Chroma are like Redis: their record ids are derived (`documentId:chunkIndex`), so the
 lookup is a fetch by id with no query and no filter. Chroma needed a `/get` endpoint added to its
