@@ -316,6 +316,58 @@ public sealed class ChunkMetadataTaggerTests
         Assert.Equal(2, await index.CountChunksMissingKeyAsync("allowed_roles", null, ct));
     }
 
+    [Fact]
+    public async Task Set_OnADecoratedFederationWithAMemberThatCannotLookUp_ThrowsBeforeWritingEither()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var first = await StoreAsync(ct);
+        using var inner = new InMemoryVectorStore();
+        var federated = new FederatedVectorStore([first, new WriteOnlyStore(inner)], new FederatedStoreOptions());
+        var resilient = Rag.NET.Resilience.ResilientVectorStore.Create(federated, Polly.ResiliencePipeline.Empty);
+        using var index = Index();
+        var tagger = new ChunkMetadataTagger(resilient, index);
+
+        var ex = await Assert.ThrowsAsync<NotSupportedException>(() =>
+            tagger.SetChunkMetadataAsync("allowed_roles", "hr", null, overwrite: false, ct));
+
+        Assert.Contains(nameof(IChunkLookup), ex.Message, StringComparison.Ordinal);
+        Assert.Equal(2, await first.CountChunksMissingKeyAsync("allowed_roles", null, ct));
+    }
+
+    [Fact]
+    public async Task Set_OnANestedFederationWithAMemberThatCannotLookUp_ThrowsBeforeWritingEither()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var first = await StoreAsync(ct);
+        using var other = new InMemoryVectorStore();
+        using var inner = new InMemoryVectorStore();
+        var nested = new FederatedVectorStore([other, new WriteOnlyStore(inner)], new FederatedStoreOptions());
+        var outer = new FederatedVectorStore([first, nested], new FederatedStoreOptions());
+        using var index = Index();
+        var tagger = new ChunkMetadataTagger(outer, index);
+
+        var ex = await Assert.ThrowsAsync<NotSupportedException>(() =>
+            tagger.SetChunkMetadataAsync("allowed_roles", "hr", null, overwrite: false, ct));
+
+        Assert.Contains(nameof(IChunkLookup), ex.Message, StringComparison.Ordinal);
+        Assert.Equal(2, await first.CountChunksMissingKeyAsync("allowed_roles", null, ct));
+    }
+
+    [Fact]
+    public async Task Set_OnADecoratedFederationThatCanLookUpEverywhere_TagsBothCopies()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var first = await StoreAsync(ct);
+        using var second = new InMemoryVectorStore();
+        var federated = new FederatedVectorStore([first, second], new FederatedStoreOptions());
+        var resilient = Rag.NET.Resilience.ResilientVectorStore.Create(federated, Polly.ResiliencePipeline.Empty);
+        using var index = Index();
+
+        var result = await new ChunkMetadataTagger(resilient, index).SetChunkMetadataAsync("allowed_roles", "hr", null, overwrite: false, ct);
+
+        Assert.Equal(new ChunkMetadataTagResult(2, 2), result);
+    }
+
     private static async Task<MetadataValue?> IndexValueAsync(
         IChunkMetadataSyncable index, string docId, int chunkIndex, CancellationToken ct) =>
         (await index.GetChunkMetadataValuesAsync("allowed_roles", ct)).Single(e => e.Key == new ChunkKey(docId, chunkIndex)).Value;

@@ -218,7 +218,7 @@ public sealed class ChunkMetadataTagger
             return (store, null, null);
 
         if (_store is not IChunkLookup { SupportsChunkLookup: true } lookup
-            || _store is FederatedVectorStore { SupportsChunkLookupOnEveryStore: false })
+            || !ICompleteChunkLookup.CanLookUpEveryChunk(_store))
         {
             throw Missing("vector store", storeType, nameof(IChunkLookup));
         }
