@@ -1,5 +1,18 @@
 # Changelog
 
+## [3.4.0](https://github.com/MarcelRoozekrans/Rag.NET/compare/v3.3.0...v3.4.0) (2026-12-05)
+
+
+### Features
+
+* **vectorstores:** metadata count and write on Qdrant, count on Azure AI Search ([e2345c1](https://github.com/MarcelRoozekrans/Rag.NET/commit/e2345c1c31636670624be679fe750d6f2f51c1df)), closes [#1162](https://github.com/MarcelRoozekrans/Rag.NET/issues/1162)
+* **vectorstores:** metadata counts on Weaviate, Chroma, Redis and Pinecone ([#1173](https://github.com/MarcelRoozekrans/Rag.NET/issues/1173)) ([e99c5ad](https://github.com/MarcelRoozekrans/Rag.NET/commit/e99c5ad4df971d5e27723ef3ab96ccd5ddb20e33)), closes [#1162](https://github.com/MarcelRoozekrans/Rag.NET/issues/1162)
+
+
+### Bug Fixes
+
+* **deps:** update dependency filelock to v4.3.0 [security] ([#1175](https://github.com/MarcelRoozekrans/Rag.NET/issues/1175)) ([1b680f3](https://github.com/MarcelRoozekrans/Rag.NET/commit/1b680f394da100149773bf6e70c10ff75e63ac57))
+
 ## [3.3.0](https://github.com/MarcelRoozekrans/Rag.NET/compare/v3.2.0...v3.3.0) (2026-12-05)
 
 
