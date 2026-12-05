@@ -154,9 +154,16 @@ public sealed class InMemoryVectorStore : IVectorStore, ISparseSearchable, IChun
         {
             for (var i = 0; i < keys.Count; i++)
             {
-                if (_dense.TryGetValue((keys[i].DocumentId, keys[i].ChunkIndex), out var entry))
+                var identity = (keys[i].DocumentId, keys[i].ChunkIndex);
+                if (_dense.TryGetValue(identity, out var entry))
                 {
                     found.Add(entry.Embedded.Chunk);
+                }
+                else if (_sparseSlots.TryGetValue(identity, out var slot))
+                {
+                    // A chunk stored only through StoreSparseAsync is still a stored chunk: sparse
+                    // search returns it, and SetChunkMetadataAsync changes it.
+                    found.Add(_slotEntries[slot].Chunk.Chunk);
                 }
             }
         }

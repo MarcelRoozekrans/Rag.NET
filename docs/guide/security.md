@@ -508,14 +508,17 @@ var result = await tagger.SetChunkMetadataAsync("allowed_roles", "hr", filter, o
 
 **The store is the source of truth.** The tagger writes the store with the arguments' semantics:
 without `overwrite`, only chunks missing the key change. It then sets the index's value of every
-chunk whose store copy matches the filter to the store's value. Copies that disagreed before the
-call agree after it. A chunk tagged `sales` in the store and untagged in the index gets `sales` in
-the index too, not `hr`. A value that only the index held is replaced by the store's. An index
-chunk the store does not hold is left alone.
+chunk it holds to the store's value, and removes the key where the store has none. Copies that
+disagreed before the call agree after it. A chunk tagged `sales` in the store and untagged in the
+index gets `sales` in the index too, not `hr`. A value that only the index held is replaced or
+removed. The filter selects what the store writes, not what the index follows, so a filter on the
+key being overwritten still reaches the index. An index chunk the store does not hold is left
+alone.
 
 Both bundled indexes, `InMemoryBm25Index` and the `SqliteBm25Index` that `UseSqlitePersistence`
 registers, support this. The tagger reads the store through `IChunkLookup`, which every bundled
-store implements, and the index through `IChunkMetadataSyncable`. Before writing either copy, it
+store implements, and the index through `IChunkMetadataSyncable`. A federated store must support
+lookups in every member. Before writing either copy, it
 checks those capabilities and throws `NotSupportedException` naming the one that is missing. The
 two writes are not one transaction: if the second fails, run the same call again. The store has
 nothing left to change, and the index still follows it, so the repeat completes the write. Writes

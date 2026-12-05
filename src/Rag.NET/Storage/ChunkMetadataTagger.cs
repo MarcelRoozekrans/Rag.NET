@@ -20,10 +20,12 @@ namespace Rag.NET.Storage;
 /// </para>
 /// <para>
 /// <b>The store is the source of truth.</b> The store is written with the arguments' semantics.
-/// Then, for every chunk the index holds whose store copy matches the filter, the index's value
-/// for the key is set to the store's. Copies that disagreed before the call agree after it: a value
-/// only the index held is replaced, and a value the store kept without <c>overwrite</c> is copied to
-/// the index. An index chunk the store does not hold is left alone. This reads the store through
+/// Then, for every chunk the index holds, the index's value for the key is set to the store's, and
+/// removed where the store has none. Copies that disagreed before the call agree after it: a value
+/// only the index held is replaced or removed, and a value the store kept without <c>overwrite</c>
+/// is copied to the index. The filter selects what the store writes, not what the index follows,
+/// so a filter on the key being overwritten still reaches the index. An index chunk the store does
+/// not hold is left alone. A federated store must be able to look up chunks in every member. This reads the store through
 /// <see cref="IChunkLookup"/> and the index through <see cref="IChunkMetadataSyncable"/>.
 /// </para>
 /// <para>
@@ -99,13 +101,13 @@ public sealed class ChunkMetadataTagger
             return new ChunkMetadataTagResult(storeChunks, null);
 
         // The value each store copy will hold after the write, as the write itself decides it.
-        var targets = await IndexTargetsAsync(
-            key, lookup!, index, filter,
-            chunk => chunk.Metadata.TryGetValue(key, out var existing) && !(overwrite && existing != value)
-                ? existing
-                : value,
+        var (_, entries) = await IndexTargetsAsync(
+            key, lookup!, index,
+            chunk => Search.InMemoryBm25Index.WouldChange(chunk, key, value, filter, overwrite)
+                ? value
+                : chunk.Metadata.TryGetValue(key, out var existing) ? existing : (MetadataValue?)null,
             cancellationToken).ConfigureAwait(false);
-        return new ChunkMetadataTagResult(storeChunks, targets.Count);
+        return new ChunkMetadataTagResult(storeChunks, entries);
     }
 
     /// <summary>
@@ -144,8 +146,8 @@ public sealed class ChunkMetadataTagger
                 return new ChunkMetadataTagResult(storeChunks, null);
 
             // Read back what the store now holds, so the index follows the store as it is.
-            var targets = await IndexTargetsAsync(
-                key, lookup!, index, filter,
+            var (targets, _) = await IndexTargetsAsync(
+                key, lookup!, index,
                 chunk => chunk.Metadata.TryGetValue(key, out var held) ? held : (MetadataValue?)null,
                 cancellationToken).ConfigureAwait(false);
             var indexChunks = await index.SetChunkMetadataValuesAsync(key, targets, cancellationToken)
@@ -158,35 +160,52 @@ public sealed class ChunkMetadataTagger
         }
     }
 
-    // The value each index chunk must take to match its store copy, for the chunks whose store copy
-    // matches the filter and whose index value differs.
-    private static async Task<Dictionary<ChunkKey, MetadataValue>> IndexTargetsAsync(
+    // The value each index chunk must take to match its store copy, null to lose the key, for every
+    // chunk the index holds and the store resolves, whatever the filter: the store is the truth for
+    // the key, and selecting by the filter after the write would miss a chunk whose filtered key the
+    // write just changed. Also the number of index entries that differ, since an index can hold a
+    // chunk twice and the write changes each entry.
+    private static async Task<(Dictionary<ChunkKey, MetadataValue?> Targets, long Entries)> IndexTargetsAsync(
         string key,
         IChunkLookup lookup,
         IChunkMetadataSyncable index,
-        IDictionary<string, MetadataValue>? filter,
         Func<TextChunk, MetadataValue?> storeValue,
         CancellationToken cancellationToken)
     {
-        var indexValues = new Dictionary<ChunkKey, MetadataValue?>();
+        var indexValues = new Dictionary<ChunkKey, List<MetadataValue?>>();
         foreach (var (chunkKey, indexValue) in await index.GetChunkMetadataValuesAsync(key, cancellationToken).ConfigureAwait(false))
-            indexValues[chunkKey] = indexValue;
+        {
+            if (!indexValues.TryGetValue(chunkKey, out var entries))
+                indexValues[chunkKey] = entries = [];
+            entries.Add(indexValue);
+        }
 
-        var targets = new Dictionary<ChunkKey, MetadataValue>();
+        var targets = new Dictionary<ChunkKey, MetadataValue?>();
+        long changedEntries = 0;
         foreach (var batch in indexValues.Keys.Chunk(LookupBatchSize))
         {
             foreach (var chunk in await lookup.GetChunksAsync(batch, cancellationToken).ConfigureAwait(false))
             {
-                if (!MetadataFilterMatcher.Matches(chunk, filter) || storeValue(chunk) is not { } target)
+                var chunkKey = new ChunkKey(chunk.DocumentId.Value, chunk.ChunkIndex);
+                if (!indexValues.TryGetValue(chunkKey, out var entries) || targets.ContainsKey(chunkKey))
                     continue;
 
-                var chunkKey = new ChunkKey(chunk.DocumentId.Value, chunk.ChunkIndex);
-                if (indexValues.TryGetValue(chunkKey, out var current) && current != target)
-                    targets[chunkKey] = target;
+                var target = storeValue(chunk);
+                var differing = 0;
+                foreach (var current in entries)
+                {
+                    if (current != target)
+                        differing++;
+                }
+                if (differing == 0)
+                    continue;
+
+                targets[chunkKey] = target;
+                changedEntries += differing;
             }
         }
 
-        return targets;
+        return (targets, changedEntries);
     }
 
     private (IChunkMetadataWritable Store, IChunkLookup? Lookup, IChunkMetadataSyncable? Index) Capabilities()
@@ -198,8 +217,11 @@ public sealed class ChunkMetadataTagger
         if (_keywordIndex is null)
             return (store, null, null);
 
-        if (_store is not IChunkLookup { SupportsChunkLookup: true } lookup)
+        if (_store is not IChunkLookup { SupportsChunkLookup: true } lookup
+            || _store is FederatedVectorStore { SupportsChunkLookupOnEveryStore: false })
+        {
             throw Missing("vector store", storeType, nameof(IChunkLookup));
+        }
 
         if (_keywordIndex is not IChunkMetadataSyncable { SupportsMetadataSync: true } index)
             throw Missing("keyword index", _keywordIndex.GetType(), nameof(IChunkMetadataSyncable));
@@ -208,6 +230,6 @@ public sealed class ChunkMetadataTagger
     }
 
     private static NotSupportedException Missing(string copy, Type type, string capability) =>
-        new($"The {copy}, {type.Name}, does not implement {capability}, which tagging chunk metadata " +
-            "in place needs. No copy was changed.");
+        new($"The {copy}, {type.Name}, does not implement {capability}, or a store it federates does not, " +
+            "which tagging chunk metadata in place needs. No copy was changed.");
 }

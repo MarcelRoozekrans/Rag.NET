@@ -110,3 +110,16 @@ vector store as the source of truth, over documenting the gap or refusing on div
   serializes its metadata writes from read to publish, so its in-memory copy is updated in commit
   order.
 
+Corrected after the second review, also by CodeRabbit:
+
+- The index follows the store for every chunk it holds, not only for chunks whose store copy matches
+  the filter. Selecting by the filter after the store write missed a chunk whose filtered key the
+  write had just changed, such as `allowed_roles=sales` overwritten to `hr`, and a repeat could not
+  reach it either. The filter now selects only what the store writes. Where the store has no value
+  for the key, the index loses it, so `SetChunkMetadataValuesAsync` takes `null` as "remove".
+- An index can hold a chunk twice. The tagger compares every entry, and the count is of entries.
+- `InMemoryVectorStore.GetChunksAsync` also returns a chunk stored only through
+  `StoreSparseAsync`, which its metadata write already changes.
+- A `FederatedVectorStore` reports lookup support when any member has it, but the tagger writes to
+  every member, so it requires lookup support on every member.
+

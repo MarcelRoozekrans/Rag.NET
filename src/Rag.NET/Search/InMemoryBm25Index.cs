@@ -373,7 +373,7 @@ public sealed class InMemoryBm25Index : IBm25Index, IChunkMetadataWritable, IChu
     /// <inheritdoc />
     /// <remarks>Runs under the write lock, like <see cref="SetChunkMetadataAsync"/>.</remarks>
     public Task<long> SetChunkMetadataValuesAsync(
-        string key, IReadOnlyDictionary<ChunkKey, MetadataValue> values, CancellationToken cancellationToken = default)
+        string key, IReadOnlyDictionary<ChunkKey, MetadataValue?> values, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(key);
         ArgumentNullException.ThrowIfNull(values);
@@ -382,20 +382,20 @@ public sealed class InMemoryBm25Index : IBm25Index, IChunkMetadataWritable, IChu
         _lock.EnterWriteLock();
         try
         {
-            var changed = new List<(int DocId, MetadataValue Value)>();
+            var changed = new List<(int DocId, IDictionary<string, MetadataValue> Metadata)>();
             foreach (var (docId, (chunk, _)) in _docs)
             {
                 if (values.TryGetValue(new ChunkKey(chunk.DocumentId.Value, chunk.ChunkIndex), out var value)
-                    && !(chunk.Metadata.TryGetValue(key, out var existing) && existing == value))
+                    && WithValue(chunk.Metadata, key, value is null, value.GetValueOrDefault()) is { } metadata)
                 {
-                    changed.Add((docId, value));
+                    changed.Add((docId, metadata));
                 }
             }
 
-            foreach (var (docId, value) in changed)
+            foreach (var (docId, metadata) in changed)
             {
                 var (chunk, length) = _docs[docId];
-                _docs[docId] = (chunk with { Metadata = WithEntry(chunk.Metadata, key, value) }, length);
+                _docs[docId] = (chunk with { Metadata = metadata }, length);
             }
 
             return Task.FromResult((long)changed.Count);
@@ -445,6 +445,26 @@ public sealed class InMemoryBm25Index : IBm25Index, IChunkMetadataWritable, IChu
         bool overwrite) =>
         (!chunk.Metadata.TryGetValue(key, out var existing) || (overwrite && existing != value))
         && MetadataFilterMatcher.Matches(chunk, filter);
+
+    /// <summary>
+    /// Returns a copy of <paramref name="metadata"/> with <paramref name="key"/> set to
+    /// <paramref name="value"/>, or removed when <paramref name="remove"/> is set; or
+    /// <see langword="null"/> when that changes nothing.
+    /// </summary>
+    internal static Dictionary<string, MetadataValue>? WithValue(
+        IDictionary<string, MetadataValue> metadata, string key, bool remove, MetadataValue value)
+    {
+        var has = metadata.TryGetValue(key, out var existing);
+        if (!remove)
+            return has && existing == value ? null : WithEntry(metadata, key, value);
+
+        if (!has)
+            return null;
+
+        var removed = new Dictionary<string, MetadataValue>(metadata, StringComparer.Ordinal);
+        removed.Remove(key);
+        return removed;
+    }
 
     /// <summary>Returns a copy of <paramref name="metadata"/> with <paramref name="key"/> set.</summary>
     internal static Dictionary<string, MetadataValue> WithEntry(

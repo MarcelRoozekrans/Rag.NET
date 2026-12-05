@@ -213,6 +213,114 @@ public sealed class ChunkMetadataTaggerTests
     }
 
     [Fact]
+    public async Task Set_WithAFilterOnTheOverwrittenKey_StillUpdatesTheIndex()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var store = await StoreAsync(ct);
+        using var index = Index();
+        var tagger = new ChunkMetadataTagger(store, index);
+
+        var result = await tagger.SetChunkMetadataAsync("allowed_roles", "hr", Filter("allowed_roles", "sales"), overwrite: true, ct);
+
+        Assert.Equal(new ChunkMetadataTagResult(1, 1), result);
+        Assert.Equal("hr", await IndexValueAsync(index, "a", 1, ct));
+    }
+
+    [Fact]
+    public async Task Set_RepeatedAfterAFailedIndexWrite_WithAFilterOnTheOverwrittenKey_CompletesIt()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var store = await StoreAsync(ct);
+        using var index = new FailingOnceIndex();
+        index.Add(Chunk("a", 1, ("provider_id", "wiki"), ("allowed_roles", "sales")));
+        var tagger = new ChunkMetadataTagger(store, index);
+        var filter = Filter("allowed_roles", "sales");
+
+        await Assert.ThrowsAsync<IOException>(() => tagger.SetChunkMetadataAsync("allowed_roles", "hr", filter, overwrite: true, ct));
+        var result = await tagger.SetChunkMetadataAsync("allowed_roles", "hr", filter, overwrite: true, ct);
+
+        Assert.Equal(new ChunkMetadataTagResult(0, 1), result);
+        Assert.Equal(0, await index.CountChunksMissingKeyAsync("allowed_roles", null, ct));
+        Assert.Single(index.Search("policy", 10, Filter("allowed_roles", "hr")));
+    }
+
+    [Fact]
+    public async Task Set_WhenOnlyTheIndexHoldsTheKey_RemovesItFromTheIndex()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var store = new InMemoryVectorStore();
+        await store.StoreAsync([Embedded(Chunk("a", 0, ("provider_id", "wiki")))], ct);
+        using var index = new InMemoryBm25Index();
+        index.Add(Chunk("a", 0, ("provider_id", "wiki"), ("allowed_roles", "sales")));
+        var tagger = new ChunkMetadataTagger(store, index);
+
+        var predicted = await tagger.CountChunksToSetAsync("allowed_roles", "hr", Filter("provider_id", "mail"), overwrite: false, ct);
+        var result = await tagger.SetChunkMetadataAsync("allowed_roles", "hr", Filter("provider_id", "mail"), overwrite: false, ct);
+
+        Assert.Equal(new ChunkMetadataTagResult(0, 1), result);
+        Assert.Equal(predicted, result);
+        Assert.Null(await IndexValueAsync(index, "a", 0, ct));
+    }
+
+    [Fact]
+    public async Task Set_WithDuplicateIndexEntriesForAChunk_UpdatesEveryEntry()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var store = await StoreAsync(ct);
+        using var index = new InMemoryBm25Index();
+        index.Add(Chunk("a", 1, ("provider_id", "wiki"), ("allowed_roles", "sales")));
+        index.Add(Chunk("a", 1, ("provider_id", "wiki")));
+        var tagger = new ChunkMetadataTagger(store, index);
+
+        var predicted = await tagger.CountChunksToSetAsync("allowed_roles", "hr", Filter("provider_id", "none"), overwrite: false, ct);
+        var result = await tagger.SetChunkMetadataAsync("allowed_roles", "hr", Filter("provider_id", "none"), overwrite: false, ct);
+
+        Assert.Equal(new ChunkMetadataTagResult(0, 1), result);
+        Assert.Equal(predicted, result);
+        Assert.Equal(0, await index.CountChunksMissingKeyAsync("allowed_roles", null, ct));
+    }
+
+    [Fact]
+    public async Task Set_OnAChunkStoredSparseOnly_UpdatesTheIndex()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var store = new InMemoryVectorStore();
+        await store.StoreSparseAsync(
+            [(Embedded(Chunk("s", 0, ("provider_id", "wiki"))), new SparseVector { Indices = new[] { 1 }, Values = new[] { 1f } })],
+            ct);
+        using var index = new InMemoryBm25Index();
+        index.Add(Chunk("s", 0, ("provider_id", "wiki")));
+        var tagger = new ChunkMetadataTagger(store, index);
+
+        var result = await tagger.SetChunkMetadataAsync("allowed_roles", "hr", null, overwrite: false, ct);
+
+        Assert.Equal(new ChunkMetadataTagResult(1, 1), result);
+        Assert.Equal("hr", await IndexValueAsync(index, "s", 0, ct));
+    }
+
+    [Fact]
+    public async Task Set_OnAFederationWithAMemberThatCannotLookUp_ThrowsBeforeWritingEither()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var first = await StoreAsync(ct);
+        using var inner = new InMemoryVectorStore();
+        var federated = new FederatedVectorStore([first, new WriteOnlyStore(inner)], new FederatedStoreOptions());
+        using var index = Index();
+        var tagger = new ChunkMetadataTagger(federated, index);
+
+        var ex = await Assert.ThrowsAsync<NotSupportedException>(() =>
+            tagger.SetChunkMetadataAsync("allowed_roles", "hr", null, overwrite: false, ct));
+
+        Assert.Contains(nameof(IChunkLookup), ex.Message, StringComparison.Ordinal);
+        Assert.Equal(2, await first.CountChunksMissingKeyAsync("allowed_roles", null, ct));
+        Assert.Equal(2, await index.CountChunksMissingKeyAsync("allowed_roles", null, ct));
+    }
+
+    private static async Task<MetadataValue?> IndexValueAsync(
+        IChunkMetadataSyncable index, string docId, int chunkIndex, CancellationToken ct) =>
+        (await index.GetChunkMetadataValuesAsync("allowed_roles", ct)).Single(e => e.Key == new ChunkKey(docId, chunkIndex)).Value;
+
+    [Fact]
     public async Task Set_WithNoIndex_TagsTheStoreAlone()
     {
         var ct = TestContext.Current.CancellationToken;
@@ -298,7 +406,7 @@ public sealed class ChunkMetadataTaggerTests
             _inner.CountChunksToSetAsync(key, value, filter, overwrite, cancellationToken);
 
         public async Task<long> SetChunkMetadataValuesAsync(
-            string key, IReadOnlyDictionary<ChunkKey, MetadataValue> values, CancellationToken cancellationToken = default)
+            string key, IReadOnlyDictionary<ChunkKey, MetadataValue?> values, CancellationToken cancellationToken = default)
         {
             if (Interlocked.Increment(ref _writes) == 1)
             {
@@ -340,7 +448,7 @@ public sealed class ChunkMetadataTaggerTests
             _inner.GetChunkMetadataValuesAsync(key, cancellationToken);
 
         public Task<long> SetChunkMetadataValuesAsync(
-            string key, IReadOnlyDictionary<ChunkKey, MetadataValue> values, CancellationToken cancellationToken = default)
+            string key, IReadOnlyDictionary<ChunkKey, MetadataValue?> values, CancellationToken cancellationToken = default)
         {
             if (!_failed)
             {

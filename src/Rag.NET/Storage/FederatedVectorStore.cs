@@ -114,6 +114,28 @@ public sealed class FederatedVectorStore : IVectorStore, IScoreScaleAware, IChun
         }
     }
 
+    /// <summary>Whether every federated store can serve chunk lookups.</summary>
+    /// <remarks>
+    /// For <c>ChunkMetadataTagger</c>, which writes metadata to every member and must then read back
+    /// every chunk it may have changed; a member it cannot read from would leave the keyword index
+    /// out of step for that member's chunks.
+    /// </remarks>
+    internal bool SupportsChunkLookupOnEveryStore
+    {
+        get
+        {
+            for (var i = 0; i < _stores.Count; i++)
+            {
+                if (_stores[i] is not IChunkLookup { SupportsChunkLookup: true })
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+    }
+
     /// <inheritdoc/>
     /// <remarks>
     /// First store to hold a key wins, in registration order, so a chunk present in two stores is

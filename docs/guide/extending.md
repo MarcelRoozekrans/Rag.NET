@@ -327,8 +327,8 @@ never overwritten with stale metadata; a point skipped that way is retried.
 registered `IVectorStore` and `IBm25Index`. Its `CountChunksToSetAsync` and `SetChunkMetadataAsync`
 take the interface's arguments and return a `ChunkMetadataTagResult` with `StoreChunks` and
 `KeywordIndexChunks`, which is `null` for a tagger built without an index. The store is the source
-of truth. The tagger writes the store, then sets the index's value of every chunk whose store copy
-matches the filter to the store's value. It reads the store through `IChunkLookup` and the index
+of truth. The tagger writes the store, then sets the index's value of every chunk it holds to the
+store's value, removing the key where the store has none. It reads the store through `IChunkLookup` and the index
 through `IChunkMetadataSyncable`, below, and checks every capability it needs before writing
 either copy. A repeat of the same call completes a write whose second half failed. `ragnet tag`
 runs through it.
@@ -349,15 +349,16 @@ public interface IChunkMetadataSyncable
 
     Task<long> SetChunkMetadataValuesAsync(
         string key,
-        IReadOnlyDictionary<ChunkKey, MetadataValue> values,
+        IReadOnlyDictionary<ChunkKey, MetadataValue?> values,
         CancellationToken cancellationToken = default);
 }
 ```
 
 `GetChunkMetadataValuesAsync` returns every chunk the copy holds, with its value for `key`, or
-`null` when it has none. `SetChunkMetadataValuesAsync` sets `key` on each named chunk to the value
-given for it, keeps every other metadata entry, skips a chunk the copy does not hold, and returns
-the number of chunks changed, not counting one that already held the value.
+`null` when it has none, and a chunk held twice once per entry. `SetChunkMetadataValuesAsync` sets
+`key` on each named chunk to the value given for it, or removes it where the value is `null`. It
+keeps every other metadata entry, changes every entry of a chunk held twice, skips a chunk the copy
+does not hold, and returns the number of entries changed, not counting one that already matched.
 
 **Currently implemented by:** `InMemoryBm25Index` and `SqliteBm25Index` (#1166). The SQLite index
 writes in one transaction and updates its in-memory copy after the commit, under the same lock as

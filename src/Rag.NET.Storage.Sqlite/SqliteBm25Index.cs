@@ -189,8 +189,9 @@ public sealed class SqliteBm25Index : IBm25Index, IChunkMetadataWritable, IChunk
         try
         {
             return await WriteMetadataAsync(
-                key,
-                chunk => InMemoryBm25Index.WouldChange(chunk, key, value, filter, overwrite) ? value : (MetadataValue?)null)
+                chunk => InMemoryBm25Index.WouldChange(chunk, key, value, filter, overwrite)
+                    ? InMemoryBm25Index.WithEntry(chunk.Metadata, key, value)
+                    : null)
                 .ConfigureAwait(false);
         }
         finally
@@ -227,7 +228,7 @@ public sealed class SqliteBm25Index : IBm25Index, IChunkMetadataWritable, IChunk
     /// <see cref="SetChunkMetadataAsync"/>.
     /// </remarks>
     public async Task<long> SetChunkMetadataValuesAsync(
-        string key, IReadOnlyDictionary<ChunkKey, MetadataValue> values, CancellationToken cancellationToken = default)
+        string key, IReadOnlyDictionary<ChunkKey, MetadataValue?> values, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(key);
         ArgumentNullException.ThrowIfNull(values);
@@ -239,11 +240,9 @@ public sealed class SqliteBm25Index : IBm25Index, IChunkMetadataWritable, IChunk
         try
         {
             return await WriteMetadataAsync(
-                key,
                 chunk => values.TryGetValue(new ChunkKey(chunk.DocumentId.Value, chunk.ChunkIndex), out var value)
-                    && !(chunk.Metadata.TryGetValue(key, out var existing) && existing == value)
-                        ? value
-                        : (MetadataValue?)null)
+                    ? InMemoryBm25Index.WithValue(chunk.Metadata, key, value is null, value.GetValueOrDefault())
+                    : null)
                 .ConfigureAwait(false);
         }
         finally
@@ -252,9 +251,9 @@ public sealed class SqliteBm25Index : IBm25Index, IChunkMetadataWritable, IChunk
         }
     }
 
-    // Sets key on each row for which newValue returns a value, in one transaction, then publishes
+    // Rewrites each row for which newMetadata returns metadata, in one transaction, then publishes
     // the changed rows to the in-memory copy. The caller holds _metadataWriteLock.
-    private async Task<long> WriteMetadataAsync(string key, Func<TextChunk, MetadataValue?> newValue)
+    private async Task<long> WriteMetadataAsync(Func<TextChunk, IDictionary<string, MetadataValue>?> newMetadata)
     {
         var changes = new List<(int DocId, IDictionary<string, MetadataValue> Metadata)>();
         using (var conn = SqliteStoreHelper.OpenConnection(_dbPath))
@@ -262,8 +261,8 @@ public sealed class SqliteBm25Index : IBm25Index, IChunkMetadataWritable, IChunk
         {
             foreach (var (docId, chunk) in ReadRows(conn, transaction))
             {
-                if (newValue(chunk) is { } value)
-                    changes.Add((docId, InMemoryBm25Index.WithEntry(chunk.Metadata, key, value)));
+                if (newMetadata(chunk) is { } metadata)
+                    changes.Add((docId, metadata));
             }
 
             using var update = conn.CreateCommand();

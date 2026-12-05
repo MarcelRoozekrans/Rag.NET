@@ -29,19 +29,27 @@ public interface IChunkMetadataSyncable
     /// <param name="key">The metadata key to read, such as <c>allowed_roles</c>.</param>
     /// <param name="cancellationToken">Cancels the read.</param>
     /// <returns>
-    /// One entry per chunk, with <see langword="null"/> for a chunk that has no entry for the key.
+    /// One entry per chunk this copy holds, with <see langword="null"/> for a chunk that has no entry
+    /// for the key. A copy that holds a chunk twice returns it twice.
     /// </returns>
     Task<IReadOnlyList<(ChunkKey Key, MetadataValue? Value)>> GetChunkMetadataValuesAsync(
         string key, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Sets <paramref name="key"/> on each chunk named in <paramref name="values"/> to the value given
-    /// for it, keeping every other metadata entry.
+    /// for it, or removes the key where the value is <see langword="null"/>, keeping every other
+    /// metadata entry.
     /// </summary>
-    /// <param name="key">The metadata key to set.</param>
-    /// <param name="values">The value per chunk. A chunk this copy does not hold is skipped.</param>
+    /// <param name="key">The metadata key to set or remove.</param>
+    /// <param name="values">
+    /// The value per chunk, <see langword="null"/> to remove the key. A chunk this copy does not hold
+    /// is skipped, and every entry this copy holds for a named chunk is changed.
+    /// </param>
     /// <param name="cancellationToken">Cancels the write.</param>
-    /// <returns>The number of chunks changed. A chunk that already holds the value is not counted.</returns>
+    /// <returns>
+    /// The number of entries changed. An entry that already holds the value, or already lacks the key
+    /// it is to lose, is not counted.
+    /// </returns>
     Task<long> SetChunkMetadataValuesAsync(
-        string key, IReadOnlyDictionary<ChunkKey, MetadataValue> values, CancellationToken cancellationToken = default);
+        string key, IReadOnlyDictionary<ChunkKey, MetadataValue?> values, CancellationToken cancellationToken = default);
 }

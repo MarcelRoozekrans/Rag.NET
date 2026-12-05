@@ -189,23 +189,25 @@ public sealed class SqliteBm25IndexMetadataWriteTests : IAsyncDisposable
     }
 
     [Fact]
-    public async Task SetValues_SetsEachNamedChunk_SkipsAnEqualValue_AndSurvivesARestart()
+    public async Task SetValues_SetsOrRemovesEachNamedChunk_AndSurvivesARestart()
     {
         var ct = TestContext.Current.CancellationToken;
         var index = Seeded();
-        var values = new Dictionary<ChunkKey, MetadataValue>
+        var values = new Dictionary<ChunkKey, MetadataValue?>
         {
             [new ChunkKey("a", 0)] = "hr",
-            [new ChunkKey("a", 1)] = "sales",
+            [new ChunkKey("a", 1)] = null,
             [new ChunkKey("z", 9)] = "hr",
+            [new ChunkKey("b", 0)] = null,
         };
 
-        Assert.Equal(1, await index.SetChunkMetadataValuesAsync("allowed_roles", values, ct));
+        Assert.Equal(2, await index.SetChunkMetadataValuesAsync("allowed_roles", values, ct));
         Assert.Equal("hr", Hit(index, "a", 0).Metadata["allowed_roles"]);
 
         var reopened = Open();
         Assert.Equal("hr", Hit(reopened, "a", 0).Metadata["allowed_roles"]);
         Assert.Equal("wiki", Hit(reopened, "a", 0).Metadata["provider_id"]);
+        Assert.False(Hit(reopened, "a", 1).Metadata.ContainsKey("allowed_roles"));
         Assert.False(Hit(reopened, "b", 0).Metadata.ContainsKey("allowed_roles"));
     }
 }

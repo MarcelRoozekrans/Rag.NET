@@ -160,21 +160,22 @@ public sealed class InMemoryBm25IndexMetadataWriteTests
     }
 
     [Fact]
-    public async Task SetValues_SetsEachNamedChunk_SkipsAnEqualValue_AndLeavesTheRest()
+    public async Task SetValues_SetsOrRemovesEachNamedChunk_SkipsAnUnchangedOne_AndLeavesTheRest()
     {
         var ct = TestContext.Current.CancellationToken;
         using var index = Index();
-        var values = new Dictionary<ChunkKey, MetadataValue>
+        var values = new Dictionary<ChunkKey, MetadataValue?>
         {
             [new ChunkKey("a", 0)] = "hr",
-            [new ChunkKey("a", 1)] = "sales",
+            [new ChunkKey("a", 1)] = null,
             [new ChunkKey("z", 9)] = "hr",
+            [new ChunkKey("b", 0)] = null,
         };
 
-        Assert.Equal(1, await index.SetChunkMetadataValuesAsync("allowed_roles", values, ct));
+        Assert.Equal(2, await index.SetChunkMetadataValuesAsync("allowed_roles", values, ct));
         Assert.Equal("hr", Hit(index, "a", 0).Metadata["allowed_roles"]);
         Assert.Equal("wiki", Hit(index, "a", 0).Metadata["provider_id"]);
-        Assert.Equal("sales", Hit(index, "a", 1).Metadata["allowed_roles"]);
+        Assert.False(Hit(index, "a", 1).Metadata.ContainsKey("allowed_roles"));
         Assert.False(Hit(index, "b", 0).Metadata.ContainsKey("allowed_roles"));
         Assert.True(((IChunkMetadataSyncable)index).SupportsMetadataSync);
     }
