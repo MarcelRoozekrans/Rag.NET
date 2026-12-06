@@ -85,6 +85,18 @@
     <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
       <_Parameter1>Rag.NET.Benchmarks</_Parameter1>
     </AssemblyAttribute>
+    <!-- For PurposedEmbedding: every dense embedding call names its purpose through that one
+         internal helper, so the call sites cannot drift apart in how they apply the hook (#888).
+         Rag.NET, Rag.NET.GraphRag and Rag.NET.Chunking are listed above. -->
+    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
+      <_Parameter1>Rag.NET.Raptor</_Parameter1>
+    </AssemblyAttribute>
+    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
+      <_Parameter1>Rag.NET.Memory</_Parameter1>
+    </AssemblyAttribute>
+    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
+      <_Parameter1>Rag.NET.QueryTechniques</_Parameter1>
+    </AssemblyAttribute>
   </ItemGroup>
 
   <ItemGroup>

@@ -61,6 +61,9 @@
     <!-- The gate is internal to each vector-store assembly that links it, so it is linked here too
          rather than reached through InternalsVisibleTo from eight packages. -->
     <Compile Include="..\..\src\Shared\VectorStoreInitialisationGate.cs" Link="VectorStores\VectorStoreInitialisationGate.cs" />
+    <!-- The recording embedder is shared with the Raptor and Evaluation test projects (#888). -->
+    <Compile Include="..\Shared\PurposeRecordingEmbeddingGenerator.cs" Link="Embeddings\PurposeRecordingEmbeddingGenerator.cs" />
+    <Compile Include="..\Shared\PurposeHooks.cs" Link="Embeddings\PurposeHooks.cs" />
   </ItemGroup>
 
 </Project>

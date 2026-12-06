@@ -59,6 +59,46 @@ public static class RagBuilderExtensions
     }
 
     /// <summary>
+    /// Tells the embedding generator whether each call embeds a search query or a document (#888).
+    /// Every Rag.NET call to the dense embedder names its <see cref="EmbeddingPurpose"/>, and
+    /// <paramref name="hook"/> turns it into the <see cref="EmbeddingGenerationOptions"/> passed with
+    /// the call: an <c>input_type</c> in <see cref="EmbeddingGenerationOptions.AdditionalProperties"/>,
+    /// a <see cref="EmbeddingGenerationOptions.RawRepresentationFactory"/>, or whatever the
+    /// provider's adapter reads. Without this call Rag.NET passes no options.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The <paramref name="profile"/> is appended to the embedding model identity as
+    /// <c>#purpose=&lt;profile&gt;</c>, so with embedding versioning on, <c>ReindexStaleAsync</c>
+    /// re-embeds documents stored before the hook, or under another profile. Change the profile
+    /// whenever the hook changes what it returns.
+    /// </para>
+    /// <para>
+    /// The evaluators in Rag.NET.Evaluation and Rag.NET.Evaluation.Ragas compare like with like
+    /// and call the embedder without a purpose, so their scores stay comparable with past runs.
+    /// </para>
+    /// <para>A second call replaces the first.</para>
+    /// </remarks>
+    /// <param name="builder">The RAG builder.</param>
+    /// <param name="profile">A non-empty name for the mapping, without <c>#</c>.</param>
+    /// <param name="hook">
+    /// Returns the options for a purpose, or <see langword="null"/> for none. Rag.NET never changes
+    /// the returned instance, so the hook may return one cached instance per purpose.
+    /// </param>
+    /// <exception cref="ArgumentException"><paramref name="profile"/> is empty, blank or contains <c>#</c>.</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="hook"/> is <see langword="null"/>.</exception>
+    public static TBuilder UseEmbeddingPurpose<TBuilder>(
+        this TBuilder builder,
+        string profile,
+        Func<EmbeddingPurpose, EmbeddingGenerationOptions?> hook)
+        where TBuilder : IRagBuilder
+    {
+        var options = new EmbeddingPurposeOptions(profile, hook);
+        builder.Services.Replace(ServiceDescriptor.Singleton(options));
+        return builder;
+    }
+
+    /// <summary>
     /// Opt-in: inserts <see cref="ContextualCompressionRetrievalBehavior"/> into the retrieval pipeline
     /// so plain <c>RetrieveAsync</c> callers receive compressed text (not just <c>AskAsync</c>).
     /// Requires <c>UseContextualCompression</c> (from <c>Rag.NET.QueryTechniques</c>) to have been called first.
