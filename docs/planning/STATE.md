@@ -1,6 +1,10 @@
-**Last updated:** 2026-12-05. **Next:** #1166 is done. 3.4.0 was released on 2026-12-05. Release PR
-**#1177**, 3.5.0, carries #1176 and waits for the operator. Open: **#888**, additive; **#1128**
-when the simulator stalls again; and check that the next scheduled nightly is green.
+**Last updated:** 2026-12-06. **Next:** design **#888** on branch
+`docs/design-888-embedding-purpose`: embedding calls do not say whether they embed a query or a
+document. The operator chose it on 2026-12-06. Read the issue, check every `GenerateAsync` call it
+lists against main, then write a design record under `docs/plans/` and put each design choice to
+the operator with AskUserQuestion. It must stay non-breaking: breaking changes wait for 4.0. 3.5.0,
+with #1176, was released on 2026-12-05. Also open: **#1128** when the simulator stalls again, and
+Renovate's **#1169**, ngitlab v13.
 
 **#1176, merged** as 45daf6d4 on 2026-12-05, closes #1166. Both BM25 indexes implement
 `IChunkMetadataWritable`, `IChunkMetadataCountable` and a new optional `IChunkMetadataSyncable`:
