@@ -29,6 +29,8 @@ public sealed class EnsembleBehavior : IRetrievalBehavior
 {
     [Inject] public IVectorStore VectorStore { get; set; } = null!;
     [Inject] public IEmbeddingGenerator<string, Embedding<float>> Embedder { get; set; } = null!;
+    /// <summary>Turns the purpose of each embedding call into options; none when not registered (#888).</summary>
+    [Inject(Required = false)] public EmbeddingPurposeOptions? EmbeddingPurposeOptions { get; set; }
     [Inject] public IBm25Index Bm25Index { get; set; } = null!;
     [Inject(Required = false)] public ISparseEmbeddingGenerator? SparseGenerator { get; set; }
 
@@ -52,7 +54,7 @@ public sealed class EnsembleBehavior : IRetrievalBehavior
             MetadataFilter = opts.MetadataFilter,
         };
 
-        var queryVector = await QueryVectorResolver.ResolveAsync(opts, ctx.Query, Embedder, ct).ConfigureAwait(false);
+        var queryVector = await QueryVectorResolver.ResolveAsync(opts, ctx.Query, Embedder, EmbeddingPurposeOptions, ct).ConfigureAwait(false);
 
         if (VectorStore is IHybridSearchable nativeStore && CanDispatchNatively(opts))
         {

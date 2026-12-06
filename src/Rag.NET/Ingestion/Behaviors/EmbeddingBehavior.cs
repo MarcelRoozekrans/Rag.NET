@@ -14,6 +14,8 @@ public sealed class EmbeddingBehavior : IIngestionBehavior
     private static readonly IngestionOptions DefaultOptions = new();
 
     [Inject] public IEmbeddingGenerator<string, Embedding<float>> Embedder { get; set; } = null!;
+    /// <summary>Turns the purpose of each embedding call into options; none when not registered (#888).</summary>
+    [Inject(Required = false)] public EmbeddingPurposeOptions? EmbeddingPurposeOptions { get; set; }
 
     public async ValueTask<IngestionResult> HandleAsync(
         IngestionContext ctx, CancellationToken ct,
@@ -106,7 +108,8 @@ public sealed class EmbeddingBehavior : IIngestionBehavior
     {
         try
         {
-            var generated = await Embedder.GenerateAsync(texts, cancellationToken: ct).ConfigureAwait(false);
+            var generated = await Embedder.EmbedAsync(texts, EmbeddingPurpose.Document, EmbeddingPurposeOptions, ct)
+                .ConfigureAwait(false);
             if (generated.Count != texts.Count)
             {
                 throw new InvalidOperationException(

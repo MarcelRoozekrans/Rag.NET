@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using Microsoft.Extensions.AI;
 using Rag.NET.Models;
+using Rag.NET.Models.Options;
 
 namespace Rag.NET.PostRetrieval;
 
@@ -13,12 +14,40 @@ public static class MmrSelector
     /// <param name="lambda">
     /// Trade-off weight: 1.0 = pure relevance, 0.0 = pure diversity. Default 0.5.
     /// </param>
-    public static async Task<IReadOnlyList<SearchResult>> SelectAsync(
+    /// <remarks>Embeds without a purpose; the overload that takes <see cref="EmbeddingPurposeOptions"/> passes one.</remarks>
+    public static Task<IReadOnlyList<SearchResult>> SelectAsync(
         string query,
         IReadOnlyList<SearchResult> candidates,
         IEmbeddingGenerator<string, Embedding<float>> embedder,
         int topK,
         float lambda = 0.5f,
+        CancellationToken cancellationToken = default) =>
+        SelectAsync(query, candidates, embedder, embeddingPurpose: null, topK, lambda, cancellationToken);
+
+    /// <summary>
+    /// Greedily selects <paramref name="topK"/> results that are both relevant to
+    /// <paramref name="query"/> and maximally dissimilar from each other, embedding the query as
+    /// <see cref="EmbeddingPurpose.Query"/> and the candidates as <see cref="EmbeddingPurpose.Document"/>.
+    /// </summary>
+    /// <param name="query">The query the candidates were retrieved for.</param>
+    /// <param name="candidates">The candidates to select from.</param>
+    /// <param name="embedder">The dense embedding generator.</param>
+    /// <param name="embeddingPurpose">
+    /// The purpose hook (#888). With one, the query and the candidates embed in two calls, each with
+    /// its own purpose. Without one, they embed in a single batch with no options, the query first.
+    /// </param>
+    /// <param name="topK">The number of results to select.</param>
+    /// <param name="lambda">
+    /// Trade-off weight: 1.0 = pure relevance, 0.0 = pure diversity.
+    /// </param>
+    /// <param name="cancellationToken">Cancels the embedding calls.</param>
+    public static async Task<IReadOnlyList<SearchResult>> SelectAsync(
+        string query,
+        IReadOnlyList<SearchResult> candidates,
+        IEmbeddingGenerator<string, Embedding<float>> embedder,
+        EmbeddingPurposeOptions? embeddingPurpose,
+        int topK,
+        float lambda,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(candidates);
@@ -32,15 +61,8 @@ public static class MmrSelector
 
         var k = Math.Min(topK, candidates.Count);
 
-        var chunkTexts = candidates.Select(r => r.Chunk.Text).ToList();
-        var allTexts = new List<string>(chunkTexts.Count + 1) { query };
-        allTexts.AddRange(chunkTexts);
-
-        var allEmbeddings = await embedder.GenerateAsync(allTexts, cancellationToken: cancellationToken)
+        var (queryVec, chunkVecs) = await EmbedAsync(query, candidates, embedder, embeddingPurpose, cancellationToken)
             .ConfigureAwait(false);
-
-        var queryVec = allEmbeddings[0].Vector;
-        var chunkVecs = allEmbeddings.Skip(1).Select(e => e.Vector).ToArray();
 
         var selected = new List<(SearchResult Result, ReadOnlyMemory<float> Vector)>(k);
         var remaining = new bool[candidates.Count]; // true = already selected/removed
@@ -74,5 +96,37 @@ public static class MmrSelector
         }
 
         return selected.Select(s => s.Result).ToList();
+    }
+
+    /// <summary>
+    /// Embeds the query and the candidates. Without a hook this is the single batch MMR has always
+    /// made, so a host that registers none sees the same calls (#888).
+    /// </summary>
+    private static async Task<(ReadOnlyMemory<float> Query, ReadOnlyMemory<float>[] Candidates)> EmbedAsync(
+        string query,
+        IReadOnlyList<SearchResult> candidates,
+        IEmbeddingGenerator<string, Embedding<float>> embedder,
+        EmbeddingPurposeOptions? embeddingPurpose,
+        CancellationToken cancellationToken)
+    {
+        var chunkTexts = candidates.Select(r => r.Chunk.Text).ToList();
+
+        if (embeddingPurpose is null)
+        {
+            var allTexts = new List<string>(chunkTexts.Count + 1) { query };
+            allTexts.AddRange(chunkTexts);
+
+            var allEmbeddings = await embedder.GenerateAsync(allTexts, cancellationToken: cancellationToken)
+                .ConfigureAwait(false);
+            return (allEmbeddings[0].Vector, allEmbeddings.Skip(1).Select(e => e.Vector).ToArray());
+        }
+
+        var queryEmbeddings = await embedder
+            .EmbedAsync([query], EmbeddingPurpose.Query, embeddingPurpose, cancellationToken)
+            .ConfigureAwait(false);
+        var chunkEmbeddings = await embedder
+            .EmbedAsync(chunkTexts, EmbeddingPurpose.Document, embeddingPurpose, cancellationToken)
+            .ConfigureAwait(false);
+        return (queryEmbeddings[0].Vector, chunkEmbeddings.Select(e => e.Vector).ToArray());
     }
 }
