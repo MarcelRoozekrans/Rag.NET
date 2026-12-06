@@ -1,7 +1,7 @@
 # Telling the embedder whether it embeds a query or a document (#888)
 
 **Date:** 2026-12-06 · **Issue:** #888 · **Release:** a 3.x minor ·
-**Design choices made by the operator:** 2026-12-06 · **Build approved:** pending
+**Design choices made by the operator:** 2026-12-06 · **Build approved:** 2026-12-06
 
 ## Intent
 

@@ -1,12 +1,15 @@
-**Last updated:** 2026-12-06. **Next:** the operator approves the #888 design record
-`docs/plans/2026-12-06-embedding-purpose-design.md` on branch `docs/design-888-embedding-purpose`,
-then build it in the record's order, test-first, as one PR that closes #888. The operator chose
-every recommended option on 2026-12-06: an opt-in `Func<EmbeddingPurpose,
-EmbeddingGenerationOptions?>` hook in DI with overloads on the public helpers, HyDE as Document,
-MMR split only with a hook, the evaluators unchanged, a profile name in the model identity, a
-`PrefixEmbeddingGenerator` with a preset, and a Voyage example after reading the adapter's source.
-The issue listed 9 call sites; main has 23. 3.5.0, with #1176, was released on 2026-12-05. Also
-open: **#1128** when the simulator stalls again, and Renovate's **#1169**, ngitlab v13.
+**Last updated:** 2026-12-06. **Next:** build #888 on branch `docs/design-888-embedding-purpose`,
+following `docs/plans/2026-12-06-embedding-purpose-design.md`, which the operator approved on
+2026-12-06. Start at build step 1, failing tests first: `EmbeddingPurpose`,
+`EmbeddingPurposeOptions`, the internal call helper and the builder registration. Work through
+step 6 as one PR that closes #888, then rename the PR's title type to `feat`. The record's table
+lists all 23 call sites with their purpose; the issue listed 9. The operator chose every recommended
+option: an opt-in hook in DI with overloads on the public helpers, HyDE as Document, MMR split only
+with a hook, the evaluators unchanged, a profile name in the model identity, a
+`PrefixEmbeddingGenerator` with a preset, and a Voyage example only after reading the adapter's
+source. VoyageAI is never a dependency, only the docs illustration. 3.5.0, with #1176, was released
+on 2026-12-05. Also open: **#1128** when the simulator stalls again, and Renovate's **#1169**,
+ngitlab v13.
 
 **#1176, merged** as 45daf6d4 on 2026-12-05, closes #1166. Both BM25 indexes implement
 `IChunkMetadataWritable`, `IChunkMetadataCountable` and a new optional `IChunkMetadataSyncable`:
