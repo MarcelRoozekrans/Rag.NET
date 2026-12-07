@@ -7,6 +7,11 @@ namespace Rag.NET.Evaluation;
 /// embeddings of predicted and reference answers.
 /// Score of 1.0 = identical semantic content; 0.0 = completely unrelated.
 /// </summary>
+/// <remarks>
+/// It calls the embedder without an embedding purpose, even when <c>UseEmbeddingPurpose</c> is
+/// registered: both sides are answers, compared like with like, and leaving the purpose out keeps
+/// scores comparable with past baselines (#888).
+/// </remarks>
 public sealed class EmbeddingDistanceEvaluator(
     IEmbeddingGenerator<string, Embedding<float>> embedder) : IRagEvaluator
 {

@@ -1,6 +1,7 @@
 using Microsoft.Extensions.AI;
 using Rag.NET.Logging;
 using Rag.NET.Models;
+using Rag.NET.Models.Options;
 using Rag.NET.PostRetrieval;
 using ZeroAlloc.Inject;
 
@@ -10,6 +11,8 @@ namespace Rag.NET.Retrieval.Behaviors;
 public sealed class RedundancyFilterBehavior : IRetrievalBehavior
 {
     [Inject] public IEmbeddingGenerator<string, Embedding<float>> Embedder { get; set; } = null!;
+    /// <summary>Turns the purpose of each embedding call into options; none when not registered (#888).</summary>
+    [Inject(Required = false)] public EmbeddingPurposeOptions? EmbeddingPurposeOptions { get; set; }
 
     public async ValueTask<IReadOnlyList<SearchResult>> HandleAsync(
         RetrievalContext ctx, CancellationToken ct,
@@ -21,7 +24,7 @@ public sealed class RedundancyFilterBehavior : IRetrievalBehavior
 
         try
         {
-            var filtered = await RedundancyFilter.FilterAsync(results, Embedder, ctx.Options.RedundancyThreshold, ct)
+            var filtered = await RedundancyFilter.FilterAsync(results, EmbeddingPurposeOptions, Embedder, ctx.Options.RedundancyThreshold, ct)
                 .ConfigureAwait(false);
             return filtered;
         }

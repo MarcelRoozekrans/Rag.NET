@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging;
 using Rag.NET.Abstractions;
 using Rag.NET.Ingestion;
 using Rag.NET.Models;
+using Rag.NET.Models.Options;
 using ZeroAlloc.Inject;
 
 namespace Rag.NET.Ingestion.Behaviors;
@@ -18,6 +19,8 @@ public sealed class TagIngestionBehavior : IIngestionBehavior
     [Inject(Required = false)] public ITagIndex? TagIndex { get; set; }
     [Inject(Required = false)] public IEmbeddingGenerator<string, Embedding<float>>? Embedder { get; set; }
     [Inject(Required = false)] public ILogger<TagIngestionBehavior>? Logger { get; set; }
+    /// <summary>Turns the purpose of each embedding call into options; none when not registered (#888).</summary>
+    [Inject(Required = false)] public EmbeddingPurposeOptions? EmbeddingPurposeOptions { get; set; }
 
     public async ValueTask<IngestionResult> HandleAsync(
         IngestionContext ctx, CancellationToken ct,
@@ -37,8 +40,9 @@ public sealed class TagIngestionBehavior : IIngestionBehavior
 
             try
             {
+                // A tag value is stored and matched against queries, so it embeds as a document (#888).
                 var embeddings = await Embedder
-                    .GenerateAsync([value], cancellationToken: ct)
+                    .EmbedAsync([value], EmbeddingPurpose.Document, EmbeddingPurposeOptions, ct)
                     .ConfigureAwait(false);
                 TagIndex.Add(key, value, embeddings[0].Vector);
             }

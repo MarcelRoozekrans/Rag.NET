@@ -1,6 +1,7 @@
 using Microsoft.Extensions.AI;
 using Rag.NET.Logging;
 using Rag.NET.Models;
+using Rag.NET.Models.Options;
 using Rag.NET.PostRetrieval;
 using ZeroAlloc.Inject;
 
@@ -10,6 +11,8 @@ namespace Rag.NET.Retrieval.Behaviors;
 public sealed class MmrBehavior : IRetrievalBehavior
 {
     [Inject] public IEmbeddingGenerator<string, Embedding<float>> Embedder { get; set; } = null!;
+    /// <summary>Turns the purpose of each embedding call into options; none when not registered (#888).</summary>
+    [Inject(Required = false)] public EmbeddingPurposeOptions? EmbeddingPurposeOptions { get; set; }
 
     public async ValueTask<IReadOnlyList<SearchResult>> HandleAsync(
         RetrievalContext ctx, CancellationToken ct,
@@ -30,10 +33,10 @@ public sealed class MmrBehavior : IRetrievalBehavior
         try
         {
             var selected = await MmrSelector.SelectAsync(
-                ctx.Query, candidates, Embedder,
+                ctx.Query, candidates, EmbeddingPurposeOptions, Embedder,
                 topK: ctx.Options.TopK,
                 lambda: ctx.Options.MmrLambda,
-                cancellationToken: ct).ConfigureAwait(false);
+                ct).ConfigureAwait(false);
 
             return selected;
         }

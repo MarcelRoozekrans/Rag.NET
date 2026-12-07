@@ -1,3 +1,4 @@
+using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using Rag.NET.Abstractions;
 using Rag.NET.Models.Options;
@@ -18,7 +19,7 @@ public static class RagBuilderExtensions
         where TBuilder : IRagBuilder
     {
         builder.Services.AddSingleton(options ?? new SemanticChunkingOptions());
-        builder.Services.AddSingleton<SemanticChunkingStrategy>();
+        builder.Services.AddSingleton(CreateStrategy);
         builder.Services.AddSingleton<IChunkingStrategy>(sp => sp.GetRequiredService<SemanticChunkingStrategy>());
         builder.Services.AddSingleton<IDocumentChunkingStrategy>(sp => sp.GetRequiredService<SemanticChunkingStrategy>());
         builder.Services.AddSingleton<IChunkRefinementStrategy>(sp => sp.GetRequiredService<SemanticChunkingStrategy>());
@@ -34,8 +35,18 @@ public static class RagBuilderExtensions
         where TBuilder : IRagBuilder
     {
         builder.Services.AddSingleton(options ?? new SemanticChunkingOptions());
-        builder.Services.AddSingleton<SemanticChunkingStrategy>();
+        builder.Services.AddSingleton(CreateStrategy);
         builder.Services.AddSingleton<IChunkRefinementStrategy>(sp => sp.GetRequiredService<SemanticChunkingStrategy>());
         return builder;
     }
+
+    /// <summary>
+    /// Builds the strategy with the registered purpose hook, if any. A factory rather than type
+    /// activation, so the strategy's two constructors never make activation ambiguous (#888).
+    /// </summary>
+    private static SemanticChunkingStrategy CreateStrategy(IServiceProvider sp) =>
+        new(
+            sp.GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>(),
+            sp.GetService<EmbeddingPurposeOptions>(),
+            sp.GetRequiredService<SemanticChunkingOptions>());
 }

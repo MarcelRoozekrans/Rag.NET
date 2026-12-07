@@ -47,7 +47,7 @@ internal sealed class LegacyPageRankLocalSearch(
         // those chunks were mixed into the document store — the very thing that cost -0.21 answer
         // accuracy. With the stores separated there are none to sift, so the seeds are fetched.
         var entityResults = await GraphChunkSearch.SearchAsync(
-            chunkStore, embedder, ctx, "entity", options.LocalTopEntities, ct).ConfigureAwait(false);
+            chunkStore, embedder, embeddingPurpose: null, ctx, "entity", options.LocalTopEntities, ct).ConfigureAwait(false);
 
         if (entityResults.Count == 0)
             return results;

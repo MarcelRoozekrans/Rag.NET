@@ -1,5 +1,6 @@
 using Microsoft.Extensions.AI;
 using Rag.NET.Models;
+using Rag.NET.Models.Options;
 
 namespace Rag.NET.PostRetrieval;
 
@@ -10,8 +11,29 @@ public static class RedundancyFilter
     /// Re-embeds all chunks in a single batch call, then greedily accepts each chunk
     /// only if its similarity to every previously accepted chunk is below <paramref name="threshold"/>.
     /// </summary>
+    /// <remarks>Embeds without a purpose; the overload that takes <see cref="EmbeddingPurposeOptions"/> passes one.</remarks>
+    public static Task<IReadOnlyList<SearchResult>> FilterAsync(
+        IReadOnlyList<SearchResult> results,
+        IEmbeddingGenerator<string, Embedding<float>> embedder,
+        float threshold,
+        CancellationToken cancellationToken = default) =>
+        FilterAsync(results, embeddingPurpose: null, embedder, threshold, cancellationToken);
+
+    /// <summary>
+    /// Filters out near-duplicate chunks using cosine similarity of their embeddings. The chunks
+    /// are compared with each other, so they embed as <see cref="EmbeddingPurpose.Document"/>.
+    /// </summary>
+    /// <param name="results">The results to filter.</param>
+    /// <param name="embeddingPurpose">
+    /// The purpose hook (#888); without one the call passes no options. It comes before
+    /// <paramref name="embedder"/> so that no call written for the overload without it can bind to this one.
+    /// </param>
+    /// <param name="embedder">The dense embedding generator.</param>
+    /// <param name="threshold">The similarity at or above which a chunk counts as a duplicate.</param>
+    /// <param name="cancellationToken">Cancels the embedding call.</param>
     public static async Task<IReadOnlyList<SearchResult>> FilterAsync(
         IReadOnlyList<SearchResult> results,
+        EmbeddingPurposeOptions? embeddingPurpose,
         IEmbeddingGenerator<string, Embedding<float>> embedder,
         float threshold,
         CancellationToken cancellationToken = default)
@@ -23,7 +45,8 @@ public static class RedundancyFilter
             return Array.Empty<SearchResult>();
 
         var texts = results.Select(r => r.Chunk.Text).ToList();
-        var embeddings = await embedder.GenerateAsync(texts, cancellationToken: cancellationToken).ConfigureAwait(false);
+        var embeddings = await embedder.EmbedAsync(texts, EmbeddingPurpose.Document, embeddingPurpose, cancellationToken)
+            .ConfigureAwait(false);
 
         var vectors = embeddings.Select(e => e.Vector).ToArray();
         var accepted = new List<(SearchResult Result, ReadOnlyMemory<float> Vector)>();

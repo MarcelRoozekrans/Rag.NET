@@ -30,6 +30,7 @@ internal static class GraphChunkSearch
     public static async Task<IReadOnlyList<SearchResult>> SearchAsync(
         GraphChunkStore chunkStore,
         IEmbeddingGenerator<string, Embedding<float>> embedder,
+        EmbeddingPurposeOptions? embeddingPurpose,
         RetrievalContext ctx,
         string graphType,
         int topK,
@@ -40,7 +41,7 @@ internal static class GraphChunkSearch
             return [];
         }
 
-        var vector = await ResolveQueryVectorAsync(ctx, embedder, ct).ConfigureAwait(false);
+        var vector = await ResolveQueryVectorAsync(ctx, embedder, embeddingPurpose, ct).ConfigureAwait(false);
 
         // The caller's own MetadataFilter is preserved and the kind is added, so a caller who scoped
         // retrieval to one tenant or source keeps that scope when the graph store is consulted.
@@ -58,6 +59,7 @@ internal static class GraphChunkSearch
     private static async Task<ReadOnlyMemory<float>> ResolveQueryVectorAsync(
         RetrievalContext ctx,
         IEmbeddingGenerator<string, Embedding<float>> embedder,
+        EmbeddingPurposeOptions? embeddingPurpose,
         CancellationToken ct)
     {
         // Empty means absent — the same contract TextChunk.Embedding uses.
@@ -66,8 +68,12 @@ internal static class GraphChunkSearch
             return supplied;
         }
 
-        var text = ctx.Options.EmbeddingTextOverride ?? ctx.Query;
-        var embeddings = await embedder.GenerateAsync([text], cancellationToken: ct).ConfigureAwait(false);
+        // A HyDE override is a hypothetical document, compared with stored ones, as in the core
+        // QueryVectorResolver (#888).
+        var (text, purpose) = ctx.Options.EmbeddingTextOverride is { } hypothetical
+            ? (hypothetical, EmbeddingPurpose.Document)
+            : (ctx.Query, EmbeddingPurpose.Query);
+        var embeddings = await embedder.EmbedAsync([text], purpose, embeddingPurpose, ct).ConfigureAwait(false);
         return embeddings[0].Vector;
     }
 }

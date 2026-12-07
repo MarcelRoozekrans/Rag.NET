@@ -31,6 +31,7 @@ public sealed partial class GraphRagSearch : IGraphRagSearch
     private readonly GraphChunkStore _chunkStore;
     private readonly IVectorStore _documentStore;
     private readonly IEmbeddingGenerator<string, Embedding<float>> _embedder;
+    private readonly EmbeddingPurposeOptions? _embeddingPurpose;
     private readonly IChatClient _chatClient;
     private readonly LocalSearchContextOptions _options;
     private readonly LocalSearchContextBuilder _builder;
@@ -89,11 +90,39 @@ public sealed partial class GraphRagSearch : IGraphRagSearch
         LocalSearchContextOptions options,
         IEnumerable<IRetrievalGuard> guards,
         ILogger<GraphRagSearch>? logger)
+        : this(graphStore, chunkStore, documentStore, embedder, embeddingPurpose: null, chatClient, options, guards, logger)
+    {
+    }
+
+    /// <summary>
+    /// Creates the search with the registered guards and the embedding purpose hook (#888): the
+    /// query embeds as <see cref="EmbeddingPurpose.Query"/> for entity selection.
+    /// </summary>
+    /// <param name="graphStore">Where entities, relationships and communities live.</param>
+    /// <param name="chunkStore">The graph's own vector store, holding entity chunks.</param>
+    /// <param name="documentStore">The document store, read by key for source chunks.</param>
+    /// <param name="embedder">Embeds the query for entity selection.</param>
+    /// <param name="embeddingPurpose">The purpose hook; <see langword="null"/> passes no options.</param>
+    /// <param name="chatClient">Generates the answer.</param>
+    /// <param name="options">Budget and ranking settings.</param>
+    /// <param name="guards">The retrieval guards run over graph context.</param>
+    /// <param name="logger">Optional; absent means no diagnostics, not a failure.</param>
+    public GraphRagSearch(
+        IGraphStore graphStore,
+        GraphChunkStore chunkStore,
+        IVectorStore documentStore,
+        IEmbeddingGenerator<string, Embedding<float>> embedder,
+        EmbeddingPurposeOptions? embeddingPurpose,
+        IChatClient chatClient,
+        LocalSearchContextOptions options,
+        IEnumerable<IRetrievalGuard> guards,
+        ILogger<GraphRagSearch>? logger)
     {
         _graphStore = graphStore ?? throw new ArgumentNullException(nameof(graphStore));
         _chunkStore = chunkStore ?? throw new ArgumentNullException(nameof(chunkStore));
         _documentStore = documentStore ?? throw new ArgumentNullException(nameof(documentStore));
         _embedder = embedder ?? throw new ArgumentNullException(nameof(embedder));
+        _embeddingPurpose = embeddingPurpose;
         _chatClient = chatClient ?? throw new ArgumentNullException(nameof(chatClient));
         _options = options ?? throw new ArgumentNullException(nameof(options));
         ArgumentNullException.ThrowIfNull(guards);
@@ -234,7 +263,8 @@ public sealed partial class GraphRagSearch : IGraphRagSearch
     private async Task<IReadOnlyList<GraphEntity>> SelectEntitiesAsync(string query, CancellationToken ct)
     {
         var topK = _options.TopKEntities * _options.EntityOversampleScaler;
-        var embeddings = await _embedder.GenerateAsync([query], cancellationToken: ct).ConfigureAwait(false);
+        var embeddings = await _embedder.EmbedAsync([query], EmbeddingPurpose.Query, _embeddingPurpose, ct)
+            .ConfigureAwait(false);
 
         var hits = await _chunkStore.Store.SearchAsync(
             embeddings[0].Vector,

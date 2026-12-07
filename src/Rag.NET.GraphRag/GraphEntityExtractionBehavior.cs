@@ -7,6 +7,7 @@ using Rag.NET.Abstractions;
 using Rag.NET.Graph;
 using Rag.NET.Ingestion;
 using Rag.NET.Models;
+using Rag.NET.Models.Options;
 using Rag.NET.Telemetry;
 
 namespace Rag.NET.GraphRag;
@@ -39,6 +40,7 @@ public sealed partial class GraphEntityExtractionBehavior : IIngestionBehavior
 
     private readonly IChatClient _chatClient;
     private readonly IEmbeddingGenerator<string, Embedding<float>> _embedder;
+    private readonly EmbeddingPurposeOptions? _embeddingPurpose;
     private readonly IGraphStore _graphStore;
     private readonly GraphRagOptions _options;
     private readonly IChunkSanitiser[] _sanitisers;
@@ -86,11 +88,36 @@ public sealed partial class GraphEntityExtractionBehavior : IIngestionBehavior
         GraphRagOptions options,
         IEnumerable<IChunkSanitiser> sanitisers,
         ILogger<GraphEntityExtractionBehavior>? logger)
+        : this(chatClient, embedder, embeddingPurpose: null, graphStore, options, sanitisers, logger)
+    {
+    }
+
+    /// <summary>
+    /// Creates the behaviour with the registered sanitisers and the embedding purpose hook (#888):
+    /// entity and relationship descriptions are stored and searched, so they embed as
+    /// <see cref="EmbeddingPurpose.Document"/>.
+    /// </summary>
+    /// <param name="chatClient">Extracts entities and relationships.</param>
+    /// <param name="embedder">Embeds the extracted descriptions.</param>
+    /// <param name="embeddingPurpose">The purpose hook; <see langword="null"/> passes no options.</param>
+    /// <param name="graphStore">Where entities and relationships are written.</param>
+    /// <param name="options">Extraction settings.</param>
+    /// <param name="sanitisers">The chunk sanitisers, in the order they run.</param>
+    /// <param name="logger">Optional; absent means no diagnostics, not a failure.</param>
+    public GraphEntityExtractionBehavior(
+        IChatClient chatClient,
+        IEmbeddingGenerator<string, Embedding<float>> embedder,
+        EmbeddingPurposeOptions? embeddingPurpose,
+        IGraphStore graphStore,
+        GraphRagOptions options,
+        IEnumerable<IChunkSanitiser> sanitisers,
+        ILogger<GraphEntityExtractionBehavior>? logger)
     {
         ArgumentNullException.ThrowIfNull(sanitisers);
 
         _chatClient = chatClient;
         _embedder = embedder;
+        _embeddingPurpose = embeddingPurpose;
         _graphStore = graphStore;
         _options = options;
         _sanitisers = [.. sanitisers];
@@ -402,7 +429,8 @@ public sealed partial class GraphEntityExtractionBehavior : IIngestionBehavior
     {
         try
         {
-            var generated = await _embedder.GenerateAsync(texts, cancellationToken: ct).ConfigureAwait(false);
+            var generated = await _embedder.EmbedAsync(texts, EmbeddingPurpose.Document, _embeddingPurpose, ct)
+                .ConfigureAwait(false);
             if (generated.Count != texts.Count)
             {
                 // Inside the wrap on purpose: the generator answered, wrongly, and indexing the

@@ -1,6 +1,15 @@
-**Last updated:** 2026-12-05. **Next:** #1166 is done. 3.4.0 was released on 2026-12-05. Release PR
-**#1177**, 3.5.0, carries #1176 and waits for the operator. Open: **#888**, additive; **#1128**
-when the simulator stalls again; and check that the next scheduled nightly is green.
+**Last updated:** 2026-12-06. **Next:** build #888 on branch `docs/design-888-embedding-purpose`,
+following `docs/plans/2026-12-06-embedding-purpose-design.md`, which the operator approved on
+2026-12-06. Start at build step 1, failing tests first: `EmbeddingPurpose`,
+`EmbeddingPurposeOptions`, the internal call helper and the builder registration. Work through
+step 6 as one PR that closes #888, then rename the PR's title type to `feat`. The record's table
+lists all 23 call sites with their purpose; the issue listed 9. The operator chose every recommended
+option: an opt-in hook in DI with overloads on the public helpers, HyDE as Document, MMR split only
+with a hook, the evaluators unchanged, a profile name in the model identity, a
+`PrefixEmbeddingGenerator` with a preset, and a Voyage example only after reading the adapter's
+source. VoyageAI is never a dependency, only the docs illustration. 3.5.0, with #1176, was released
+on 2026-12-05. Also open: **#1128** when the simulator stalls again, and Renovate's **#1169**,
+ngitlab v13.
 
 **#1176, merged** as 45daf6d4 on 2026-12-05, closes #1166. Both BM25 indexes implement
 `IChunkMetadataWritable`, `IChunkMetadataCountable` and a new optional `IChunkMetadataSyncable`:

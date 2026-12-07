@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Rag.NET.Abstractions;
+using Rag.NET.Models.Options;
 using Rag.NET.DependencyInjection;
 using Rag.NET.Graph;
 using Rag.NET.GraphRag.LocalSearch;
@@ -163,6 +164,7 @@ public static class RagBuilderExtensions
                 sp.GetRequiredService<GraphChunkStore>(),
                 sp.GetRequiredService<IVectorStore>(),
                 sp.GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>(),
+                sp.GetService<EmbeddingPurposeOptions>(),
                 options.SummarizationChatClient ?? sp.GetRequiredService<IChatClient>(),
                 localSearchOptions,
                 sp.GetServices<IRetrievalGuard>(),
@@ -182,6 +184,7 @@ public static class RagBuilderExtensions
             new GraphEntityExtractionBehavior(
                 options.ExtractionChatClient ?? sp.GetRequiredService<IChatClient>(),
                 sp.GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>(),
+                sp.GetService<EmbeddingPurposeOptions>(),
                 sp.GetRequiredService<IGraphStore>(),
                 options,
                 sp.GetServices<IChunkSanitiser>(),
@@ -191,6 +194,7 @@ public static class RagBuilderExtensions
             new CommunityDetectionBehavior(
                 options.SummarizationChatClient ?? sp.GetRequiredService<IChatClient>(),
                 sp.GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>(),
+                sp.GetService<EmbeddingPurposeOptions>(),
                 sp.GetRequiredService<IGraphStore>(),
                 options,
                 sp.GetServices<IChunkSanitiser>(),
@@ -214,6 +218,7 @@ public static class RagBuilderExtensions
                 retrievalOptions,
                 sp.GetRequiredService<GraphChunkStore>(),
                 sp.GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>(),
+                sp.GetService<EmbeddingPurposeOptions>(),
                 sp.GetRequiredService<IGraphStore>(),
                 sp.GetRequiredService<IVectorStore>(),
                 sp.GetServices<IRetrievalGuard>(),

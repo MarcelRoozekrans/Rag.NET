@@ -11,6 +11,8 @@ public sealed class VectorStoreBehavior : IRetrievalBehavior
 {
     [Inject] public IVectorStore VectorStore { get; set; } = null!;
     [Inject] public IEmbeddingGenerator<string, Embedding<float>> Embedder { get; set; } = null!;
+    /// <summary>Turns the purpose of each embedding call into options; none when not registered (#888).</summary>
+    [Inject(Required = false)] public EmbeddingPurposeOptions? EmbeddingPurposeOptions { get; set; }
 
     public async ValueTask<IReadOnlyList<SearchResult>> HandleAsync(
         RetrievalContext ctx, CancellationToken ct,
@@ -24,7 +26,7 @@ public sealed class VectorStoreBehavior : IRetrievalBehavior
             MetadataFilter = opts.MetadataFilter,
         };
 
-        var queryVector = await QueryVectorResolver.ResolveAsync(opts, ctx.Query, Embedder, ct).ConfigureAwait(false);
+        var queryVector = await QueryVectorResolver.ResolveAsync(opts, ctx.Query, Embedder, EmbeddingPurposeOptions, ct).ConfigureAwait(false);
 
         var results = await VectorStore.SearchAsync(queryVector, searchOptions, ct).ConfigureAwait(false);
         // Terminal — does not call next

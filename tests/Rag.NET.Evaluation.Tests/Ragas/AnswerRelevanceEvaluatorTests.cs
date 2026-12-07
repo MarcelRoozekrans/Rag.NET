@@ -237,4 +237,16 @@ public sealed class AnswerRelevanceEvaluatorTests
             client.Prompts,
             prompt => prompt.Contains("Generate 1 different questions", StringComparison.Ordinal));
     }
+
+    [Fact]
+    public async Task ScoreAsync_CallsTheEmbedderWithoutAPurpose()
+    {
+        // The question and the synthetic questions are compared like with like (#888).
+        var embeddings = new Rag.NET.Tests.Embeddings.PurposeRecordingEmbeddingGenerator();
+
+        await Evaluator(Cooperative(), embeddings).ScoreAsync(Sample(), TestContext.Current.CancellationToken);
+
+        Assert.NotEmpty(embeddings.Calls);
+        Assert.All(embeddings.Calls, c => Assert.Null(c.Options));
+    }
 }
