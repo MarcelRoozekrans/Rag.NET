@@ -16,7 +16,8 @@ internal static class CacheKeyGenerator
     /// The embedding-cache key for <paramref name="textToEmbed"/> embedded for
     /// <paramref name="purpose"/>. Without a hook it is the key <see cref="ForEmbedding(string)"/>
     /// gives, so existing entries stay valid. With one, the purpose and the profile join the key:
-    /// the same text yields different vectors per purpose, and per profile (#888).
+    /// the same text yields different vectors per purpose, and per profile (#888). Its own prefix
+    /// keeps it apart from every legacy key, whatever the text.
     /// </summary>
     internal static string ForEmbedding(
         string textToEmbed, EmbeddingPurpose purpose, EmbeddingPurposeOptions? embeddingPurpose)
@@ -24,7 +25,7 @@ internal static class CacheKeyGenerator
         if (embeddingPurpose is null)
             return ForEmbedding(textToEmbed);
 
-        return "rag:embed:" + Hash(embeddingPurpose.Profile + "#" + purpose + "#" + textToEmbed);
+        return "rag:embed:purpose:" + Hash(embeddingPurpose.Profile + "#" + purpose + "#" + textToEmbed);
     }
 
     internal static string ForResult(string query, RetrievalOptions options)

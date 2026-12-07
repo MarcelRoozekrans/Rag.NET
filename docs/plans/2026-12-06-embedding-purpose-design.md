@@ -201,3 +201,8 @@ Made on 2026-12-06 and 2026-12-07. The operator chose the two marked *chosen*.
   store is not re-embedded by `ReindexStaleAsync`; stamping and re-indexing it is #1189.
   The guide's prefix table separates the e5 instruct models, which take a task instruction on
   queries and no prefix on documents.
+- **Second review round.** Purposed embedding-cache keys take their own `rag:embed:purpose:`
+  prefix, since a legacy key for the literal text `<profile>#<purpose>#<text>` hashed the same.
+  The precomputed-vector check runs first in `ChunkingBehavior`, before the tag and parent-chunk
+  behaviours write anything, and again in `EmbeddingBehavior` for chunks a custom behaviour adds
+  in between. `OverwriteBehavior`'s up-front delete still runs before it, by its own design.

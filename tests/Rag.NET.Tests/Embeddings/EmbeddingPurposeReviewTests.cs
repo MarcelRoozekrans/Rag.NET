@@ -155,4 +155,61 @@ public class EmbeddingPurposeReviewTests
         Assert.Equal(["plain"], Assert.Single(embedder.Calls).Inputs);
         Assert.Equal([1f, 2f], ctx.EmbeddedChunks[0].Embedding.ToArray());
     }
+
+    // ── Second review round ──────────────────────────────────────────────────
+
+    [Fact]
+    public void CacheKey_APurposedKey_NeverEqualsTheLegacyKeyOfAnyText()
+    {
+        // The purposed key hashed "<profile>#<purpose>#<text>"; the legacy key of that very text
+        // was the same hash, so a stale legacy entry could answer a purposed query.
+        var purposed = Rag.NET.Caching.CacheKeyGenerator.ForEmbedding("Paris", EmbeddingPurpose.Query, PurposeHooks.Options("e5"));
+
+        Assert.NotEqual(Rag.NET.Caching.CacheKeyGenerator.ForEmbedding("e5#Query#Paris"), purposed, StringComparer.Ordinal);
+        Assert.StartsWith("rag:embed:purpose:", purposed, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ChunkingBehavior_WithAHook_RejectsPrecomputedVectors_BeforeAnyLaterBehaviourRuns()
+    {
+        var sut = new ChunkingBehavior { EmbeddingPurposeOptions = PurposeHooks.Options("e5") };
+        var nextRan = false;
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => sut.HandleAsync(
+            ContextWithAPrecomputedChunk(), TestContext.Current.CancellationToken,
+            (c, _) =>
+            {
+                nextRan = true;
+                return Done(c, CancellationToken.None);
+            }).AsTask());
+
+        Assert.False(nextRan);
+        Assert.Contains("doc-1", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ChunkingBehavior_WithoutAHook_PassesPrecomputedVectorsOn()
+    {
+        var sut = new ChunkingBehavior();
+        var nextRan = false;
+
+        await sut.HandleAsync(
+            ContextWithAPrecomputedChunk(), TestContext.Current.CancellationToken,
+            (c, _) =>
+            {
+                nextRan = true;
+                return Done(c, CancellationToken.None);
+            });
+
+        Assert.True(nextRan);
+    }
+
+    [Fact]
+    public void TheDefaultIngestionPipeline_RunsTheCheck_BeforeTheBehavioursThatWrite()
+    {
+        var order = new Rag.NET.DependencyInjection.IngestionPipelineBuilder().GetBehaviorTypes().ToList();
+
+        Assert.True(order.IndexOf(typeof(ChunkingBehavior)) < order.IndexOf(typeof(TagIngestionBehavior)));
+        Assert.True(order.IndexOf(typeof(ChunkingBehavior)) < order.IndexOf(typeof(ParentDocumentIngestionBehavior)));
+    }
 }
