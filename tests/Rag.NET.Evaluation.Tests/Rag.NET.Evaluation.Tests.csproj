@@ -24,4 +24,9 @@
     <PackageReference Include="NSubstitute" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- The evaluators call the embedder without a purpose (#888); the recording embedder shows it. -->
+    <Compile Include="..\Shared\PurposeRecordingEmbeddingGenerator.cs" Link="Embeddings\PurposeRecordingEmbeddingGenerator.cs" />
+  </ItemGroup>
+
 </Project>

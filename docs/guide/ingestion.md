@@ -986,3 +986,68 @@ An overload taking explicit dependencies (`versionStore`, `embedder`, `vectorSto
 - **Re-indexing takes the document's lock.** `ReindexStaleAsync` holds the same per-`DocumentId` lock as `IngestAsync` and `DeleteAsync` from the chunk read to the stamp, so a delete of that document waits for the re-index and then removes what it stored, and an ingest of it runs before or after, never in between. A delete that finished after the run read the stamps but before it took the lock is caught too: under the lock the run reads the stamps again. A document whose chunks were removed with it fails on the chunk read and lands in `Failed`, as before; one whose chunks survive and whose stamp is gone is skipped and left out of the result. That check needs the ingestor to have the same `IEmbeddingVersionStore`, which `UseEmbeddingVersioning` arranges, and it covers stamped documents only: a document re-indexed through `IncludeUnstamped` has no stamp to check, so delete it through an ingestor that shares the run's `IRagDataManager`. The extra stamp read happens once per stale document that still has stored chunks. The lock is per process: a re-index and a delete in separate processes are not ordered. Search results can still transiently mix old- and new-model vectors while a run is in progress — prefer running `ReindexStaleAsync` while ingestion is paused.
 - **Documents with no stamp.** Documents ingested before `UseEmbeddingVersioning` was registered have no stamp, so their vectors may come from any model. With an `IRagDataManager`, the run lists them in `Unstamped` and leaves them alone, because a first run on a large corpus would otherwise re-embed all of it. Set `o.IncludeUnstamped = true` in `UseEmbeddingVersioning` to re-index and stamp them in the same run. Without a data manager nothing lists the documents, so re-ingest them once. A document whose stamping failed is in the same state: the failure is logged as a warning and ingestion still succeeds, but until it is stamped it shows up as unstamped.
 - The `ragnet reindex --stale` CLI command ships with the CLI tool (Milestone 3).
+
+## Query and document embeddings
+
+Asymmetric embedding models encode a search query and a stored document differently, and they retrieve worse when they cannot tell which one they get. Voyage and Cohere read an `input_type`, Gemini a `task_type`, and e5 and bge expect a prefix on the text itself. `IEmbeddingGenerator.GenerateAsync` has no field for this, so by default Rag.NET passes no options and every text embeds the same way.
+
+`UseEmbeddingPurpose` lets you say how each purpose maps onto your provider. Every call Rag.NET makes to the dense embedder names an `EmbeddingPurpose`, and your hook turns it into the `EmbeddingGenerationOptions` passed with that call:
+
+```csharp
+services.AddRagNet(rag => rag.UseEmbeddingPurpose(
+    "cohere-input-type",
+    purpose => purpose == EmbeddingPurpose.Query ? queryOptions : documentOptions));
+```
+
+`queryOptions` and `documentOptions` are instances you build once. Rag.NET never changes them, so concurrent calls can share them. Without `UseEmbeddingPurpose` nothing changes: no options are passed and the calls are the same ones as before.
+
+### Which calls are queries
+
+| Purpose | Calls |
+| --- | --- |
+| `Query` | The search query in vector, hybrid, tag, GraphRAG local and global search; the recall query of persistent conversation memory; the query that extractive compression scores sentences against. |
+| `Document` | Chunks at ingestion and re-indexing, tag values, RAPTOR summaries, GraphRAG entity descriptions and community reports, stored memory exchanges, the sentences semantic chunking and extractive compression compare, and results the redundancy filter compares with each other. |
+
+Two retrieval calls embed as `Document`. HyDE's hypothetical answers are documents compared with stored documents, so both the averaged hypotheses and a single hypothesis embed as `Document`. MMR embeds the query as `Query` and the candidates as `Document`, so with a hook it makes two calls where it made one.
+
+Two embedders get no options. A separate `SemanticChunkingOptions.ChunkingEmbedder` may be another provider, and its vectors never leave the chunker. The evaluators in `Rag.NET.Evaluation` and `Rag.NET.Evaluation.Ragas` compare like with like, so their scores stay comparable with earlier runs. A `RaptorOptions.SummaryEmbedder` does get the hook: its summaries are searched with query vectors from the main embedder.
+
+### Mapping a purpose onto a provider
+
+What the hook should return depends on what your `IEmbeddingGenerator` adapter reads, so check its source. An adapter that copies `AdditionalProperties` into the request takes the provider's field there. One that exposes its SDK's request type takes it through `RawRepresentationFactory`.
+
+| Provider | Query | Document |
+| --- | --- | --- |
+| Cohere `input_type` | `search_query` | `search_document` |
+| Gemini `task_type` | `RETRIEVAL_QUERY` | `RETRIEVAL_DOCUMENT` |
+| Voyage `input_type` | `query` | `document` |
+
+The two Voyage adapters for Microsoft.Extensions.AI do not read a per-call `input_type` (checked against their source on 2026-12-07). tryAGI's `VoyageAI` reads only `ModelId` and `Dimensions` from the options. `VoyageAI.Microsoft.Extensions.AI` takes an `InputType` per generator instance, which defaults to `document`, so it embeds queries as documents too. A hook has nothing to set on either. To get both input types from the second adapter, register a delegating generator that sends each call to an instance configured for the purpose the call carries.
+
+### Prefix models: e5 and bge
+
+Models such as e5 expect the purpose as a prefix on the text. `PrefixEmbeddingGenerator` wraps any generator, including the bundled `OnnxEmbeddingGenerator` or a remote endpoint, and prepends the prefix for the call's purpose. Register its preset hook with it:
+
+```csharp
+services.AddSingleton<IEmbeddingGenerator<string, Embedding<float>>>(
+    new PrefixEmbeddingGenerator(e5Generator, queryPrefix: "query: ", documentPrefix: "passage: "));
+
+services.AddRagNet(rag => rag.UseEmbeddingPurpose("e5-prefix", PrefixEmbeddingGenerator.PurposeHook));
+```
+
+The preset hook puts the purpose under `PrefixEmbeddingGenerator.PurposeKey` in `AdditionalProperties`. The decorator removes that key before the call goes on, so the provider never sees it. Register the preset hook only together with the decorator; without it, the key reaches your adapter as an unknown property.
+
+| Model | `queryPrefix` | `documentPrefix` |
+| --- | --- | --- |
+| e5 (`intfloat/e5-*`) | `"query: "` | `"passage: "` |
+| bge English v1.5 (`BAAI/bge-*-en-v1.5`) | `"Represent this sentence for searching relevant passages: "` | `""` |
+
+### Profiles and re-indexing
+
+The first argument of `UseEmbeddingPurpose` is a profile name. It must be non-empty and must not contain `#`. With [embedding versioning](#embedding-versioning--re-indexing) on, the profile joins the stamped model identity as `#purpose=<profile>`, also when you set `EmbeddingVersioningOptions.ModelId`. Documents embedded before you registered the hook, or under another profile, then read as stale, and `ReindexStaleAsync` re-embeds them with the hook. Change the profile whenever you change what the hook returns. Identities without a hook do not change, so upgrading Rag.NET marks nothing stale.
+
+`ReindexStaleAsync(serviceProvider)` uses the registered hook. The overload with explicit dependencies takes it as its `embeddingPurpose` argument.
+
+`MmrSelector.SelectAsync`, `RedundancyFilter.FilterAsync`, `TagRetriever`, `ExtractiveCompressor`, `PersistentConversationMemory`, `SemanticChunkingStrategy`, `RaptorIngestionBehavior` and the GraphRAG search and ingestion classes each have an overload or constructor that takes `EmbeddingPurposeOptions`, for composition without `AddRagNet`. The builder extensions pass the registered hook to them.
+
+The CLI builds its embedder from configuration and has no hook; it embeds without a purpose.

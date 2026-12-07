@@ -163,3 +163,30 @@ Each step starts with its failing tests.
 5. `PrefixEmbeddingGenerator` and the preset hook.
 6. Read the Voyage adapters' source, then write the docs and the package README notes. One PR that
    closes #888.
+
+## Amendments during the build
+
+Made on 2026-12-06 and 2026-12-07. The operator chose the two marked *chosen*.
+
+- **The explicit `ReindexStaleAsync` overload** *(chosen)*: a new overload takes
+  `EmbeddingPurposeOptions? embeddingPurpose` after `vectorStore`, with every parameter required
+  except the token. A second overload with optional parameters would have made a call such as
+  `ReindexStaleAsync(store, embedder, vectors, null)` ambiguous. The same rule shaped every other
+  overload: the new parameter sits where no existing call can bind it, and the new constructors take
+  every parameter as required.
+- **Override embedders** *(chosen)*: a `RaptorOptions.SummaryEmbedder` gets the hook, because its
+  summaries are searched with query vectors from the main embedder. A
+  `SemanticChunkingOptions.ChunkingEmbedder` gets no options: it may be another provider, and its
+  vectors never leave the chunker.
+- **`GraphGlobalSearchBehavior` needs the hook.** It does not call the embedder itself, but it
+  reaches `GraphChunkSearch`, which does. It gained a constructor like the other GraphRAG classes;
+  its five-argument constructor keeps no hook.
+- **`PrefixEmbeddingGenerator` forwards no options** when the purpose key was all the options held,
+  so the inner generator sees the call it saw before the hook. A derived options type is always
+  forwarded.
+- **Voyage.** Neither Microsoft.Extensions.AI adapter reads a per-call `input_type`. tryAGI
+  `VoyageAI` at 7e0d02d151bf reads only `ModelId` and `Dimensions`. `VoyageAI.Microsoft.Extensions.AI`
+  at ac1fb6cc1983 sets `InputType` per generator instance, defaulting to `Document`. As decision 7
+  says, the guide states this and the e5 example takes the Voyage example's place.
+- **Prefixes and provider values** were checked against their primary sources: the e5 and bge v1.5
+  model cards, and the Cohere, Gemini and Voyage API references.

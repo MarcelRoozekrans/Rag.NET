@@ -19,6 +19,11 @@ namespace Rag.NET.Evaluation.Ragas;
 /// that at temperature 0 returned <c>n</c> identical questions and silently collapsed the mean to
 /// a single sample. And the cosine, which ranges over [-1, 1], is clamped to the documented [0, 1]
 /// instead of letting a negative similarity propagate into the aggregate.
+/// <para>
+/// It calls the embedder without an embedding purpose, even when <c>UseEmbeddingPurpose</c> is
+/// registered: the question and the synthetic questions are compared like with like, and leaving
+/// the purpose out keeps scores comparable with past baselines (#888).
+/// </para>
 /// </remarks>
 public sealed class AnswerRelevanceEvaluator : IRagasMetric
 {
