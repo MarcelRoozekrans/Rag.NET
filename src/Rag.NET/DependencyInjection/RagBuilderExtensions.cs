@@ -71,7 +71,9 @@ public static class RagBuilderExtensions
     /// The <paramref name="profile"/> is appended to the embedding model identity as
     /// <c>#purpose=&lt;profile&gt;</c>, so with embedding versioning on, <c>ReindexStaleAsync</c>
     /// re-embeds documents stored before the hook, or under another profile. Change the profile
-    /// whenever the hook changes what it returns.
+    /// whenever documents would embed differently: a different hook, different options from it, or
+    /// different prefixes on a <c>PrefixEmbeddingGenerator</c>, whose preset hook returns the same
+    /// options whatever the prefixes are.
     /// </para>
     /// <para>
     /// The evaluators in Rag.NET.Evaluation and Rag.NET.Evaluation.Ragas compare like with like

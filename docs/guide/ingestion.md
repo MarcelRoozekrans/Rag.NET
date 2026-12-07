@@ -1047,7 +1047,7 @@ The instruct models take a one-sentence task description instead of `query: `, a
 
 ### Profiles and re-indexing
 
-The first argument of `UseEmbeddingPurpose` is a profile name. It must be non-empty and must not contain `#`. With [embedding versioning](#embedding-versioning--re-indexing) on, the profile joins the stamped model identity as `#purpose=<profile>`, also when you set `EmbeddingVersioningOptions.ModelId`. Documents embedded before you registered the hook, or under another profile, then read as stale, and `ReindexStaleAsync` re-embeds them with the hook. Change the profile whenever you change what the hook returns. Identities without a hook do not change, so upgrading Rag.NET marks nothing stale.
+The first argument of `UseEmbeddingPurpose` is a profile name. It must be non-empty and must not contain `#`. With [embedding versioning](#embedding-versioning--re-indexing) on, the profile joins the stamped model identity as `#purpose=<profile>`, also when you set `EmbeddingVersioningOptions.ModelId`. Documents embedded before you registered the hook, or under another profile, then read as stale, and `ReindexStaleAsync` re-embeds them with the hook. Change the profile whenever documents would embed differently: a different hook, different options from it, or different prefixes on a `PrefixEmbeddingGenerator`. The preset hook returns the same options whatever the prefixes are, so a new `documentPrefix` alone leaves the identity unchanged, and `ReindexStaleAsync` keeps the vectors embedded with the old one. Identities without a hook do not change, so upgrading Rag.NET marks nothing stale.
 
 `ReindexStaleAsync(serviceProvider)` uses the registered hook. The overload with explicit dependencies takes it as its `embeddingPurpose` argument.
 

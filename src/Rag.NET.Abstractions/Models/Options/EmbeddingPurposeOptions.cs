@@ -17,7 +17,9 @@ namespace Rag.NET.Models.Options;
 /// The <see cref="Profile"/> names the mapping. It joins the embedding model identity that
 /// embedding versioning stamps on each document, so <c>ReindexStaleAsync</c> finds documents
 /// embedded before the hook was registered, or under another profile. Change the profile whenever
-/// the hook changes what it returns.
+/// documents would embed differently: a different hook, different options from it, or different
+/// prefixes on a <c>PrefixEmbeddingGenerator</c>, whose preset hook returns the same options
+/// whatever the prefixes are.
 /// </para>
 /// </remarks>
 public sealed class EmbeddingPurposeOptions
