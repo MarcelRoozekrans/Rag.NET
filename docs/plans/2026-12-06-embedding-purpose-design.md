@@ -206,3 +206,12 @@ Made on 2026-12-06 and 2026-12-07. The operator chose the two marked *chosen*.
   The precomputed-vector check runs first in `ChunkingBehavior`, before the tag and parent-chunk
   behaviours write anything, and again in `EmbeddingBehavior` for chunks a custom behaviour adds
   in between. `OverwriteBehavior`'s up-front delete still runs before it, by its own design.
+- **Third review round.** Two docs findings. The guide explains how a delegating generator for
+  the Voyage adapter learns the purpose: through the key the preset hook sets, removed before
+  forwarding. A separate RAPTOR summary embedder gets the hook too, so with the prefix preset it
+  needs its own `PrefixEmbeddingGenerator`.
+- **Fourth review round.** The preset hook returns the same options whatever the prefixes are, so
+  a new `documentPrefix` alone left the stamped identity unchanged and `ReindexStaleAsync` kept
+  the old vectors. The guide and the doc comments on `EmbeddingPurposeOptions` and
+  `UseEmbeddingPurpose` now say to change the profile whenever documents would embed
+  differently, prefixes included.
