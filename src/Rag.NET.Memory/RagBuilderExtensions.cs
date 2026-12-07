@@ -32,6 +32,7 @@ public static class RagBuilderExtensions
                 pipeline,
                 sp.GetRequiredService<IVectorStore>(),
                 sp.GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>(),
+                sp.GetService<EmbeddingPurposeOptions>(),
                 persistentOpts,
                 sp.GetService<ILogger<PersistentConversationMemory>>());
         return builder;

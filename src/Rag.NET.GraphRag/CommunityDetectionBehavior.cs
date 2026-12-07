@@ -6,6 +6,7 @@ using Rag.NET.Graph;
 using Rag.NET.Graph.Algorithms;
 using Rag.NET.Ingestion;
 using Rag.NET.Models;
+using Rag.NET.Models.Options;
 using Rag.NET.Telemetry;
 
 namespace Rag.NET.GraphRag;
@@ -77,6 +78,33 @@ public sealed class CommunityDetectionBehavior(
 
     /// <summary>Where runs publish their report set; <see langword="null"/> means through the ingest.</summary>
     private readonly GraphChunkStore? _reportStore;
+
+    private readonly EmbeddingPurposeOptions? _embeddingPurpose;
+
+    /// <summary>
+    /// Creates the behaviour as the constructor with a report store does, with the embedding
+    /// purpose hook (#888): reports are stored and searched, so they embed as
+    /// <see cref="EmbeddingPurpose.Document"/>.
+    /// </summary>
+    /// <param name="chatClient">Writes the community reports.</param>
+    /// <param name="embedder">Embeds the reports.</param>
+    /// <param name="embeddingPurpose">The purpose hook; <see langword="null"/> passes no options.</param>
+    /// <param name="graphStore">The graph communities are detected over and written to.</param>
+    /// <param name="options">Detection and report settings.</param>
+    /// <param name="sanitisers">The chunk sanitisers, in the order they run.</param>
+    /// <param name="reportStore">The graph's own vector store, which receives the embedded reports.</param>
+    public CommunityDetectionBehavior(
+        IChatClient chatClient,
+        IEmbeddingGenerator<string, Embedding<float>> embedder,
+        EmbeddingPurposeOptions? embeddingPurpose,
+        IGraphStore graphStore,
+        GraphRagOptions options,
+        IEnumerable<IChunkSanitiser> sanitisers,
+        GraphChunkStore reportStore)
+        : this(chatClient, embedder, graphStore, options, sanitisers, reportStore)
+    {
+        _embeddingPurpose = embeddingPurpose;
+    }
 
     /// <summary>The sanitisers community reports go through; empty when none.</summary>
     internal IReadOnlyList<IChunkSanitiser> Sanitisers => _sanitisers;
@@ -895,7 +923,8 @@ public sealed class CommunityDetectionBehavior(
         GeneratedEmbeddings<Embedding<float>> embeddings;
         try
         {
-            embeddings = await embedder.GenerateAsync(reportTexts, cancellationToken: ct).ConfigureAwait(false);
+            embeddings = await embedder.EmbedAsync(reportTexts, EmbeddingPurpose.Document, _embeddingPurpose, ct)
+                .ConfigureAwait(false);
             if (embeddings.Count != reportTexts.Count)
             {
                 // Inside the wrap on purpose: the generator answered, wrongly, and indexing the

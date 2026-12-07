@@ -1,6 +1,7 @@
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using Rag.NET.Abstractions;
+using Rag.NET.Models.Options;
 using Rag.NET.DependencyInjection;
 using Rag.NET.Ingestion.Behaviors;
 using Rag.NET.Raptor.Store;
@@ -81,6 +82,7 @@ public static class RagBuilderExtensions
             new RaptorIngestionBehavior(
                 options.SummaryChatClient ?? sp.GetRequiredService<IChatClient>(),
                 options.SummaryEmbedder ?? sp.GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>(),
+                sp.GetService<EmbeddingPurposeOptions>(),
                 options,
                 sp.GetService<IRaptorLeafStore>()));
 

@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Rag.NET.Abstractions;
 using Rag.NET.Graph;
 using Rag.NET.Models;
+using Rag.NET.Models.Options;
 using Rag.NET.Retrieval;
 using Rag.NET.Telemetry;
 
@@ -19,6 +20,7 @@ public sealed class GraphGlobalSearchBehavior : IRetrievalBehavior
     private readonly GraphRagGlobalSearchOptions options;
     private readonly GraphChunkStore chunkStore;
     private readonly IEmbeddingGenerator<string, Embedding<float>> embedder;
+    private readonly EmbeddingPurposeOptions? embeddingPurpose;
     private readonly IGraphStore graphStore;
     private readonly GraphContextGuard guard;
 
@@ -75,6 +77,34 @@ public sealed class GraphGlobalSearchBehavior : IRetrievalBehavior
         IVectorStore documentStore,
         IEnumerable<IRetrievalGuard> guards,
         ILogger<GraphGlobalSearchBehavior>? logger = null)
+        : this(chatClient, options, chunkStore, embedder, embeddingPurpose: null, graphStore, documentStore, guards, logger)
+    {
+    }
+
+    /// <summary>
+    /// Creates the behaviour with the registered guards and the embedding purpose hook (#888): the
+    /// query embeds as <see cref="EmbeddingPurpose.Query"/>, a HyDE override as
+    /// <see cref="EmbeddingPurpose.Document"/>.
+    /// </summary>
+    /// <param name="chatClient">Writes the map and reduce answers.</param>
+    /// <param name="options">Batch size, candidate count and the optional chat client override.</param>
+    /// <param name="chunkStore">The graph's own vector store, holding community reports.</param>
+    /// <param name="embedder">Embeds the query for the report fetch.</param>
+    /// <param name="embeddingPurpose">The purpose hook; <see langword="null"/> passes no options.</param>
+    /// <param name="graphStore">Where communities and their current reports live.</param>
+    /// <param name="documentStore">The document store the guards read.</param>
+    /// <param name="guards">The retrieval guards run over community reports.</param>
+    /// <param name="logger">Optional; absent means no diagnostics, not a failure.</param>
+    public GraphGlobalSearchBehavior(
+        IChatClient chatClient,
+        GraphRagGlobalSearchOptions options,
+        GraphChunkStore chunkStore,
+        IEmbeddingGenerator<string, Embedding<float>> embedder,
+        EmbeddingPurposeOptions? embeddingPurpose,
+        IGraphStore graphStore,
+        IVectorStore documentStore,
+        IEnumerable<IRetrievalGuard> guards,
+        ILogger<GraphGlobalSearchBehavior>? logger)
     {
         ArgumentNullException.ThrowIfNull(graphStore);
         ArgumentNullException.ThrowIfNull(documentStore);
@@ -84,6 +114,7 @@ public sealed class GraphGlobalSearchBehavior : IRetrievalBehavior
         this.options = options;
         this.chunkStore = chunkStore;
         this.embedder = embedder;
+        this.embeddingPurpose = embeddingPurpose;
         this.graphStore = graphStore;
         guard = new GraphContextGuard(guards, documentStore, (ILogger?)logger ?? NullLogger.Instance);
     }
@@ -191,6 +222,7 @@ public sealed class GraphGlobalSearchBehavior : IRetrievalBehavior
         var reports = await GraphChunkSearch.SearchAsync(
             chunkStore,
             embedder,
+            embeddingPurpose,
             ctx,
             CommunityReportKind,
             limit,

@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using Microsoft.Extensions.AI;
 using Rag.NET.Ingestion;
 using Rag.NET.Models;
+using Rag.NET.Models.Options;
 using Rag.NET.Raptor.Math;
 using Rag.NET.Raptor.Store;
 using Rag.NET.Telemetry;
@@ -32,6 +33,29 @@ public sealed class RaptorIngestionBehavior(
 
     private readonly Lock _buildGate = new();
     private int _leavesAtLastBuild = -1;
+    private readonly EmbeddingPurposeOptions? _embeddingPurpose;
+
+    /// <summary>
+    /// Creates the behaviour with the embedding purpose hook (#888). Cluster summaries are stored
+    /// and searched, so they embed as <see cref="EmbeddingPurpose.Document"/>, also through
+    /// <see cref="RaptorOptions.SummaryEmbedder"/> when one is set: its vectors share the store with
+    /// the main embedder's and are searched by its query vectors.
+    /// </summary>
+    /// <param name="chatClient">Writes the cluster summaries.</param>
+    /// <param name="embedder">Embeds the summaries unless <see cref="RaptorOptions.SummaryEmbedder"/> is set.</param>
+    /// <param name="embeddingPurpose">The purpose hook; <see langword="null"/> passes no options.</param>
+    /// <param name="options">The RAPTOR settings.</param>
+    /// <param name="leafStore">Holds the leaves of a corpus-scope tree, if any.</param>
+    public RaptorIngestionBehavior(
+        IChatClient chatClient,
+        IEmbeddingGenerator<string, Embedding<float>> embedder,
+        EmbeddingPurposeOptions? embeddingPurpose,
+        RaptorOptions options,
+        IRaptorLeafStore? leafStore)
+        : this(chatClient, embedder, options, leafStore)
+    {
+        _embeddingPurpose = embeddingPurpose;
+    }
 
     public async ValueTask<IngestionResult> HandleAsync(
         IngestionContext ctx, CancellationToken ct,
@@ -519,13 +543,14 @@ public sealed class RaptorIngestionBehavior(
     /// The count check sits inside the wrap on purpose: a generator that answers with no vector
     /// answered wrongly, and indexing the result would otherwise surface as an index error.
     /// </remarks>
-    private static async Task<GeneratedEmbeddings<Embedding<float>>> EmbedSummaryAsync(
+    private async Task<GeneratedEmbeddings<Embedding<float>>> EmbedSummaryAsync(
         IEmbeddingGenerator<string, Embedding<float>> emb, string summaryText, int clusterId, int level,
         CancellationToken ct)
     {
         try
         {
-            var embeddings = await emb.GenerateAsync([summaryText], cancellationToken: ct).ConfigureAwait(false);
+            var embeddings = await emb.EmbedAsync([summaryText], EmbeddingPurpose.Document, _embeddingPurpose, ct)
+                .ConfigureAwait(false);
             if (embeddings.Count != 1)
             {
                 throw new InvalidOperationException(
