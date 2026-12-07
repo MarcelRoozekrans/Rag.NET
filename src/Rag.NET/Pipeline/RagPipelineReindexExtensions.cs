@@ -108,7 +108,7 @@ public static class RagPipelineReindexExtensions
         ArgumentNullException.ThrowIfNull(embedder);
         ArgumentNullException.ThrowIfNull(vectorStore);
 
-        var modelId = EmbeddingModelIdentity.Resolve(embedder, options)
+        var modelId = EmbeddingModelIdentity.Resolve(embedder, options, embeddingPurpose)
             ?? throw new InvalidOperationException(
                 "Cannot re-index: the embedding model identity is unresolvable. The embedding generator " +
                 "exposes no EmbeddingGeneratorMetadata with a model id — set EmbeddingVersioningOptions.ModelId " +

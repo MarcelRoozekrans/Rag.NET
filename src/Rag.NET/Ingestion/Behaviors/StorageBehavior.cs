@@ -21,6 +21,8 @@ public sealed class StorageBehavior : IIngestionBehavior
     [Inject(Required = false)] public IEmbeddingVersionStore? VersionStore { get; set; }
     [Inject(Required = false)] public IEmbeddingGenerator<string, Embedding<float>>? Embedder { get; set; }
     [Inject(Required = false)] public EmbeddingVersioningOptions? VersioningOptions { get; set; }
+    /// <summary>The purpose hook, whose profile joins the stamped model identity (#888).</summary>
+    [Inject(Required = false)] public EmbeddingPurposeOptions? EmbeddingPurposeOptions { get; set; }
     [Inject(Required = false)] public ILogger<StorageBehavior>? Logger { get; set; }
 
     /// <summary>Document-scoped stores in packages this assembly cannot name — see #338.</summary>
@@ -189,7 +191,7 @@ public sealed class StorageBehavior : IIngestionBehavior
         if (VersionStore is null || ctx.EmbeddedChunks.Count == 0)
             return;
 
-        var modelId = EmbeddingModelIdentity.Resolve(Embedder, VersioningOptions);
+        var modelId = EmbeddingModelIdentity.Resolve(Embedder, VersioningOptions, EmbeddingPurposeOptions);
         if (modelId is null)
         {
             if (Interlocked.Exchange(ref _identityWarningLogged, 1) == 0)

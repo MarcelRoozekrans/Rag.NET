@@ -70,4 +70,42 @@ public class EmbeddingModelIdentityTests
     {
         Assert.Null(EmbeddingModelIdentity.Resolve(embedder: null, options: null));
     }
+
+    // ── The purpose profile (#888) ───────────────────────────────────────────
+
+    private static EmbeddingPurposeOptions Profile(string name) => new(name, _ => null);
+
+    [Fact]
+    public void Resolve_WithAHook_AppendsTheProfileToTheMetadataIdentity()
+    {
+        var embedder = MakeEmbedder(new EmbeddingGeneratorMetadata("openai", defaultModelId: "text-embedding-3-small"));
+
+        Assert.Equal(
+            "openai/text-embedding-3-small#purpose=e5",
+            EmbeddingModelIdentity.Resolve(embedder, new EmbeddingVersioningOptions(), Profile("e5")));
+    }
+
+    [Fact]
+    public void Resolve_WithAHook_AppendsTheProfileToAnExplicitModelId()
+    {
+        var options = new EmbeddingVersioningOptions { ModelId = "my-custom-id" };
+
+        Assert.Equal("my-custom-id#purpose=voyage", EmbeddingModelIdentity.Resolve(null, options, Profile("voyage")));
+    }
+
+    [Fact]
+    public void Resolve_WithAHook_AnUnresolvableIdentityStaysNull()
+    {
+        Assert.Null(EmbeddingModelIdentity.Resolve(MakeEmbedder(null), new EmbeddingVersioningOptions(), Profile("e5")));
+    }
+
+    [Fact]
+    public void Resolve_WithoutAHook_TheIdentityIsUnchanged()
+    {
+        var embedder = MakeEmbedder(new EmbeddingGeneratorMetadata("openai", defaultModelId: "text-embedding-3-small"));
+
+        Assert.Equal(
+            "openai/text-embedding-3-small",
+            EmbeddingModelIdentity.Resolve(embedder, new EmbeddingVersioningOptions(), embeddingPurpose: null));
+    }
 }

@@ -8,7 +8,10 @@ namespace Rag.NET.Ingestion;
 /// Resolution order: explicit <see cref="EmbeddingVersioningOptions.ModelId"/> override,
 /// then the generator's <see cref="EmbeddingGeneratorMetadata"/>
 /// (<c>"{ProviderName}/{DefaultModelId}"</c>), else <see langword="null"/> — versioning
-/// is disabled rather than guessed.
+/// is disabled rather than guessed. With an <see cref="EmbeddingPurposeOptions"/> hook registered,
+/// <c>#purpose=&lt;profile&gt;</c> is appended to whichever identity resolved, so documents embedded
+/// before the hook, or under another profile, read as stale (#888). Without one the identity is
+/// unchanged, so no existing stamp goes stale on upgrade.
 /// </summary>
 internal static class EmbeddingModelIdentity
 {
@@ -19,6 +22,17 @@ internal static class EmbeddingModelIdentity
     /// not identify a model. The provider prefix is omitted when absent.
     /// </summary>
     internal static string? Resolve(
+        IEmbeddingGenerator<string, Embedding<float>>? embedder,
+        EmbeddingVersioningOptions? options,
+        EmbeddingPurposeOptions? embeddingPurpose = null)
+    {
+        var identity = ResolveModel(embedder, options);
+        return identity is null || embeddingPurpose is null
+            ? identity
+            : $"{identity}#purpose={embeddingPurpose.Profile}";
+    }
+
+    private static string? ResolveModel(
         IEmbeddingGenerator<string, Embedding<float>>? embedder,
         EmbeddingVersioningOptions? options)
     {
