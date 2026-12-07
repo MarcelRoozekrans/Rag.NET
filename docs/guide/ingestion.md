@@ -1022,7 +1022,7 @@ What the hook should return depends on what your `IEmbeddingGenerator` adapter r
 | Gemini `task_type` | `RETRIEVAL_QUERY` | `RETRIEVAL_DOCUMENT` |
 | Voyage `input_type` | `query` | `document` |
 
-The two Voyage adapters for Microsoft.Extensions.AI do not read a per-call `input_type` (checked against their source on 2026-12-07). tryAGI's `VoyageAI` reads only `ModelId` and `Dimensions` from the options. `VoyageAI.Microsoft.Extensions.AI` takes an `InputType` per generator instance, which defaults to `document`, so it embeds queries as documents too. A hook has nothing to set on either. To get both input types from the second adapter, register a delegating generator that sends each call to an instance configured for the purpose the call carries.
+The two Voyage adapters for Microsoft.Extensions.AI do not read a per-call `input_type` (checked against their source on 2026-12-07). tryAGI's `VoyageAI` reads only `ModelId` and `Dimensions` from the options. `VoyageAI.Microsoft.Extensions.AI` takes an `InputType` per generator instance, which defaults to `document`, so it embeds queries as documents too. A hook has nothing to set on either. To get both input types from the second adapter, register a delegating generator that holds one instance per input type. Rag.NET passes the generator only the options your hook returns, not the purpose itself, so the hook has to mark the purpose in those options: `PrefixEmbeddingGenerator.PurposeHook` puts it under `PrefixEmbeddingGenerator.PurposeKey` in `AdditionalProperties`. The delegating generator reads that key, sends the call to the matching instance, and removes the key from a copy of the options before forwarding them.
 
 ### Prefix models: e5 and bge
 
@@ -1035,7 +1035,7 @@ services.AddSingleton<IEmbeddingGenerator<string, Embedding<float>>>(
 services.AddRagNet(rag => rag.UseEmbeddingPurpose("e5-prefix", PrefixEmbeddingGenerator.PurposeHook));
 ```
 
-The preset hook puts the purpose under `PrefixEmbeddingGenerator.PurposeKey` in `AdditionalProperties`. The decorator removes that key before the call goes on, so the provider never sees it. Register the preset hook only together with the decorator; without it, the key reaches your adapter as an unknown property.
+The preset hook puts the purpose under `PrefixEmbeddingGenerator.PurposeKey` in `AdditionalProperties`. The decorator removes that key before the call goes on, so the provider never sees it. Register the preset hook only together with the decorator; without it, the key reaches your adapter as an unknown property. That includes a separate `RaptorOptions.SummaryEmbedder`: it gets the hook too, so wrap it in a `PrefixEmbeddingGenerator` with the same prefixes, or its summaries embed without `passage: ` while queries carry `query: `.
 
 | Model | `queryPrefix` | `documentPrefix` |
 | --- | --- | --- |
