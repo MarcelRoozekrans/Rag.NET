@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.5.1](https://github.com/MarcelRoozekrans/Rag.NET/compare/v3.5.0...v3.5.1) (2026-12-07)
+
+
+### Bug Fixes
+
+* **deps:** update dependency langchain-core to v1.9.0 ([#1182](https://github.com/MarcelRoozekrans/Rag.NET/issues/1182)) ([899d149](https://github.com/MarcelRoozekrans/Rag.NET/commit/899d1496543283aea7abd18dee735b2de83b776d))
+
 ## [3.5.0](https://github.com/MarcelRoozekrans/Rag.NET/compare/v3.4.0...v3.5.0) (2026-12-05)
 
 
