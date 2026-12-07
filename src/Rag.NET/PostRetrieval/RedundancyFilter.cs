@@ -17,21 +17,24 @@ public static class RedundancyFilter
         IEmbeddingGenerator<string, Embedding<float>> embedder,
         float threshold,
         CancellationToken cancellationToken = default) =>
-        FilterAsync(results, embedder, embeddingPurpose: null, threshold, cancellationToken);
+        FilterAsync(results, embeddingPurpose: null, embedder, threshold, cancellationToken);
 
     /// <summary>
     /// Filters out near-duplicate chunks using cosine similarity of their embeddings. The chunks
     /// are compared with each other, so they embed as <see cref="EmbeddingPurpose.Document"/>.
     /// </summary>
     /// <param name="results">The results to filter.</param>
+    /// <param name="embeddingPurpose">
+    /// The purpose hook (#888); without one the call passes no options. It comes before
+    /// <paramref name="embedder"/> so that no call written for the overload without it can bind to this one.
+    /// </param>
     /// <param name="embedder">The dense embedding generator.</param>
-    /// <param name="embeddingPurpose">The purpose hook (#888); without one the call passes no options.</param>
     /// <param name="threshold">The similarity at or above which a chunk counts as a duplicate.</param>
     /// <param name="cancellationToken">Cancels the embedding call.</param>
     public static async Task<IReadOnlyList<SearchResult>> FilterAsync(
         IReadOnlyList<SearchResult> results,
-        IEmbeddingGenerator<string, Embedding<float>> embedder,
         EmbeddingPurposeOptions? embeddingPurpose,
+        IEmbeddingGenerator<string, Embedding<float>> embedder,
         float threshold,
         CancellationToken cancellationToken = default)
     {

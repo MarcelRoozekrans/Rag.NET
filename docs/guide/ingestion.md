@@ -1026,7 +1026,7 @@ The two Voyage adapters for Microsoft.Extensions.AI do not read a per-call `inpu
 
 ### Prefix models: e5 and bge
 
-Models such as e5 expect the purpose as a prefix on the text. `PrefixEmbeddingGenerator` wraps any generator, including the bundled `OnnxEmbeddingGenerator` or a remote endpoint, and prepends the prefix for the call's purpose. Register its preset hook with it:
+Models such as e5 and bge expect the purpose as a prefix on the text. `PrefixEmbeddingGenerator` wraps any generator, including the bundled `OnnxEmbeddingGenerator` or a remote endpoint, and prepends the prefix for the call's purpose. Register its preset hook with it:
 
 ```csharp
 services.AddSingleton<IEmbeddingGenerator<string, Embedding<float>>>(
@@ -1039,8 +1039,11 @@ The preset hook puts the purpose under `PrefixEmbeddingGenerator.PurposeKey` in 
 
 | Model | `queryPrefix` | `documentPrefix` |
 | --- | --- | --- |
-| e5 (`intfloat/e5-*`) | `"query: "` | `"passage: "` |
+| e5 and multilingual e5, not the instruct models (`intfloat/e5-*`, `intfloat/multilingual-e5-*`) | `"query: "` | `"passage: "` |
+| e5 instruct (`intfloat/e5-mistral-7b-instruct`) | `"Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery: "` | `""` |
 | bge English v1.5 (`BAAI/bge-*-en-v1.5`) | `"Represent this sentence for searching relevant passages: "` | `""` |
+
+The instruct models take a one-sentence task description instead of `query: `, and no prefix on documents. The task above is the one their model card uses for web search; write your own for another task. Check your model's card before you pick a prefix.
 
 ### Profiles and re-indexing
 
@@ -1051,3 +1054,8 @@ The first argument of `UseEmbeddingPurpose` is a profile name. It must be non-em
 `MmrSelector.SelectAsync`, `RedundancyFilter.FilterAsync`, `TagRetriever`, `ExtractiveCompressor`, `PersistentConversationMemory`, `SemanticChunkingStrategy`, `RaptorIngestionBehavior` and the GraphRAG search and ingestion classes each have an overload or constructor that takes `EmbeddingPurposeOptions`, for composition without `AddRagNet`. The builder extensions pass the registered hook to them.
 
 The CLI builds its embedder from configuration and has no hook; it embeds without a purpose.
+
+### What a hook cannot cover
+
+- **Precomputed vectors.** Late chunking, and a parser that sets `TextChunk.Embedding`, produce vectors that never pass through the hook. With `UseEmbeddingPurpose` registered, a document with such chunks fails to ingest, rather than being stored and stamped as if its vectors carried the purpose.
+- **GraphRAG vectors.** `ReindexStaleAsync` re-embeds the documents in the vector store. The entity and community-report vectors in GraphRAG's own chunk store carry no stamp, so they keep the purpose, profile and model they were embedded with. After you register a hook, change its profile or switch models, re-ingest the documents to refresh them. The same holds for a model switch without a hook.

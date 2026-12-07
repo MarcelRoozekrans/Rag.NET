@@ -190,3 +190,14 @@ Made on 2026-12-06 and 2026-12-07. The operator chose the two marked *chosen*.
   says, the guide states this and the e5 example takes the Voyage example's place.
 - **Prefixes and provider values** were checked against their primary sources: the e5 and bge v1.5
   model cards, and the Cohere, Gemini and Voyage API references.
+- **First review round.** `MmrSelector.SelectAsync` and `RedundancyFilter.FilterAsync` take
+  `embeddingPurpose` before the embedder: after it, the existing call
+  `SelectAsync(query, candidates, embedder, default, 1, default)` bound to the new overload and
+  swapped `topK` and `lambda`. The embedding cache keys on the purpose and the profile when a hook
+  is registered, so a query and a HyDE override of the same text no longer share an entry; without
+  a hook the key is unchanged. *Chosen:* with a hook registered, `EmbeddingBehavior` fails a
+  document with precomputed vectors, from late chunking or a parser, since they cannot carry the
+  purpose and would be stamped as if they did. *Chosen:* the guide states that GraphRAG's chunk
+  store is not re-embedded by `ReindexStaleAsync`; stamping and re-indexing it is #1189.
+  The guide's prefix table separates the e5 instruct models, which take a task instruction on
+  queries and no prefix on documents.

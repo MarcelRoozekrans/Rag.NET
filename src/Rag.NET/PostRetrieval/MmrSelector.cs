@@ -22,7 +22,7 @@ public static class MmrSelector
         int topK,
         float lambda = 0.5f,
         CancellationToken cancellationToken = default) =>
-        SelectAsync(query, candidates, embedder, embeddingPurpose: null, topK, lambda, cancellationToken);
+        SelectAsync(query, candidates, embeddingPurpose: null, embedder, topK, lambda, cancellationToken);
 
     /// <summary>
     /// Greedily selects <paramref name="topK"/> results that are both relevant to
@@ -31,11 +31,13 @@ public static class MmrSelector
     /// </summary>
     /// <param name="query">The query the candidates were retrieved for.</param>
     /// <param name="candidates">The candidates to select from.</param>
-    /// <param name="embedder">The dense embedding generator.</param>
     /// <param name="embeddingPurpose">
     /// The purpose hook (#888). With one, the query and the candidates embed in two calls, each with
     /// its own purpose. Without one, they embed in a single batch with no options, the query first.
+    /// It comes before <paramref name="embedder"/> so that no call written for the overload without
+    /// it can bind to this one.
     /// </param>
+    /// <param name="embedder">The dense embedding generator.</param>
     /// <param name="topK">The number of results to select.</param>
     /// <param name="lambda">
     /// Trade-off weight: 1.0 = pure relevance, 0.0 = pure diversity.
@@ -44,8 +46,8 @@ public static class MmrSelector
     public static async Task<IReadOnlyList<SearchResult>> SelectAsync(
         string query,
         IReadOnlyList<SearchResult> candidates,
-        IEmbeddingGenerator<string, Embedding<float>> embedder,
         EmbeddingPurposeOptions? embeddingPurpose,
+        IEmbeddingGenerator<string, Embedding<float>> embedder,
         int topK,
         float lambda,
         CancellationToken cancellationToken = default)

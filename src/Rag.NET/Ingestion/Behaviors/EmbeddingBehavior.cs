@@ -34,6 +34,7 @@ public sealed class EmbeddingBehavior : IIngestionBehavior
         }
 
         var precomputedCount = ctx.Chunks.Count - pendingIndices.Count;
+        RejectPrecomputedUnderAHook(ctx, precomputedCount);
         var options = ctx.Options ?? DefaultOptions;
         // The <= comparison (rather than pure ceiling division) also guards against
         // int overflow when EmbedBatchSize is set near int.MaxValue.
@@ -78,6 +79,25 @@ public sealed class EmbeddingBehavior : IIngestionBehavior
         });
 
         return await next(ctx, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Refuses a document with precomputed vectors while a purpose hook is registered (#888).
+    /// </summary>
+    /// <remarks>
+    /// A precomputed vector, from late chunking or a parser, was made without the hook, yet the
+    /// document would be stamped with the hook's profile and read as fresh by
+    /// <c>ReindexStaleAsync</c>. Refusing it beats storing a mismatch nothing can detect later.
+    /// </remarks>
+    private void RejectPrecomputedUnderAHook(IngestionContext ctx, int precomputedCount)
+    {
+        if (EmbeddingPurposeOptions is not { } purposes || precomputedCount == 0)
+            return;
+
+        throw new InvalidOperationException(
+            $"Document '{ctx.Metadata.DocumentId.Value}' has {precomputedCount} chunk(s) with a precomputed " +
+            $"embedding, which cannot carry the embedding purpose of profile '{purposes.Profile}'. Late chunking " +
+            "and parsers that set TextChunk.Embedding cannot be combined with UseEmbeddingPurpose.");
     }
 
     /// <summary>

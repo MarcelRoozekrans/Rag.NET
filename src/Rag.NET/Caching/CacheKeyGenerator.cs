@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using Rag.NET.Models;
 using Rag.NET.Models.Options;
 
 namespace Rag.NET.Caching;
@@ -9,6 +10,21 @@ internal static class CacheKeyGenerator
     internal static string ForEmbedding(string textToEmbed)
     {
         return "rag:embed:" + Hash(textToEmbed);
+    }
+
+    /// <summary>
+    /// The embedding-cache key for <paramref name="textToEmbed"/> embedded for
+    /// <paramref name="purpose"/>. Without a hook it is the key <see cref="ForEmbedding(string)"/>
+    /// gives, so existing entries stay valid. With one, the purpose and the profile join the key:
+    /// the same text yields different vectors per purpose, and per profile (#888).
+    /// </summary>
+    internal static string ForEmbedding(
+        string textToEmbed, EmbeddingPurpose purpose, EmbeddingPurposeOptions? embeddingPurpose)
+    {
+        if (embeddingPurpose is null)
+            return ForEmbedding(textToEmbed);
+
+        return "rag:embed:" + Hash(embeddingPurpose.Profile + "#" + purpose + "#" + textToEmbed);
     }
 
     internal static string ForResult(string query, RetrievalOptions options)

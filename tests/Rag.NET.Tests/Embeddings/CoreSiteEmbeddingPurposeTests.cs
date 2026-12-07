@@ -174,7 +174,7 @@ public class CoreSiteEmbeddingPurposeTests
         var embedder = new PurposeRecordingEmbeddingGenerator();
 
         await MmrSelector.SelectAsync(
-            "the query", MmrCandidates, embedder, embeddingPurpose: null, topK: 2, lambda: 0.5f,
+            "the query", MmrCandidates, embeddingPurpose: null, embedder, topK: 2, lambda: 0.5f,
             TestContext.Current.CancellationToken);
 
         var call = Assert.Single(embedder.Calls);
@@ -188,7 +188,7 @@ public class CoreSiteEmbeddingPurposeTests
         var embedder = new PurposeRecordingEmbeddingGenerator();
 
         await MmrSelector.SelectAsync(
-            "the query", MmrCandidates, embedder, PurposeHooks.Options(), topK: 2, lambda: 0.5f,
+            "the query", MmrCandidates, PurposeHooks.Options(), embedder, topK: 2, lambda: 0.5f,
             TestContext.Current.CancellationToken);
 
         Assert.Collection(
@@ -214,7 +214,7 @@ public class CoreSiteEmbeddingPurposeTests
             "the query", MmrCandidates, new PurposeRecordingEmbeddingGenerator(), topK: 2, lambda: 0.3f,
             cancellationToken: ct);
         var with = await MmrSelector.SelectAsync(
-            "the query", MmrCandidates, new PurposeRecordingEmbeddingGenerator(), PurposeHooks.Options(),
+            "the query", MmrCandidates, PurposeHooks.Options(), new PurposeRecordingEmbeddingGenerator(),
             topK: 2, lambda: 0.3f, ct);
 
         Assert.Equal(without.Select(r => r.Chunk.Text).ToArray(), with.Select(r => r.Chunk.Text).ToArray());
@@ -243,7 +243,7 @@ public class CoreSiteEmbeddingPurposeTests
         var embedder = new PurposeRecordingEmbeddingGenerator();
 
         await RedundancyFilter.FilterAsync(
-            MmrCandidates, embedder, hooked ? PurposeHooks.Options() : null, threshold: 0.95f,
+            MmrCandidates, hooked ? PurposeHooks.Options() : null, embedder, threshold: 0.95f,
             TestContext.Current.CancellationToken);
 
         var call = Assert.Single(embedder.Calls);

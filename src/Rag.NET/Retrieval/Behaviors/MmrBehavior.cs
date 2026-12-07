@@ -33,7 +33,7 @@ public sealed class MmrBehavior : IRetrievalBehavior
         try
         {
             var selected = await MmrSelector.SelectAsync(
-                ctx.Query, candidates, Embedder, EmbeddingPurposeOptions,
+                ctx.Query, candidates, EmbeddingPurposeOptions, Embedder,
                 topK: ctx.Options.TopK,
                 lambda: ctx.Options.MmrLambda,
                 ct).ConfigureAwait(false);

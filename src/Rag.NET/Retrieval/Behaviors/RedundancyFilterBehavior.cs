@@ -24,7 +24,7 @@ public sealed class RedundancyFilterBehavior : IRetrievalBehavior
 
         try
         {
-            var filtered = await RedundancyFilter.FilterAsync(results, Embedder, EmbeddingPurposeOptions, ctx.Options.RedundancyThreshold, ct)
+            var filtered = await RedundancyFilter.FilterAsync(results, EmbeddingPurposeOptions, Embedder, ctx.Options.RedundancyThreshold, ct)
                 .ConfigureAwait(false);
             return filtered;
         }
