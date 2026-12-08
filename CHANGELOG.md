@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.6.0](https://github.com/MarcelRoozekrans/Rag.NET/compare/v3.5.1...v3.6.0) (2026-12-08)
+
+
+### Features
+
+* **embeddings:** tell the embedder whether it embeds a query or a document ([#1186](https://github.com/MarcelRoozekrans/Rag.NET/issues/1186)) ([4cb97e5](https://github.com/MarcelRoozekrans/Rag.NET/commit/4cb97e5ef8b3cc85f1402b89d3c8d80736795841)), closes [#888](https://github.com/MarcelRoozekrans/Rag.NET/issues/888)
+
 ## [3.5.1](https://github.com/MarcelRoozekrans/Rag.NET/compare/v3.5.0...v3.5.1) (2026-12-07)
 
 
