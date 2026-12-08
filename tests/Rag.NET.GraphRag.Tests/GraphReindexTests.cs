@@ -119,6 +119,11 @@ public sealed class GraphReindexTests
 
         public bool FailGraphWrites { get; set; }
 
+        /// <summary>Says the lookup cannot reach every chunk, as a federation with a partial member does.</summary>
+        public bool PartialLookup { get; init; }
+
+        bool IChunkLookup.SupportsLookupOfEveryChunk => !PartialLookup;
+
         public int Count(string documentId, Func<int, bool> index)
         {
             lock (_records)
@@ -596,27 +601,122 @@ public sealed class GraphReindexTests
         Assert.Equal(ModelA, fixture.Versions.Rows[DocumentId].ModelId);
     }
 
+    /// <remarks>
+    /// A merged entity keeps every contributor's chunk ids but takes its type and source document
+    /// from its last write. "Acme" was written by extraction last, and a mind map of "maponly" also
+    /// named it; "Topic" was extracted from "hidden" and then written by a mind map of "mapped".
+    /// </remarks>
     [Fact]
-    public async Task ADocumentTheGraphNamesOnlyThroughAMindMapNode_HasNoGraphChunksToMiss()
+    public async Task MissingGraphChunksFailOnlyADocumentKnownToHaveThem()
     {
         var ct = TestContext.Current.CancellationToken;
         using var chunks = new InMemoryVectorStore();
-        var graph = Substitute.For<IGraphStore>();
-        graph.GetFullGraphAsync(Arg.Any<CancellationToken>()).Returns(new GraphSnapshot(
-            [
-                new GraphEntity("Topic", "mind_map_node", "a node") { SourceDocumentId = "mapped", SourceChunkIds = ["mapped_0"] },
-                new GraphEntity("Acme", "Organization", "makes anvils") { SourceDocumentId = "extracted", SourceChunkIds = ["extracted_0"] },
-            ],
-            [],
-            []));
-        var embedder = new SwitchableEmbedder { Model = "b" };
-        var sut = new GraphChunkReembedder(new GraphChunkStore(chunks), graph, embedder, embeddingPurpose: null, versioning: null);
-        var embedding = new ReindexEmbedding(embedder, ModelB, purposes: null, batchSize: 100);
+        var sut = new GraphChunkReembedder(
+            new GraphChunkStore(chunks), MergedGraph(), new SwitchableEmbedder { Model = "b" }, embeddingPurpose: null, versioning: null);
+        var embedding = new ReindexEmbedding(new SwitchableEmbedder { Model = "b" }, ModelB, purposes: null, batchSize: 100);
 
         Assert.Null(await sut.PrepareDocumentAsync("mapped", embedding, ct));
+        Assert.Null(await sut.PrepareDocumentAsync("maponly", embedding, ct));
+        Assert.Null(await sut.PrepareDocumentAsync("hidden", embedding, ct));
         Assert.Null(await sut.PrepareDocumentAsync("unknown", embedding, ct));
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => sut.PrepareDocumentAsync("extracted", embedding, ct));
         Assert.Contains("Re-ingest", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ReembedAll_ReachesAnExtractedDocumentBehindAMindMapWrite()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var chunks = new InMemoryVectorStore();
+        await chunks.StoreAsync(
+        [
+            new EmbeddedChunk
+            {
+                Chunk = new TextChunk
+                {
+                    Text = "a topic", DocumentId = new DocumentId("hidden"), ChunkIndex = -1,
+                    Metadata = new Dictionary<string, MetadataValue>(StringComparer.Ordinal) { ["graph_type"] = "entity" },
+                },
+                Embedding = new float[] { 1f, 0f, 0f },
+            },
+            new EmbeddedChunk
+            {
+                Chunk = new TextChunk
+                {
+                    Text = "makes anvils", DocumentId = new DocumentId("extracted"), ChunkIndex = -1,
+                    Metadata = new Dictionary<string, MetadataValue>(StringComparer.Ordinal) { ["graph_type"] = "entity" },
+                },
+                Embedding = new float[] { 1f, 0f, 0f },
+            },
+        ], ct);
+        var sut = new GraphChunkReembedder(
+            new GraphChunkStore(chunks), MergedGraph(), new SwitchableEmbedder { Model = "b" }, embeddingPurpose: null, versioning: null);
+
+        var result = await sut.ReembedAllAsync(cancellationToken: ct);
+
+        Assert.Equal(["extracted", "hidden"], result.Reindexed);
+        Assert.Empty(result.Failed);
+        Assert.Equal([-1], (await EmbeddedByBAsync(chunks, "hidden")).Order());
+    }
+
+    private static IGraphStore MergedGraph()
+    {
+        var graph = Substitute.For<IGraphStore>();
+        graph.GetFullGraphAsync(Arg.Any<CancellationToken>()).Returns(new GraphSnapshot(
+            [
+                new GraphEntity("Topic", "mind_map_node", "a topic") { SourceDocumentId = "mapped", SourceChunkIds = ["hidden_0", "mapped_0"] },
+                new GraphEntity("Acme", "Organization", "makes anvils") { SourceDocumentId = "extracted", SourceChunkIds = ["maponly_0", "extracted_0"] },
+            ],
+            [],
+            []));
+        return graph;
+    }
+
+    [Fact]
+    public async Task AChunkStoreThatCannotReadEveryChunk_FailsTheDocument_AndDeletesNothing()
+    {
+        var store = new AppendingVectorStore { PartialLookup = true };
+        await using var fixture = await IngestAsync(chunkStore: store);
+        fixture.Embedder.Model = "b";
+
+        var result = await fixture.Pipeline.ReindexStaleAsync(fixture.Provider, cancellationToken: TestContext.Current.CancellationToken);
+
+        var failure = Assert.Single(result.Failed, f => string.Equals(f.DocumentId, DocumentId, StringComparison.Ordinal));
+        Assert.Contains(nameof(IChunkLookup.SupportsLookupOfEveryChunk), failure.Error, StringComparison.Ordinal);
+        Assert.Equal(3, store.Count(DocumentId, i => i < 0));
+        Assert.Equal(ModelA, fixture.Versions.Rows[DocumentId].ModelId);
+    }
+
+    [Fact]
+    public async Task AGenerationZeroSetReembeddedWhileANewerGenerationPublishes_IsDeletedAgain()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var chunks = new InMemoryVectorStore();
+        await using var graph = new SqliteGraphStore(":memory:");
+        Assert.Equal(0, (await graph.GetReportPublicationAsync(ct))!.Generation);
+        await chunks.StoreAsync(
+        [
+            ReportChunk(GraphProjectionRebuilder.ReportDocumentId, -1, ModelA),
+            ReportChunk(GraphProjectionRebuilder.ReportDocumentId, -2, ModelA),
+        ], ct);
+        var embedder = new SwitchableEmbedder { Model = "b" };
+        var sut = new GraphChunkReembedder(new GraphChunkStore(chunks), graph, embedder, embeddingPurpose: null, versioning: null);
+        long published = 0;
+        sut.ReportSetEmbeddedForTesting = async token =>
+        {
+            // A versioned publisher of generation 1: commit, then publish, which deletes the shared id.
+            var version = (await graph.GetGraphVersionAsync(token))!.Value;
+            var commit = await graph.CommitCommunitiesAsync([], version, version, token);
+            published = commit.Generation;
+            Assert.True(await ReportPublication.PublishAsync(graph, chunks, commit.Generation, [], token));
+        };
+
+        var outcomes = await sut.ReindexCorpusAsync(
+            new ReindexEmbedding(embedder, ModelB, purposes: null, batchSize: 100), new ReindexCorpusMode(), ct);
+
+        Assert.True(published > 0);
+        Assert.Empty(outcomes);
+        Assert.Empty(await ReadAsync(chunks, GraphProjectionRebuilder.ReportDocumentId, 4));
     }
 
     [Fact]

@@ -299,10 +299,11 @@ public sealed partial class GraphChunkReembedder : IReindexParticipant
             // The set's id holds only the set, so deleting it first replaces the set on any store.
             await new Write(_chunkStore.Store, setId, embedded).WriteAsync(ct).ConfigureAwait(false);
 
-            if (generation > 0 && !await StillCurrentAsync(generation, ct).ConfigureAwait(false))
+            if (!await StillCurrentAsync(generation, ct).ConfigureAwait(false))
             {
                 // A newer generation was committed while this set was re-embedded. Its publisher
                 // deletes this set, and may already have done so before the store above put it back.
+                // That holds for the shared id too: a versioned publisher deletes it without its lock.
                 await _chunkStore.Store.DeleteByDocumentIdAsync(setId, ct).ConfigureAwait(false);
                 return [];
             }
@@ -320,10 +321,14 @@ public sealed partial class GraphChunkReembedder : IReindexParticipant
         }
     }
 
+    /// <summary>
+    /// Whether the set is still the one global search reads. A graph store that keeps no publication
+    /// state has only the shared id, which stays current.
+    /// </summary>
     private async Task<bool> StillCurrentAsync(long generation, CancellationToken ct)
     {
         var state = await _graphStore.GetReportPublicationAsync(ct).ConfigureAwait(false);
-        return state is not null && state.Generation == generation;
+        return state is null ? generation == 0 : state.Generation == generation;
     }
 
     private enum SetStatus
@@ -355,13 +360,18 @@ public sealed partial class GraphChunkReembedder : IReindexParticipant
         return status;
     }
 
+    /// <summary>
+    /// The chunk store's lookup, which must read back every chunk it holds: a write deletes by id
+    /// before it stores what was read, so a chunk the lookup cannot return would be lost.
+    /// </summary>
     private IChunkLookup Lookup() =>
-        _chunkStore.Store is IChunkLookup { SupportsChunkLookup: true } lookup
+        _chunkStore.Store is IChunkLookup { SupportsLookupOfEveryChunk: true } lookup
             ? lookup
             : throw new InvalidOperationException(
-                $"GraphRAG's chunk store, {_chunkStore.Store.GetType().Name}, does not implement {nameof(IChunkLookup)}, "
-                + "so its entity, relationship and community report chunks cannot be read back and re-embedded. "
-                + $"Use a vector store that implements {nameof(IChunkLookup)} for UseGraphRag(chunks: ...).");
+                $"GraphRAG's chunk store, {_chunkStore.Store.GetType().Name}, cannot read back every chunk it holds by key: "
+                + $"it does not implement {nameof(IChunkLookup)}, or its {nameof(IChunkLookup.SupportsLookupOfEveryChunk)} is false. "
+                + "Its entity, relationship and community report chunks are left as they are rather than deleted and "
+                + $"partly rewritten. Use a vector store whose {nameof(IChunkLookup)} covers every chunk for UseGraphRag(chunks: ...).");
 
     /// <summary>
     /// Reads the graph chunks stored under one id, from index -1 down, a page at a time until a page
@@ -414,37 +424,49 @@ public sealed partial class GraphChunkReembedder : IReindexParticipant
     }
 
     /// <summary>
-    /// Reads which documents the graph names: all of them, and those that are the source of a
-    /// GraphRAG entity, which therefore have entity chunks. Mind-map nodes have no chunks and are left out.
+    /// Reads which documents the graph names: every one an entity or relationship records, and those
+    /// known to have entity chunks.
     /// </summary>
+    /// <remarks>
+    /// A merged entity keeps the chunk ids of every document that contributed, extraction and mind
+    /// maps alike, but its type and source document id come from its last write. So every recorded
+    /// document is a candidate, and a document counts as having entity chunks only when it is the
+    /// source document of an entity that is not a mind-map node: that write was extraction's. A
+    /// document known only through merged chunk ids is not assumed to have chunks.
+    /// </remarks>
     private async Task<GraphSources> ReadSourcesAsync(CancellationToken ct)
     {
         var graph = await _graphStore.GetFullGraphAsync(ct).ConfigureAwait(false);
+        var all = new HashSet<string>(StringComparer.Ordinal);
         var withEntities = new HashSet<string>(StringComparer.Ordinal);
         foreach (var entity in graph.Entities)
         {
-            if (string.Equals(entity.Type, MindMapNodeType, StringComparison.Ordinal))
+            AddSource(all, entity.SourceDocumentId);
+            AddChunkSources(all, entity.SourceChunkIds);
+            if (!string.Equals(entity.Type, MindMapNodeType, StringComparison.Ordinal))
             {
-                continue;
-            }
-
-            AddSource(withEntities, entity.SourceDocumentId);
-            foreach (var chunkId in entity.SourceChunkIds)
-            {
-                if (GraphChunkId.TryParse(chunkId, out var key))
-                {
-                    AddSource(withEntities, key.DocumentId);
-                }
+                AddSource(withEntities, entity.SourceDocumentId);
             }
         }
 
-        var all = new HashSet<string>(withEntities, StringComparer.Ordinal);
         foreach (var relationship in graph.Relationships)
         {
             AddSource(all, relationship.SourceDocumentId);
+            AddChunkSources(all, relationship.SourceChunkIds);
         }
 
         return new GraphSources(all, withEntities);
+    }
+
+    private static void AddChunkSources(HashSet<string> sources, IReadOnlyList<string> chunkIds)
+    {
+        foreach (var chunkId in chunkIds)
+        {
+            if (GraphChunkId.TryParse(chunkId, out var key))
+            {
+                AddSource(sources, key.DocumentId);
+            }
+        }
     }
 
     private static void AddSource(HashSet<string> sources, string? documentId)
@@ -455,12 +477,12 @@ public sealed partial class GraphChunkReembedder : IReindexParticipant
         }
     }
 
-    /// <summary>The entity type mind-map nodes are written with; they have no graph chunks.</summary>
+    /// <summary>The entity type mind-map nodes are written with; mind maps write no graph chunks.</summary>
     private const string MindMapNodeType = "mind_map_node";
 
     /// <summary>The documents the graph names.</summary>
-    /// <param name="All">Every source document of an entity or relationship.</param>
-    /// <param name="WithEntities">The source documents of GraphRAG entities, which have entity chunks.</param>
+    /// <param name="All">Every document an entity or relationship records, by source id or chunk id.</param>
+    /// <param name="WithEntities">The source documents of extracted entities, which have entity chunks.</param>
     private sealed record GraphSources(HashSet<string> All, HashSet<string> WithEntities);
 
     /// <summary>Replaces graph chunks: deletes their id first, when given, then stores them.</summary>

@@ -239,3 +239,10 @@ Made during the build, 2026-12-08.
 11. **The documents the graph names** include those of a merged entity's `SourceChunkIds`, not only
     `SourceDocumentId`: `SqliteGraphStore` keeps one source document per entity but the union of the
     contributing chunks, so the catch-up reached only the last document to mention an entity.
+12. **Second CodeRabbit round on #1195.** The documents known to have entity chunks are only the
+    source documents of entities that are not mind-map nodes: a merged entity takes its type and
+    source document from its last write but keeps every contributor's chunk ids, so a chunk id says
+    nothing about who wrote chunks. `ReembedAllAsync` still lists every recorded document, mind-map
+    rows included. The lookup must report `SupportsLookupOfEveryChunk`, since a write deletes before
+    it stores and a partial read would lose what it missed. A generation-0 set on a versioned store is
+    rechecked after its write too: a versioned publisher deletes the shared id without the lock.

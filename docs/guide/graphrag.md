@@ -361,12 +361,15 @@ registers `GraphChunkReembedder` as an `IReindexParticipant`.
   this release has no stamp and is listed in `Unstamped`; it is re-embedded when you set
   `IncludeUnstamped` and a data manager is registered, or by the catch-up below.
 
-The chunks are read back by key, so the graph chunk store must implement `IChunkLookup`, as every
-bundled vector store does, and return every graph chunk it holds. Each write deletes the document's
-or the set's id first, so a store that does not replace a chunk stored again under its key, such as
-dense Qdrant, keeps one copy. A document the graph names as the source of an entity, but whose graph
-chunks cannot be read, fails with a message to re-ingest it, instead of being stamped current without
-them; that is the state a write that failed after its delete leaves behind.
+The chunks are read back by key, so the graph chunk store must implement `IChunkLookup` and be able
+to read back every chunk it holds: its `SupportsLookupOfEveryChunk` must be true, as it is for every
+bundled vector store. Each write deletes the document's or the set's id first, so a store that does
+not replace a chunk stored again under its key, such as dense Qdrant, keeps one copy; a lookup that
+missed some chunks would let the delete lose them. With a store that cannot read back every chunk,
+such as a federation with a member that cannot, each stale document fails and its graph chunks are
+left as they are. A document that is the source of an extracted entity, but whose graph chunks
+cannot be read, fails with a message to re-ingest it, instead of being stamped current without them;
+that is the state a write that failed after its delete leaves behind.
 
 **After upgrading, once:** if you ran `ReindexStaleAsync` after a model switch or a purpose-profile
 change on an earlier release, your documents are stamped current while their graph chunks hold the
@@ -378,8 +381,9 @@ var result = await reembedder.ReembedAllAsync();
 ```
 
 It re-embeds every graph chunk of every document the graph names, each under its document's lock,
-and the published report set, whatever their stamps say. A document counts when it is the source of
-an entity or relationship, or of one of the chunks a merged entity lists. It does not change
+and the published report set, whatever their stamps say. A document counts when the graph records
+it on an entity or relationship, as its source or through one of the chunk ids a merged entity
+keeps, mind-map nodes included. It does not change
 document stamps and calls no LLM. When the graph chunk store is the document store, a document's
 graph chunks are stored again without a delete, which would remove the document's own chunks; on
 dense Qdrant the old graph vectors then stay beside the new ones. See [Embedding versioning & re-indexing](ingestion.md#embedding-versioning--re-indexing).
