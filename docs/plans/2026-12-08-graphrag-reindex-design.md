@@ -1,7 +1,7 @@
 # Re-indexing GraphRAG's chunk store with the documents (#1189)
 
 **Date:** 2026-12-08 · **Issue:** #1189, extending #888 and #1186 · **Release:** a 3.x minor ·
-**Approved by the operator:** pending
+**Approved by the operator:** 2026-12-08
 
 ## Intent
 

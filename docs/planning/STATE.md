@@ -1,6 +1,6 @@
-**Last updated:** 2026-12-08. **Next:** the operator approves the design record for **#1189**,
-`docs/plans/2026-12-08-graphrag-reindex-design.md`, on branch `docs/design-1189-graphrag-reindex`;
-then the build starts test-first on that branch. The operator chose every recommended option on
+**Last updated:** 2026-12-08. **Next:** build **#1189** test-first on branch `docs/design-1189-graphrag-reindex`, following
+`docs/plans/2026-12-08-graphrag-reindex-design.md`, approved by the operator on 2026-12-08, in its
+build order: core seam first, starting with the tests listed there; one PR. The operator chose every recommended option on
 2026-12-08: a core `IReindexParticipant` resolved as a collection, entity and relationship vectors
 following the document stamp, a model and dimension stamp in report-chunk metadata, a one-off
 `GraphChunkReembedder.ReembedAllAsync` for installs that already re-indexed, a new explicit
