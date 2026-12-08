@@ -976,7 +976,29 @@ var result = await pipeline.ReindexStaleAsync(serviceProvider, cancellationToken
 
 A document is stale when its stamped model identity differs from the current one, or when its stamped dimension differs from the current model's output dimension (learned by embedding one constant probe text — a single extra embedding call per run, only made when at least one stamp matches the current model id). Stale documents are re-embedded from the chunk text stored by the `IRagDataManager`, their old vectors are deleted (so surplus stale chunks under higher chunk indices cannot survive), the new vectors are stored, and the stamp is updated. Re-embedding honours `IngestionOptions.EmbedBatchSize`. When a sparse encoder (`ISparseEmbeddingGenerator`) and a sparse-capable store are both registered, sparse vectors are regenerated from the same text; a sparse failure is logged and the dense re-index still succeeds. BM25 needs no re-index (the text is unchanged).
 
-An overload taking explicit dependencies (`versionStore`, `embedder`, `vectorStore`, `dataManager`, options) is available for non-DI composition, mirroring `IngestFromProviderAsync`.
+An overload taking explicit dependencies (`versionStore`, `embedder`, `vectorStore`, `dataManager`, options) is available for non-DI composition, mirroring `IngestFromProviderAsync`. It covers the vector store only; to re-embed the stores described below as well, use the overload that also takes `participants`.
+
+### Stores beside the vector store
+
+A package can keep vectors derived from your documents in a store of its own. It registers an `IReindexParticipant`, and `ReindexStaleAsync(serviceProvider)` re-embeds that store with the documents. For each stale document, under its lock, the run reads the chunks and checks the stamp, then asks every participant to read and re-embed what it holds for the document. Only then does it delete the document from the vector store, store the new chunks and regenerate sparse vectors. Each participant then writes its vectors, and the run stamps the document. A failure in any of these steps fails the document: it keeps its old stamp, and the next run retries it with every participant. Participants embed through the run's `ReindexEmbedding`, so their vectors are embedded as `Document`, through the purpose hook, in the same batch size as the chunks.
+
+After the documents, each participant re-embeds data that belongs to no single document, once per run. Its ids land in the same `ReindexResult` lists as document ids. Without a data manager these are only reported, as documents are, and data without a stamp is listed in `Unstamped` unless `IncludeUnstamped` is set.
+
+[GraphRAG](graphrag.md) is the participant that ships. `UseGraphRag` registers `GraphChunkReembedder`, which covers:
+
+- **Entity and relationship chunks.** They are re-embedded from their stored text whenever their document is, before its stamp, so one stamp describes both. They stay in place when the graph chunk store is the document store.
+- **The community report set.** Each report chunk carries the model and dimension it was embedded with in its metadata. A set embedded with another model is re-embedded under the id it is stored under, `graphrag://communities/{generation}`, which is the id listed in the result. A set published before this release has no stamp and is listed in `Unstamped`. No LLM call is made.
+
+`GraphChunkReembedder` reads the chunks back by key, so the graph chunk store must implement `IChunkLookup`; every bundled vector store does. With a store that does not, each stale document fails with a message naming `IChunkLookup`.
+
+If you ran `ReindexStaleAsync` after a model switch or a profile change before upgrading to this release, your documents are stamped current while their graph chunks still hold the old vectors, and no stamp shows it. Re-embed the graph once:
+
+```csharp
+var reembedder = serviceProvider.GetRequiredService<GraphChunkReembedder>();
+ReindexResult result = await reembedder.ReembedAllAsync(cancellationToken: cancellationToken);
+```
+
+It re-embeds the graph chunks of every document the graph names and the published report set, whatever their stamps say, and leaves document stamps alone.
 
 ### Limitations
 
@@ -1058,4 +1080,3 @@ The CLI builds its embedder from configuration and has no hook; it embeds withou
 ### What a hook cannot cover
 
 - **Precomputed vectors.** Late chunking, and a parser that sets `TextChunk.Embedding`, produce vectors that never pass through the hook. With `UseEmbeddingPurpose` registered, a document with such chunks fails to ingest, rather than being stored and stamped as if its vectors carried the purpose.
-- **GraphRAG vectors.** `ReindexStaleAsync` re-embeds the documents in the vector store. The entity and community-report vectors in GraphRAG's own chunk store carry no stamp, so they keep the purpose, profile and model they were embedded with. After you register a hook, change its profile or switch models, re-ingest the documents to refresh them. The same holds for a model switch without a hook.

@@ -340,6 +340,40 @@ documents' parts of a merged entity.
 `GraphChunkStore` as its second argument, and the `GraphGlobalSearchBehavior` constructor without
 guards takes the `IGraphStore` as its fifth. Instances resolved through `UseGraphRag` need no change.
 
+### Switching embedding models
+
+Local and global search embed the query with the current model and compare it with the vectors in
+the graph chunk store, so those vectors have to come from the same model and purpose profile.
+`ReindexStaleAsync(serviceProvider)` re-embeds them with the documents (#1189): `UseGraphRag`
+registers `GraphChunkReembedder` as an `IReindexParticipant`.
+
+- **Entity and relationship chunks** are re-embedded from their stored text whenever their document
+  is, before the document is stamped, so the document's stamp describes them too. Extraction does not
+  run again.
+- **The published report set** carries the model and dimension it was embedded with in each chunk's
+  metadata. When they differ from the current model, the set is re-embedded from the stored report
+  text under its generation's id, `graphrag://communities/{generation}`, and that id is listed in
+  `ReindexResult`. No report is written again. A set that a newer generation replaces during the
+  re-embed is deleted again, so only the newer set is left. Without a data manager a stale set is
+  only reported, and a set published before this release, which has no stamp, is listed in
+  `Unstamped` until you set `IncludeUnstamped`.
+
+The chunks are read back by key, so the graph chunk store must implement `IChunkLookup`, as every
+bundled vector store does.
+
+**After upgrading, once:** if you ran `ReindexStaleAsync` after a model switch or a purpose-profile
+change on an earlier release, your documents are stamped current while their graph chunks hold the
+old vectors, and no stamp records it. Re-embed the whole graph chunk store once:
+
+```csharp
+var reembedder = provider.GetRequiredService<GraphChunkReembedder>();
+var result = await reembedder.ReembedAllAsync();
+```
+
+It re-embeds every graph chunk of every document the graph names, each under its document's lock,
+and the published report set, whatever their stamps say. It does not change document stamps and
+calls no LLM. See [Embedding versioning & re-indexing](ingestion.md#embedding-versioning--re-indexing).
+
 ### Graph Store
 
 ```csharp
