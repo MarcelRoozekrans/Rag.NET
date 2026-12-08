@@ -353,8 +353,9 @@ registers `GraphChunkReembedder` as an `IReindexParticipant`.
 - **The published report set** carries the model and dimension it was embedded with in each chunk's
   metadata. When they differ from the current model, the set is re-embedded from the stored report
   text under the id it is stored under, and that id is listed in `ReindexResult`:
-  `graphrag://communities/{generation}` with a graph store that keeps a version, such as
-  `SqliteGraphStore`, and `graphrag://communities` with one that does not. No report is written
+  `graphrag://communities/{generation}` for a set published under a generation, and
+  `graphrag://communities` for generation 0: a set published before generations, also in a
+  `SqliteGraphStore`, or by a graph store that keeps no version. No report is written
   again. A set that a newer generation replaces during the re-embed is deleted again, so only the
   newer set is left. Without a data manager a stale set is only reported. A set published before
   this release has no stamp and is listed in `Unstamped`; it is re-embedded when you set
