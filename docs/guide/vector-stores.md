@@ -429,7 +429,7 @@ QdrantPointIdMigrationResult result = await store.MigratePointIdsAsync();
 // result.DuplicatesRemoved: random-id points whose chunk already had its derived point
 ```
 
-Each moved point keeps its payload and vectors. When a chunk was stored twice, one copy survives; Qdrant records no write time, so which one is not defined. A point without `document_id` and `chunk_index` in its payload is left alone. The migration writes a page before deleting its old points, so an interrupted run can be run again, and a second run finds nothing to move. It does not create a missing collection.
+Each moved point keeps its payload and vectors. When a chunk was stored twice, one copy survives; Qdrant records no write time, so which one is not defined. A point without `document_id` and `chunk_index` in its payload is left alone. The id is derived with the index formatted invariantly; earlier versions used the current culture, so a host whose culture writes the minus sign as U+2212 gave graph chunks, which have negative indices, other ids. The migration moves those points too. The migration writes a page before deleting its old points, so an interrupted run can be run again, and a second run finds nothing to move. It does not create a missing collection.
 
 ### Hybrid search
 

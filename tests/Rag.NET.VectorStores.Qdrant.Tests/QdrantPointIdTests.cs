@@ -199,6 +199,32 @@ public class QdrantPointIdTests : IAsyncLifetime
             "sparse-collection", QdrantVectorStore.DeterministicPointId("doc-s", 0), cancellationToken: token));
     }
 
+    [Fact]
+    public async Task MigrationReadsAPageLargerThanGrpcsDefaultReceiveLimit()
+    {
+        // 256 points of 4096 dimensions are 4 MiB of vector data plus payload, over the 4 MB
+        // default of a plain gRPC channel. The Qdrant client's channel reads it; this pins that,
+        // so a client upgrade that brings the default back fails here, not in a user's migration.
+        var token = TestContext.Current.CancellationToken;
+        const int dimensions = 4096;
+        const int count = 300;
+        using var wide = new QdrantVectorStore("localhost", _port, "wide-collection", vectorDimensions: dimensions);
+        await wide.InitializeAsync(token);
+        var legacy = Enumerable.Range(0, count)
+            .Select(i => LegacyPoint(Guid.NewGuid(), "doc-wide", i, $"chunk {i}", Enumerable.Repeat(1f + i, dimensions).ToArray()))
+            .ToList();
+        foreach (var batch in legacy.Chunk(50))
+            await _raw.UpsertAsync("wide-collection", batch, cancellationToken: token);
+
+        var result = await wide.MigratePointIdsAsync(token);
+
+        Assert.Equal(new QdrantPointIdMigrationResult(Moved: count, DuplicatesRemoved: 0), result);
+        Assert.Equal((ulong)count, await _raw.CountAsync("wide-collection", exact: true, cancellationToken: token));
+        var moved = Assert.Single(await _raw.RetrieveAsync(
+            "wide-collection", QdrantVectorStore.DeterministicPointId("doc-wide", 7), withVectors: true, cancellationToken: token));
+        Assert.Equal(dimensions, moved.Vectors.Vector.GetDenseVector()!.Data.Count);
+    }
+
     /// <summary>Writes a chunk the way versions before #1196 did: a random point id.</summary>
     private async Task<Guid> StoreLegacyAsync(
         string documentId, int chunkIndex, string text, float[] vector, CancellationToken token,

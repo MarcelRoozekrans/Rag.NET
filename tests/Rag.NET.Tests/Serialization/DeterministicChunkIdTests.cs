@@ -1,3 +1,4 @@
+using System.Globalization;
 using Xunit;
 
 namespace Rag.NET.Tests.Serialization;
@@ -29,5 +30,28 @@ public class DeterministicChunkIdTests
         var second = DeterministicChunkId.Derive("doc-1", 3);
 
         Assert.Equal(first, second);
+    }
+
+    [Fact]
+    public void Derive_NegativeIndex_IsTheSameUnderACultureWithAnotherMinusSign()
+    {
+        // Graph chunks have negative indices. Some cultures use U+2212 as the minus sign, so
+        // formatting the index with the current culture gave such a host other ids (#1200).
+        var culture = (CultureInfo)CultureInfo.InvariantCulture.Clone();
+        culture.NumberFormat.NegativeSign = "\u2212";
+        var original = CultureInfo.CurrentCulture;
+        Guid underOtherMinus;
+        try
+        {
+            CultureInfo.CurrentCulture = culture;
+            underOtherMinus = DeterministicChunkId.Derive("doc-1", -1);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = original;
+        }
+
+        // PERSISTENT STORAGE CONTRACT: the hash of "doc-1\n-1" with an ASCII hyphen-minus.
+        Assert.Equal(Guid.Parse("447f6e40-34a5-8772-b7c0-d8caadc0646a"), underOtherMinus);
     }
 }
