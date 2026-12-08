@@ -1,11 +1,17 @@
-**Last updated:** 2026-12-07. **Next:** the operator picks. Recommended: **#1189**, stamping and
-re-indexing GraphRAG's chunk-store vectors, the gap #888 left open by the operator's choice. Main's
-CI failed on c2c5b415, a Renovate bump, when the Azure AI Search simulator stalled again; its log,
-now on #1128, stops after the LiteDB repositories initialise and never reaches Kestrel's listen. Not
-re-run, pending the operator. Other open items: #1128's next step, comparing that log with a ready
-start's, #1082 for the three stale `CompatibilitySuppressions` files pack-validate warns about, the
-feature requests #1103 to #1108, and Renovate's #1169, ngitlab v13. 3.5.1 was released before #888
-merged; check that #1186 appears in the release-please PR.
+**Last updated:** 2026-12-08. **Next:** design **#1189** on branch
+`docs/design-1189-graphrag-reindex`; the operator chose it on 2026-12-08. Stamp the vectors
+GraphRAG's `GraphChunkStore` holds, entity chunks and community reports, and have
+`ReindexStaleAsync` re-embed the stale ones from the text the store already keeps, with the
+registered embedding-purpose hook. Start with brainstorming and a design record under `docs/plans/`;
+put each design choice to the operator with labelled options. The issue names the write sites and
+notes that `GraphProjectionRebuilder.RebuildAsync` re-embeds reports but not entities. When it
+ships, drop the GraphRAG bullet from the ingestion guide's "What a hook cannot cover". #1186 is in
+release PR #1193, 3.6.0, the operator's to merge. Main's CI failed on c2c5b415, a Renovate bump,
+when the Azure AI Search simulator stalled again; its log, now on #1128, stops after the LiteDB
+repositories initialise and never reaches Kestrel's listen. Not re-run, pending the operator. Other
+open items: #1128's next step, comparing that log with a ready start's, #1082 for the three stale
+`CompatibilitySuppressions` files pack-validate warns about, the feature requests #1103 to #1108,
+and Renovate's #1169, ngitlab v13.
 
 **#1186, merged** as 4cb97e5e on 2026-12-07, closes #888. `UseEmbeddingPurpose(profile, hook)`
 maps each `EmbeddingPurpose` onto the `EmbeddingGenerationOptions` of every dense embedding call;
