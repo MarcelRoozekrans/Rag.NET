@@ -216,6 +216,12 @@ public class QdrantPointIdTests : IAsyncLifetime
         foreach (var batch in legacy.Chunk(50))
             await _raw.UpsertAsync("wide-collection", batch, cancellationToken: token);
 
+        // One response of a full page, as the migration requests it, is over 4 MiB and arrives whole.
+        var page = await _raw.ScrollAsync(
+            "wide-collection", limit: 256, payloadSelector: true, vectorsSelector: true, cancellationToken: token);
+        Assert.Equal(256, page.Result.Count);
+        Assert.True(page.CalculateSize() > 4 * 1024 * 1024, $"page was {page.CalculateSize()} bytes");
+
         var result = await wide.MigratePointIdsAsync(token);
 
         Assert.Equal(new QdrantPointIdMigrationResult(Moved: count, DuplicatesRemoved: 0), result);
