@@ -85,4 +85,35 @@ public sealed class SimulatorStartTests
         Assert.Contains("Could not find resource 'DockerContainer'.", ex.Message, StringComparison.Ordinal);
         Assert.Contains("booting", ex.Message, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task TheSimulatorServesTheStoreCertificate_SoKestrelWatchesNoCertificateFile()
+    {
+        // #1128: Kestrel watches a certificate it loads from a file, and that watch can deadlock
+        // the simulator's start, dotnet/aspnetcore#70027. The image configures one by file path;
+        // the builder replaces it with a certificate from the X.509 store. If that override is lost,
+        // Kestrel serves the image's file certificate again and the deadlock is back.
+        var container = SimulatorStart.Build();
+        await using var _ = container;
+        await SimulatorStart.StartAsync(container, TestContext.Current.CancellationToken);
+
+        string? served = null;
+        using var handler = new HttpClientHandler
+        {
+#pragma warning disable MA0039 // Do not write your own certificate validation method — it records which certificate the local simulator serves
+            ServerCertificateCustomValidationCallback = (_, certificate, _, _) =>
+            {
+                served = certificate?.Thumbprint;
+                return true;
+            },
+#pragma warning restore MA0039
+        };
+        using var client = new HttpClient(handler);
+        var port = container.GetMappedPublicPort(SimulatorStart.HttpsPort);
+        using var response = await client.GetAsync(
+            new Uri($"https://localhost:{port}/health"), TestContext.Current.CancellationToken);
+
+        Assert.True(response.IsSuccessStatusCode);
+        Assert.Equal(SimulatorStart.CertificateThumbprint, served);
+    }
 }

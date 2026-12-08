@@ -1,9 +1,26 @@
-**Last updated:** 2026-12-08. **Next:** pick the next item with the operator. Release PR #1198,
-3.7.0, carries #1195 and #1200 and is the operator's to merge. Open: #1197, the GraphRAG re-index
-cannot detect lost graph chunks of a document whose entities were all merged into another document's;
-it needs a per-document contribution query on `IGraphStore`, a design decision. #1128, the Azure AI
-Search simulator stall behind main's red CI on c2c5b415, not re-run pending the operator; the feature
-requests #1103 to #1108.
+**Last updated:** 2026-12-08. **Next:** merge #1206 when CodeRabbit approves and CI is green, then
+pick the next item with the operator. Release PR #1198, 3.7.0, carries #1195 and #1200 and is the
+operator's to merge. Open: #1207, remove the simulator's store-certificate override once
+dotnet/aspnetcore#70027 ships, blocked upstream. #1197, the GraphRAG re-index cannot detect lost
+graph chunks of a document whose entities were all merged into another document's; it needs a
+per-document contribution query on `IGraphStore`, a design decision. The feature requests #1103 to
+#1108.
+
+**#1206, open**, closes #1128. The Azure AI Search simulator stalled because Kestrel deadlocks at
+bind when it watches a certificate loaded from a file, dotnet/aspnetcore#70027, open upstream, and
+the image configures its certificate by path. A throwaway probe workflow on GitHub runners started
+the pinned image in pairs and crash-dumped any start that did not log `Now listening on:` within 60
+seconds: 2 of 8 shards stalled, after 43 and 229 starts. Both dumps show the main thread in
+`CertificatePathWatcher.UpdateWatches` holding the watcher's lock and waiting for
+`CompositeChangeToken`'s callback lock, and a polling-timer thread holding that lock in
+`CertificatePathWatcher.OnChange`. 252 starts on the agents host never stalled. Kestrel passes
+`reloadOnChange: true` unconditionally, and the Azure SDK rejects HTTP endpoints, so
+`SimulatorStart.Build` now puts a self-signed `localhost` certificate in the image user's
+`CurrentUser/My` store, owned by uid 1000 or .NET skips it, and points Kestrel at it by subject with
+the path cleared. The ready wait gets its own 60-second bound. A test asserts the simulator serves
+the store certificate; without the override it fails. #1207 tracks removing the override. The probe
+branches `probe/aiss-stall-1128` and `probe/aiss-fixed-1128` are throwaway; delete them after the
+merge.
 
 **#1204, merged** as 27931621 on 2026-12-08, takes over Renovate's #1169: NGitLab 12.6.1 to 13.0.2
 needs no connector change. The major comes from upstream's ubisoft/NGitLab#1177, which only drops

@@ -3,12 +3,10 @@ using Azure.Core.Pipeline;
 using Azure.Search.Documents.Models;
 using AzureSearchClient = Azure.Search.Documents.SearchClient;
 using AzureSearchClientOptions = Azure.Search.Documents.SearchClientOptions;
-using DotNet.Testcontainers.Builders;
 using DotNet.Testcontainers.Containers;
 using Rag.NET.Abstractions;
 using Rag.NET.Models;
 using Rag.NET.Models.Options;
-using Rag.NET.Testing;
 using Xunit;
 
 namespace Rag.NET.AzureAISearch.Tests;
@@ -35,11 +33,7 @@ namespace Rag.NET.AzureAISearch.Tests;
 [Collection("AzureAISearch")]
 public class AzureAISearchChunkLookupTests : IAsyncLifetime
 {
-    private readonly IContainer _simulator = new ContainerBuilder(ContainerImages.For("ghcr.io/ellerbach/azure-ai-search-simulator"))
-        .WithPortBinding(8080, true)
-        .WithPortBinding(8443, true)
-        .WithWaitStrategy(Wait.ForUnixContainer().UntilMessageIsLogged("Now listening on:"))
-        .Build();
+    private readonly IContainer _simulator = SimulatorStart.Build();
 
     private AzureAISearchVectorStore _sut = null!;
     private readonly string _indexName = $"ragnet-look-{Guid.CreateVersion7():N}"[..24];
@@ -50,7 +44,7 @@ public class AzureAISearchChunkLookupTests : IAsyncLifetime
     public async ValueTask InitializeAsync()
     {
         await SimulatorStart.StartAsync(_simulator, TestContext.Current.CancellationToken);
-        var httpsPort = _simulator.GetMappedPublicPort(8443);
+        var httpsPort = _simulator.GetMappedPublicPort(SimulatorStart.HttpsPort);
 
         var httpHandler = new HttpClientHandler
         {
