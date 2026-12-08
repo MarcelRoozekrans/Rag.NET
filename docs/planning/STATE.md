@@ -1,19 +1,24 @@
-**Last updated:** 2026-12-08. **Next:** build **#1189** test-first on branch `docs/design-1189-graphrag-reindex`, following
-`docs/plans/2026-12-08-graphrag-reindex-design.md`, approved by the operator on 2026-12-08, in its
-build order: core seam first, starting with the tests listed there; one PR. The operator chose every recommended option on
-2026-12-08: a core `IReindexParticipant` resolved as a collection, entity and relationship vectors
-following the document stamp, a model and dimension stamp in report-chunk metadata, a one-off
-`GraphChunkReembedder.ReembedAllAsync` for installs that already re-indexed, a new explicit
-overload, report sets in `ReindexResult` under their document id, and report-only without a data
-manager. The record adds a two-phase prepare and write per document, because the re-index's
-delete-first also wipes a document's entity chunks when the graph chunk store is the document
-store, a defect on main today. #1186 is in
-release PR #1193, 3.6.0, the operator's to merge. Main's CI failed on c2c5b415, a Renovate bump,
-when the Azure AI Search simulator stalled again; its log, now on #1128, stops after the LiteDB
-repositories initialise and never reaches Kestrel's listen. Not re-run, pending the operator. Other
-open items: #1128's next step, comparing that log with a ready start's, #1082 for the three stale
-`CompatibilitySuppressions` files pack-validate warns about, the feature requests #1103 to #1108,
-and Renovate's #1169, ngitlab v13.
+**Last updated:** 2026-12-08. **Next:** pick the next item. Release PR #1198, 3.7.0, carries #1195 and
+is the operator's to merge. Open from this work: #1196, dense `QdrantVectorStore` assigns random point
+ids so a re-stored chunk is duplicated, and #1197, the GraphRAG re-index cannot detect lost graph
+chunks of a document whose entities were all merged into another document's; it needs a per-document
+contribution query on `IGraphStore`, a design decision. Other open items: #1128, the Azure AI Search
+simulator stall behind main's red CI on c2c5b415, not re-run pending the operator; #1082, three stale
+`CompatibilitySuppressions` files pack-validate warns about; the feature requests #1103 to #1108; and
+Renovate's #1169, ngitlab v13.
+
+**#1195, merged** as 70a523bd on 2026-12-08, closes #1189. `ReindexStaleAsync` gains
+`IReindexParticipant`, resolved by the `IServiceProvider` overload and taken by a new explicit
+overload: per stale document a participant prepares before core's delete and writes after core's
+store, before the stamp, and once per run it re-embeds corpus-level data. Core and participants embed
+through `ReindexEmbedding`. `UseGraphRag` registers `GraphChunkReembedder`: entity and relationship
+chunks follow their document, report sets carry a model and dimension stamp in their metadata, and
+`ReembedAllAsync` is the one-time catch-up. Writes delete first because dense Qdrant does not replace
+by key; a document known to own graph chunks but missing them fails with a message to re-ingest; the
+lookup must report `SupportsLookupOfEveryChunk`. `DocumentLocks` and `EmbeddingModelIdentity` moved to
+Abstractions. The design record's amendments 1 to 13 list every operator choice and the three
+CodeRabbit rounds. The merge took a branch update past the four-round stop, approved by the operator;
+CodeRabbit allowed one review an hour.
 
 **#1186, merged** as 4cb97e5e on 2026-12-07, closes #888. `UseEmbeddingPurpose(profile, hook)`
 maps each `EmbeddingPurpose` onto the `EmbeddingGenerationOptions` of every dense embedding call;
