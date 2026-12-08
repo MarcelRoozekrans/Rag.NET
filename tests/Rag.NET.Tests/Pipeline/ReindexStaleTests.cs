@@ -10,7 +10,7 @@ using Xunit;
 
 namespace Rag.NET.Tests.Pipeline;
 
-public class ReindexStaleTests
+public partial class ReindexStaleTests
 {
     private const string CurrentModel = "openai/text-embedding-3-small";
 
