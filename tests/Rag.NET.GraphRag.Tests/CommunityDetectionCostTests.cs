@@ -167,11 +167,19 @@ public sealed class CommunityDetectionCostTests : IAsyncDisposable
         var sut = new GraphProjectionRebuilder(
             behaviour, new GraphChunkStore(chunkStore), vectorStore, new InMemoryBm25Index());
 
+        // The reports are embedded just before they are published, so once the embedder is called
+        // the rebuild is past the model calls; only the lock can hold it from here.
+        var embedded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _embedder.When(e => e.GenerateAsync(
+                Arg.Any<IEnumerable<string>>(), Arg.Any<EmbeddingGenerationOptions?>(), Arg.Any<CancellationToken>()))
+            .Do(_ => embedded.TrySetResult());
+
         Task<int> rebuild;
         using (await DocumentLocks.Shared.AcquireAsync(GraphProjectionRebuilder.ReportDocumentId, ct))
         {
             rebuild = sut.RebuildAsync(ct);
-            await Task.Delay(200, ct);
+            await embedded.Task.WaitAsync(TimeSpan.FromSeconds(30), ct);
+            await Task.Delay(100, ct);
             Assert.False(rebuild.IsCompleted);
             Assert.Empty(await chunkStore.SearchAsync(new float[] { 0.1f, 0.2f, 0.3f }, new SearchOptions { TopK = 100 }, ct));
         }

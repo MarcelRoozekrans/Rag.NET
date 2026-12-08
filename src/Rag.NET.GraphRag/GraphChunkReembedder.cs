@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -35,8 +36,17 @@ namespace Rag.NET.GraphRag;
 /// <b>Chunks are read back by key.</b> Extraction stores a document's graph chunks under its own id
 /// at contiguous indices from -1 down, entities first, then relationships; detection stores a report
 /// set the same way under its set's id. The store therefore has to implement
-/// <see cref="IChunkLookup"/>, as every bundled store does. Each chunk is stored again under its
-/// own key with its stored text and metadata, so the store replaces it in place.
+/// <see cref="IChunkLookup"/>, as every bundled store does. A store need not replace a chunk
+/// stored again under its key: dense Qdrant gives every write a new point id. So a write deletes
+/// first, by the document's or the report set's id, then stores the chunks with their stored text
+/// and metadata. When the graph chunk store is the document store, the re-index's own delete has
+/// already removed a document's graph chunks, and deleting again would remove its new chunks.
+/// </para>
+/// <para>
+/// <b>Missing graph chunks fail the document.</b> A document the graph names as a source of a
+/// GraphRAG entity has entity chunks. When none can be read, because a write after a delete failed
+/// or the store cannot read them back, returning nothing would let the run stamp the document
+/// current with its graph chunks gone. The document fails instead, with a message to re-ingest it.
 /// </para>
 /// </remarks>
 public sealed partial class GraphChunkReembedder : IReindexParticipant
@@ -50,6 +60,10 @@ public sealed partial class GraphChunkReembedder : IReindexParticipant
     private readonly EmbeddingPurposeOptions? _embeddingPurpose;
     private readonly EmbeddingVersioningOptions? _versioning;
     private readonly ILogger _logger;
+    private readonly IVectorStore? _documentStore;
+
+    /// <summary>The graph's sources, read once per run, and only when a document has no graph chunks.</summary>
+    private readonly ConditionalWeakTable<ReindexEmbedding, Task<GraphSources>> _sources = new();
 
     /// <summary>Creates the re-embedder; <c>UseGraphRag</c> registers one.</summary>
     /// <param name="chunkStore">The graph's chunk store.</param>
@@ -58,13 +72,18 @@ public sealed partial class GraphChunkReembedder : IReindexParticipant
     /// <param name="embeddingPurpose">The purpose hook, if registered.</param>
     /// <param name="versioning">The versioning options, if registered.</param>
     /// <param name="logger">Logs each failure, if any.</param>
+    /// <param name="documentStore">
+    /// The document vector store, compared with the graph chunk store to tell whether the re-index's
+    /// delete already removed a document's graph chunks.
+    /// </param>
     internal GraphChunkReembedder(
         GraphChunkStore chunkStore,
         IGraphStore graphStore,
         IEmbeddingGenerator<string, Embedding<float>> embedder,
         EmbeddingPurposeOptions? embeddingPurpose,
         EmbeddingVersioningOptions? versioning,
-        ILogger<GraphChunkReembedder>? logger = null)
+        ILogger<GraphChunkReembedder>? logger = null,
+        IVectorStore? documentStore = null)
     {
         ArgumentNullException.ThrowIfNull(chunkStore);
         ArgumentNullException.ThrowIfNull(graphStore);
@@ -75,7 +94,11 @@ public sealed partial class GraphChunkReembedder : IReindexParticipant
         _embeddingPurpose = embeddingPurpose;
         _versioning = versioning;
         _logger = logger ?? (ILogger)NullLogger.Instance;
+        _documentStore = documentStore;
     }
+
+    /// <summary>Whether the graph chunk store is the document store.</summary>
+    private bool Shared => ReferenceEquals(_chunkStore.Store, _documentStore);
 
     /// <summary>
     /// Runs after a report set is read and re-embedded and before it is stored, so a test can
@@ -93,11 +116,23 @@ public sealed partial class GraphChunkReembedder : IReindexParticipant
         var chunks = await ReadAsync(Lookup(), documentId, cancellationToken).ConfigureAwait(false);
         if (chunks.Count == 0)
         {
+            var sources = await _sources.GetValue(embedding, _ => ReadSourcesAsync(cancellationToken)).ConfigureAwait(false);
+            if (sources.WithEntities.Contains(documentId))
+            {
+                throw new InvalidOperationException(
+                    $"GraphRAG's chunk store holds no entity or relationship chunks for document '{documentId}', "
+                    + "although the graph names it as the source of an entity. They were lost, or the store cannot "
+                    + "read them back by key. Re-ingest the document to write them again.");
+            }
+
             return null;
         }
 
         var embedded = await EmbedAsync(chunks, embedding, stamp: false, cancellationToken).ConfigureAwait(false);
-        return new Write(_chunkStore.Store, embedded);
+
+        // The re-index deleted the document from the document store already; deleting again here
+        // would remove the chunks it stored since.
+        return new Write(_chunkStore.Store, Shared ? null : documentId, embedded);
     }
 
     /// <inheritdoc/>
@@ -120,10 +155,15 @@ public sealed partial class GraphChunkReembedder : IReindexParticipant
     /// <c>ReindexStaleAsync</c> after a model switch.
     /// </summary>
     /// <remarks>
-    /// The documents are the distinct <see cref="GraphEntity.SourceDocumentId"/> and
-    /// <see cref="GraphRelationship.SourceDocumentId"/> values of the graph. Each is re-embedded under
-    /// its document lock, so an ingest or a delete of it waits. A failure is listed with the
-    /// document's id and the run continues. Document stamps are not changed.
+    /// The documents are those the graph names: each entity's and relationship's
+    /// <see cref="GraphEntity.SourceDocumentId"/>, and the documents of an entity's
+    /// <see cref="GraphEntity.SourceChunkIds"/>, which keep every document that contributed to a
+    /// merged entity while its source document id names only one. Each is re-embedded under its
+    /// document lock, so an ingest or a delete of it waits. A failure is listed with the document's id
+    /// and the run continues. Document stamps are not changed. When the graph chunk store is the
+    /// document store, a document's graph chunks are stored again without a delete, which would also
+    /// remove the document's own chunks; on a store that does not replace a chunk by its key, such as
+    /// dense Qdrant, the old vectors then stay beside the new ones.
     /// </remarks>
     /// <param name="ingestionOptions">Sets the embedding batch size, if any.</param>
     /// <param name="cancellationToken">Cancels the run.</param>
@@ -148,15 +188,8 @@ public sealed partial class GraphChunkReembedder : IReindexParticipant
         var reindexed = new List<string>();
         var failed = new List<(string DocumentId, string Error)>();
 
-        var graph = await _graphStore.GetFullGraphAsync(cancellationToken).ConfigureAwait(false);
-        var documents = graph.Entities.Select(e => e.SourceDocumentId)
-            .Concat(graph.Relationships.Select(r => r.SourceDocumentId))
-            .OfType<string>()
-            .Where(id => id.Length > 0)
-            .Distinct(StringComparer.Ordinal)
-            .Order(StringComparer.Ordinal);
-
-        foreach (var documentId in documents)
+        var sources = await _sources.GetValue(embedding, _ => ReadSourcesAsync(cancellationToken)).ConfigureAwait(false);
+        foreach (var documentId in sources.All.Order(StringComparer.Ordinal))
         {
             cancellationToken.ThrowIfCancellationRequested();
             try
@@ -263,7 +296,8 @@ public sealed partial class GraphChunkReembedder : IReindexParticipant
                 await hook(ct).ConfigureAwait(false);
             }
 
-            await _chunkStore.Store.StoreAsync(embedded, ct).ConfigureAwait(false);
+            // The set's id holds only the set, so deleting it first replaces the set on any store.
+            await new Write(_chunkStore.Store, setId, embedded).WriteAsync(ct).ConfigureAwait(false);
 
             if (generation > 0 && !await StillCurrentAsync(generation, ct).ConfigureAwait(false))
             {
@@ -379,11 +413,68 @@ public sealed partial class GraphChunkReembedder : IReindexParticipant
         return embedded;
     }
 
-    /// <summary>Stores a document's re-embedded graph chunks, after core stored the document.</summary>
-    private sealed class Write(IVectorStore store, IReadOnlyList<EmbeddedChunk> chunks) : IReindexWrite
+    /// <summary>
+    /// Reads which documents the graph names: all of them, and those that are the source of a
+    /// GraphRAG entity, which therefore have entity chunks. Mind-map nodes have no chunks and are left out.
+    /// </summary>
+    private async Task<GraphSources> ReadSourcesAsync(CancellationToken ct)
     {
-        public Task WriteAsync(CancellationToken cancellationToken = default) =>
-            store.StoreAsync(chunks, cancellationToken);
+        var graph = await _graphStore.GetFullGraphAsync(ct).ConfigureAwait(false);
+        var withEntities = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var entity in graph.Entities)
+        {
+            if (string.Equals(entity.Type, MindMapNodeType, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            AddSource(withEntities, entity.SourceDocumentId);
+            foreach (var chunkId in entity.SourceChunkIds)
+            {
+                if (GraphChunkId.TryParse(chunkId, out var key))
+                {
+                    AddSource(withEntities, key.DocumentId);
+                }
+            }
+        }
+
+        var all = new HashSet<string>(withEntities, StringComparer.Ordinal);
+        foreach (var relationship in graph.Relationships)
+        {
+            AddSource(all, relationship.SourceDocumentId);
+        }
+
+        return new GraphSources(all, withEntities);
+    }
+
+    private static void AddSource(HashSet<string> sources, string? documentId)
+    {
+        if (!string.IsNullOrEmpty(documentId) && !ReservedDocumentId.IsReserved(documentId))
+        {
+            sources.Add(documentId);
+        }
+    }
+
+    /// <summary>The entity type mind-map nodes are written with; they have no graph chunks.</summary>
+    private const string MindMapNodeType = "mind_map_node";
+
+    /// <summary>The documents the graph names.</summary>
+    /// <param name="All">Every source document of an entity or relationship.</param>
+    /// <param name="WithEntities">The source documents of GraphRAG entities, which have entity chunks.</param>
+    private sealed record GraphSources(HashSet<string> All, HashSet<string> WithEntities);
+
+    /// <summary>Replaces graph chunks: deletes their id first, when given, then stores them.</summary>
+    private sealed class Write(IVectorStore store, string? deleteFirst, IReadOnlyList<EmbeddedChunk> chunks) : IReindexWrite
+    {
+        public async Task WriteAsync(CancellationToken cancellationToken = default)
+        {
+            if (deleteFirst is not null)
+            {
+                await store.DeleteByDocumentIdAsync(deleteFirst, cancellationToken).ConfigureAwait(false);
+            }
+
+            await store.StoreAsync(chunks, cancellationToken).ConfigureAwait(false);
+        }
     }
 
     [LoggerMessage(

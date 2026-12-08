@@ -31,6 +31,12 @@ public sealed class GraphReindexTests
 
     private static readonly float[] VectorB = [0f, 1f, 0f];
 
+    private const string TwoEntitiesAndARelationship = """
+        {"entities":[{"name":"Acme","type":"Organization","description":"Makes anvils"},
+        {"name":"Beta","type":"Organization","description":"Buys anvils"}],
+        "relationships":[{"source":"Acme","target":"Beta","description":"supplies","weight":1.0}]}
+        """;
+
     // ── Fakes ────────────────────────────────────────────────────────────────
 
     /// <summary>An embedder whose model can be switched, recording each call and its options.</summary>
@@ -103,6 +109,74 @@ public sealed class GraphReindexTests
         }
     }
 
+    /// <summary>
+    /// A store that never replaces a chunk by its key, as dense Qdrant does not: every write adds a
+    /// record. It can fail writes of graph chunks, which have negative indices, on request.
+    /// </summary>
+    private sealed class AppendingVectorStore : IVectorStore, IChunkLookup
+    {
+        private readonly List<EmbeddedChunk> _records = [];
+
+        public bool FailGraphWrites { get; set; }
+
+        public int Count(string documentId, Func<int, bool> index)
+        {
+            lock (_records)
+                return _records.Count(r => string.Equals(r.Chunk.DocumentId.Value, documentId, StringComparison.Ordinal) && index(r.Chunk.ChunkIndex));
+        }
+
+        public Task StoreAsync(IReadOnlyList<EmbeddedChunk> chunks, CancellationToken cancellationToken = default)
+        {
+            if (FailGraphWrites && chunks.Any(c => c.Chunk.ChunkIndex < 0))
+                throw new InvalidOperationException("graph write boom");
+            lock (_records) _records.AddRange(chunks);
+            return Task.CompletedTask;
+        }
+
+        public Task<IReadOnlyList<SearchResult>> SearchAsync(
+            ReadOnlyMemory<float> queryEmbedding, SearchOptions options, CancellationToken cancellationToken = default)
+        {
+            lock (_records)
+            {
+                return Task.FromResult<IReadOnlyList<SearchResult>>(
+                [
+                    .. _records.Select(r => new SearchResult { Chunk = r.Chunk, Score = Cosine(queryEmbedding.Span, r.Embedding.Span) })
+                        .Where(r => r.Score >= options.MinScore)
+                        .Take(options.TopK),
+                ]);
+            }
+        }
+
+        public Task DeleteByDocumentIdAsync(string documentId, CancellationToken cancellationToken = default)
+        {
+            lock (_records) _records.RemoveAll(r => string.Equals(r.Chunk.DocumentId.Value, documentId, StringComparison.Ordinal));
+            return Task.CompletedTask;
+        }
+
+        public Task<IReadOnlyList<TextChunk>> GetChunksAsync(IReadOnlyList<ChunkKey> keys, CancellationToken cancellationToken = default)
+        {
+            var wanted = keys.ToHashSet();
+            lock (_records)
+            {
+                return Task.FromResult<IReadOnlyList<TextChunk>>(
+                    [.. _records.Select(r => r.Chunk).Where(c => wanted.Contains(new ChunkKey(c.DocumentId.Value, c.ChunkIndex)))]);
+            }
+        }
+
+        private static double Cosine(ReadOnlySpan<float> a, ReadOnlySpan<float> b)
+        {
+            double dot = 0, na = 0, nb = 0;
+            for (var i = 0; i < a.Length; i++)
+            {
+                dot += a[i] * b[i];
+                na += a[i] * a[i];
+                nb += b[i] * b[i];
+            }
+
+            return na == 0 || nb == 0 ? 0 : dot / Math.Sqrt(na * nb);
+        }
+    }
+
     /// <summary>One ingested document, the stores it went to, and the services to re-index with.</summary>
     private sealed class Fixture : IAsyncDisposable
     {
@@ -120,19 +194,18 @@ public sealed class GraphReindexTests
         bool withPurpose = false,
         bool sharedStore = false,
         bool withDataManager = true,
-        IVectorStore? chunkStore = null)
+        IVectorStore? chunkStore = null,
+        string extraction = TwoEntitiesAndARelationship,
+        string[]? documentIds = null)
     {
         var ct = TestContext.Current.CancellationToken;
+        documentIds ??= [DocumentId];
         var chat = Substitute.For<IChatClient>();
         chat.GetResponseAsync(Arg.Any<IEnumerable<ChatMessage>>(), Arg.Any<ChatOptions?>(), Arg.Any<CancellationToken>())
-            .Returns(new ChatResponse([new ChatMessage(ChatRole.Assistant, """
-                {"entities":[{"name":"Acme","type":"Organization","description":"Makes anvils"},
-                {"name":"Beta","type":"Organization","description":"Buys anvils"}],
-                "relationships":[{"source":"Acme","target":"Beta","description":"supplies","weight":1.0}]}
-                """)]));
+            .Returns(new ChatResponse([new ChatMessage(ChatRole.Assistant, extraction)]));
         var embedder = new SwitchableEmbedder();
         var versions = new VersionStore();
-        var documents = new InMemoryVectorStore();
+        IVectorStore documents = sharedStore && chunkStore is not null ? chunkStore : new InMemoryVectorStore();
         var chunks = chunkStore ?? (sharedStore ? documents : new InMemoryVectorStore());
 
         var services = new ServiceCollection();
@@ -143,8 +216,12 @@ public sealed class GraphReindexTests
         if (withDataManager)
         {
             var dataManager = Substitute.For<IRagDataManager>();
-            dataManager.GetChunksAsync(DocumentId, Arg.Any<CancellationToken>()).Returns(
-                (IReadOnlyList<TextChunk>)[new TextChunk { Text = "Acme supplies anvils to Beta.", DocumentId = new DocumentId(DocumentId), ChunkIndex = 0 }]);
+            foreach (var id in documentIds)
+            {
+                dataManager.GetChunksAsync(id, Arg.Any<CancellationToken>()).Returns(
+                    (IReadOnlyList<TextChunk>)[new TextChunk { Text = "Acme supplies anvils to Beta.", DocumentId = new DocumentId(id), ChunkIndex = 0 }]);
+            }
+
             dataManager.GetDocumentsAsync(Arg.Any<CancellationToken>()).Returns((IReadOnlyList<DocumentSummary>)[]);
             services.AddSingleton(dataManager);
         }
@@ -157,14 +234,17 @@ public sealed class GraphReindexTests
         });
         var provider = services.BuildServiceProvider();
 
-        using var stream = new MemoryStream("Acme supplies anvils to Beta."u8.ToArray());
-        var result = await provider.GetRequiredService<IIngestor>().IngestAsync(
-            stream,
-            new DocumentMetadata { DocumentId = new DocumentId(DocumentId), FileName = "doc-1.txt", ContentType = "text/plain" },
-            new IngestionOptions(),
-            progress: null,
-            cancellationToken: ct);
-        Assert.True(result.IsSuccess);
+        foreach (var id in documentIds)
+        {
+            using var stream = new MemoryStream("Acme supplies anvils to Beta."u8.ToArray());
+            var result = await provider.GetRequiredService<IIngestor>().IngestAsync(
+                stream,
+                new DocumentMetadata { DocumentId = new DocumentId(id), FileName = id + ".txt", ContentType = "text/plain" },
+                new IngestionOptions(),
+                progress: null,
+                cancellationToken: ct);
+            Assert.True(result.IsSuccess);
+        }
 
         return new Fixture { Provider = provider, Embedder = embedder, Versions = versions, Chunks = chunks };
     }
@@ -453,6 +533,108 @@ public sealed class GraphReindexTests
         Assert.Empty(result.Failed);
         Assert.Equal([-3, -2, -1], (await EmbeddedByBAsync(fixture.Chunks, DocumentId)).Order());
         Assert.Equal(reports.Count, (await EmbeddedByBAsync(fixture.Chunks, setId)).Count);
+    }
+
+    // ── Stores that do not replace by key, and lost graph chunks ─────────────
+
+    [Fact]
+    public async Task OnAStoreThatDoesNotReplaceByKey_TheReindexLeavesOneCopyOfEachGraphChunk()
+    {
+        var store = new AppendingVectorStore();
+        await using var fixture = await IngestAsync(chunkStore: store);
+        var setId = await ReportSetIdAsync(fixture);
+        var reports = store.Count(setId, i => i < 0);
+        Assert.True(reports > 0);
+        fixture.Embedder.Model = "b";
+
+        var result = await fixture.Pipeline.ReindexStaleAsync(fixture.Provider, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Contains(DocumentId, result.Reindexed, StringComparer.Ordinal);
+        Assert.Contains(setId, result.Reindexed, StringComparer.Ordinal);
+        Assert.Equal(3, store.Count(DocumentId, i => i < 0));
+        Assert.Equal(reports, store.Count(setId, i => i < 0));
+        Assert.Equal([-3, -2, -1], (await EmbeddedByBAsync(store, DocumentId)).Order());
+    }
+
+    [Fact]
+    public async Task ReembedAll_OnAStoreThatDoesNotReplaceByKey_LeavesOneCopyOfEachGraphChunk()
+    {
+        var store = new AppendingVectorStore();
+        await using var fixture = await IngestAsync(chunkStore: store);
+        var setId = await ReportSetIdAsync(fixture);
+        var reports = store.Count(setId, i => i < 0);
+        fixture.Embedder.Model = "b";
+
+        var result = await fixture.Provider.GetRequiredService<GraphChunkReembedder>()
+            .ReembedAllAsync(cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal([DocumentId, setId], result.Reindexed);
+        Assert.Equal(3, store.Count(DocumentId, i => i < 0));
+        Assert.Equal(reports, store.Count(setId, i => i < 0));
+    }
+
+    [Fact]
+    public async Task GraphChunksLostToAFailedWriteInASharedStore_FailTheDocumentOnTheNextRun()
+    {
+        var store = new AppendingVectorStore();
+        await using var fixture = await IngestAsync(sharedStore: true, chunkStore: store);
+        Assert.Equal(3, store.Count(DocumentId, i => i < 0));
+        fixture.Embedder.Model = "b";
+        store.FailGraphWrites = true;
+
+        var first = await fixture.Pipeline.ReindexStaleAsync(fixture.Provider, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Contains(first.Failed, f => string.Equals(f.DocumentId, DocumentId, StringComparison.Ordinal));
+        Assert.Equal(0, store.Count(DocumentId, i => i < 0));
+        store.FailGraphWrites = false;
+
+        var second = await fixture.Pipeline.ReindexStaleAsync(fixture.Provider, cancellationToken: TestContext.Current.CancellationToken);
+
+        var failure = Assert.Single(second.Failed, f => string.Equals(f.DocumentId, DocumentId, StringComparison.Ordinal));
+        Assert.Contains("Re-ingest", failure.Error, StringComparison.Ordinal);
+        Assert.DoesNotContain(DocumentId, second.Reindexed, StringComparer.Ordinal);
+        Assert.Equal(ModelA, fixture.Versions.Rows[DocumentId].ModelId);
+    }
+
+    [Fact]
+    public async Task ADocumentTheGraphNamesOnlyThroughAMindMapNode_HasNoGraphChunksToMiss()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var chunks = new InMemoryVectorStore();
+        var graph = Substitute.For<IGraphStore>();
+        graph.GetFullGraphAsync(Arg.Any<CancellationToken>()).Returns(new GraphSnapshot(
+            [
+                new GraphEntity("Topic", "mind_map_node", "a node") { SourceDocumentId = "mapped", SourceChunkIds = ["mapped_0"] },
+                new GraphEntity("Acme", "Organization", "makes anvils") { SourceDocumentId = "extracted", SourceChunkIds = ["extracted_0"] },
+            ],
+            [],
+            []));
+        var embedder = new SwitchableEmbedder { Model = "b" };
+        var sut = new GraphChunkReembedder(new GraphChunkStore(chunks), graph, embedder, embeddingPurpose: null, versioning: null);
+        var embedding = new ReindexEmbedding(embedder, ModelB, purposes: null, batchSize: 100);
+
+        Assert.Null(await sut.PrepareDocumentAsync("mapped", embedding, ct));
+        Assert.Null(await sut.PrepareDocumentAsync("unknown", embedding, ct));
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => sut.PrepareDocumentAsync("extracted", embedding, ct));
+        Assert.Contains("Re-ingest", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ReembedAll_ReachesEveryDocumentOfAMergedEntity()
+    {
+        await using var fixture = await IngestAsync(
+            extraction: """{"entities":[{"name":"Acme","type":"Organization","description":"Makes anvils"}],"relationships":[]}""",
+            documentIds: ["doc-a", "doc-b"]);
+        var acme = Assert.Single((await fixture.Provider.GetRequiredService<IGraphStore>().GetFullGraphAsync(TestContext.Current.CancellationToken)).Entities);
+        Assert.Equal("doc-b", acme.SourceDocumentId);
+        fixture.Embedder.Model = "b";
+
+        var result = await fixture.Provider.GetRequiredService<GraphChunkReembedder>()
+            .ReembedAllAsync(cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Contains("doc-a", result.Reindexed, StringComparer.Ordinal);
+        Assert.Contains("doc-b", result.Reindexed, StringComparer.Ordinal);
+        Assert.Equal([-1], (await EmbeddedByBAsync(fixture.Chunks, "doc-a")).Order());
     }
 
     [Fact]

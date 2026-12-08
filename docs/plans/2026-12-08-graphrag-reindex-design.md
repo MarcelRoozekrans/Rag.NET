@@ -221,3 +221,21 @@ Made during the build, 2026-12-08.
    embeds in `IngestionOptions.EmbedBatchSize` batches, taken as an optional argument.
 8. **The report stamp's dimension** is stored as a string, as the generation key is, so every
    store round-trips it unchanged.
+9. **Writes delete first.** Decision 5 assumed the store replaces a chunk stored again under its
+   key. Dense `QdrantVectorStore` gives every write a random point id, so it does not. Put to the
+   operator after CodeRabbit's review of #1195, who chose: a report set is replaced by deleting its
+   id, then storing; a document's graph chunks in a separate store by deleting the document's id in
+   that store, then storing; in a store shared with the documents, core's delete already removed
+   them. `ReembedAllAsync` on a shared store stores without a delete, since the delete would remove
+   the document's own chunks, and the guide says that dense Qdrant then keeps the old vectors too.
+   Dense Qdrant's random point ids are filed as #1196.
+10. **Missing graph chunks fail the document.** A write that fails after its delete leaves the
+    document's graph chunks gone and its old stamp in place, and the retry found none and stamped
+    it current. Put to the operator, who chose to fail it visibly: when a document has no graph
+    chunks but the graph names it as the source of an entity, the document fails with a message to
+    re-ingest it. The graph is read once per run, only when such a document turns up. Mind-map
+    nodes, which have no chunks, are left out. This also covers a store that cannot read back every
+    chunk, such as a federation whose primary has no chunk lookup.
+11. **The documents the graph names** include those of a merged entity's `SourceChunkIds`, not only
+    `SourceDocumentId`: `SqliteGraphStore` keeps one source document per entity but the union of the
+    contributing chunks, so the catch-up reached only the last document to mention an entity.

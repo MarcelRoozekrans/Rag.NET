@@ -352,14 +352,20 @@ registers `GraphChunkReembedder` as an `IReindexParticipant`.
   run again.
 - **The published report set** carries the model and dimension it was embedded with in each chunk's
   metadata. When they differ from the current model, the set is re-embedded from the stored report
-  text under its generation's id, `graphrag://communities/{generation}`, and that id is listed in
-  `ReindexResult`. No report is written again. A set that a newer generation replaces during the
-  re-embed is deleted again, so only the newer set is left. Without a data manager a stale set is
-  only reported, and a set published before this release, which has no stamp, is listed in
-  `Unstamped` until you set `IncludeUnstamped`.
+  text under the id it is stored under, and that id is listed in `ReindexResult`:
+  `graphrag://communities/{generation}` with a graph store that keeps a version, such as
+  `SqliteGraphStore`, and `graphrag://communities` with one that does not. No report is written
+  again. A set that a newer generation replaces during the re-embed is deleted again, so only the
+  newer set is left. Without a data manager a stale set is only reported. A set published before
+  this release has no stamp and is listed in `Unstamped`; it is re-embedded when you set
+  `IncludeUnstamped` and a data manager is registered, or by the catch-up below.
 
 The chunks are read back by key, so the graph chunk store must implement `IChunkLookup`, as every
-bundled vector store does.
+bundled vector store does, and return every graph chunk it holds. Each write deletes the document's
+or the set's id first, so a store that does not replace a chunk stored again under its key, such as
+dense Qdrant, keeps one copy. A document the graph names as the source of an entity, but whose graph
+chunks cannot be read, fails with a message to re-ingest it, instead of being stamped current without
+them; that is the state a write that failed after its delete leaves behind.
 
 **After upgrading, once:** if you ran `ReindexStaleAsync` after a model switch or a purpose-profile
 change on an earlier release, your documents are stamped current while their graph chunks hold the
@@ -371,8 +377,11 @@ var result = await reembedder.ReembedAllAsync();
 ```
 
 It re-embeds every graph chunk of every document the graph names, each under its document's lock,
-and the published report set, whatever their stamps say. It does not change document stamps and
-calls no LLM. See [Embedding versioning & re-indexing](ingestion.md#embedding-versioning--re-indexing).
+and the published report set, whatever their stamps say. A document counts when it is the source of
+an entity or relationship, or of one of the chunks a merged entity lists. It does not change
+document stamps and calls no LLM. When the graph chunk store is the document store, a document's
+graph chunks are stored again without a delete, which would remove the document's own chunks; on
+dense Qdrant the old graph vectors then stay beside the new ones. See [Embedding versioning & re-indexing](ingestion.md#embedding-versioning--re-indexing).
 
 ### Graph Store
 

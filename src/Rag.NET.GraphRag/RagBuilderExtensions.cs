@@ -147,7 +147,8 @@ public static class RagBuilderExtensions
                 sp.GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>(),
                 sp.GetService<EmbeddingPurposeOptions>(),
                 sp.GetService<EmbeddingVersioningOptions>(),
-                sp.GetService<ILogger<GraphChunkReembedder>>()));
+                sp.GetService<ILogger<GraphChunkReembedder>>(),
+                sp.GetRequiredService<IVectorStore>()));
         services.AddSingleton<IReindexParticipant>(sp => sp.GetRequiredService<GraphChunkReembedder>());
     }
 
