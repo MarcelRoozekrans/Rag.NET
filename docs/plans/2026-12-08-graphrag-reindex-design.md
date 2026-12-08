@@ -246,3 +246,8 @@ Made during the build, 2026-12-08.
     rows included. The lookup must report `SupportsLookupOfEveryChunk`, since a write deletes before
     it stores and a partial read would lose what it missed. A generation-0 set on a versioned store is
     rechecked after its write too: a versioned publisher deletes the shared id without the lock.
+13. **A known gap, filed as #1197.** After the third CodeRabbit round, one case stays silent: a
+    document whose extracted entities were all merged into rows another document wrote last is not
+    known to own graph chunks, so a write that fails after its delete leaves it stamped current
+    without them. Closing it needs the graph store to report contributions per document, new
+    public API. Put to the operator, who chose to document the gap, file it, and merge.
