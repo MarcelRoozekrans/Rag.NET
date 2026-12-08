@@ -35,9 +35,9 @@ public class QdrantSparseCapabilityTests
     {
         // PERSISTENT STORAGE CONTRACT: existing Qdrant collections hold points addressed by
         // these ids. If this test fails, the id algorithm changed and previously stored
-        // points become unreachable for sparse updates/idempotent upserts — do NOT update
+        // points become unreachable for sparse updates and are duplicated on their next store — do NOT update
         // the expected value; fix the algorithm instead.
-        var id = QdrantSparseVectorStore.DeterministicPointId("doc-1", 0);
+        var id = QdrantVectorStore.DeterministicPointId("doc-1", 0);
 
         Assert.Equal(Guid.Parse("8dc4cc1b-8269-8afe-b6fb-9e4d0efa24cf"), id);
     }
@@ -45,17 +45,17 @@ public class QdrantSparseCapabilityTests
     [Fact]
     public void DeterministicPointId_StableAndDistinct()
     {
-        var id = QdrantSparseVectorStore.DeterministicPointId("doc-1", 0);
+        var id = QdrantVectorStore.DeterministicPointId("doc-1", 0);
 
-        Assert.Equal(id, QdrantSparseVectorStore.DeterministicPointId("doc-1", 0));
-        Assert.NotEqual(id, QdrantSparseVectorStore.DeterministicPointId("doc-1", 1));
-        Assert.NotEqual(id, QdrantSparseVectorStore.DeterministicPointId("doc-2", 0));
+        Assert.Equal(id, QdrantVectorStore.DeterministicPointId("doc-1", 0));
+        Assert.NotEqual(id, QdrantVectorStore.DeterministicPointId("doc-1", 1));
+        Assert.NotEqual(id, QdrantVectorStore.DeterministicPointId("doc-2", 0));
     }
 
     [Fact]
     public void DeterministicPointId_HasValidVersionAndVariantBits()
     {
-        var id = QdrantSparseVectorStore.DeterministicPointId("any-doc", 7);
+        var id = QdrantVectorStore.DeterministicPointId("any-doc", 7);
 
         Span<byte> bytes = stackalloc byte[16];
         Assert.True(id.TryWriteBytes(bytes));

@@ -237,9 +237,9 @@ and `AzureAISearchVectorStore` — that is every store — and forwarded by
 `ResilientVectorStore` and `FederatedVectorStore` (#318).
 
 **How the keys are matched differs per backend, and the difference is not cosmetic.** PgVector zips
-the pairs in SQL with `unnest` over two arrays. Qdrant cannot use point ids at all — they are random
-GUIDs, unrelated to the chunk's identity — so it filters on the `document_id` and `chunk_index`
-payload fields, one nested `must` per key inside a single `should`. Redis is the inverse again: the
+the pairs in SQL with `unnest` over two arrays. Qdrant derives its point ids from the key, but a
+collection written by an earlier version still holds random ids until migrated, so it filters on the
+`document_id` and `chunk_index` payload fields, one nested `must` per key inside a single `should`. Redis is the inverse again: the
 key *is* the identity, so it reads hashes directly and never queries the index at all. Weaviate is a
 GraphQL `where` of Or-composed And pairs, built as its own query because a keyed read has no vector,
 no hybrid argument and no `_additional` to select.

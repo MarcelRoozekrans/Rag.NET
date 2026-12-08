@@ -414,13 +414,30 @@ var results = await pipeline.RetrieveAsync("query", new RetrievalOptions
 });
 ```
 
+### Point ids
+
+Each chunk is stored under a point id derived from its `(DocumentId, ChunkIndex)`, so storing a chunk again replaces its point. Versions before this change gave every point a random id, so a chunk stored again without deleting its document first was added as a second point ([#1196](https://github.com/MarcelRoozekrans/Rag.NET/issues/1196)). Ingestion deletes the document first and was not affected, but `GraphChunkReembedder.ReembedAllAsync` on a graph chunk store shared with the documents stores without a delete.
+
+A collection written by an earlier version keeps its random-id points until you move them. Do it once, while nothing writes to the collection:
+
+```csharp
+using Rag.NET.Qdrant;
+
+var store = (QdrantVectorStore)provider.GetRequiredService<IVectorStore>();
+QdrantPointIdMigrationResult result = await store.MigratePointIdsAsync();
+// result.Moved: points moved to their derived id
+// result.DuplicatesRemoved: random-id points whose chunk already had its derived point
+```
+
+Each moved point keeps its payload and vectors. When a chunk was stored twice, one copy survives; Qdrant records no write time, so which one is not defined. A point without `document_id` and `chunk_index` in its payload is left alone. The migration writes a page before deleting its old points, so an interrupted run can be run again, and a second run finds nothing to move. It does not create a missing collection.
+
 ### Hybrid search
 
 `QdrantVectorStore` does not implement `IHybridSearchable`. When `UseHybridSearch = true`, the pipeline falls back to the in-memory BM25 index + RRF merge.
 
 ### Sparse vectors (SPLADE)
 
-Pass `enableSparseVectors: true` to `UseQdrant` to register `QdrantSparseVectorStore` — a subtype that creates the collection with a named sparse vector (`"splade"`) next to the dense vector and serves `ISparseSearchable`. The dense-only `QdrantVectorStore` deliberately does **not** implement `ISparseSearchable`, so the pipelines' capability probe is honest and no SPLADE encoding work happens against a store that cannot persist it. Sparse vectors live on the same points as the dense embeddings: point ids become deterministic per `(DocumentId, ChunkIndex)` (making chunk upserts idempotent), and `StoreSparseAsync` attaches sparse vectors to points previously upserted by `StoreAsync` — ingestion always calls them in that order. `InitializeAsync` fails fast when an existing collection was created without sparse support — delete the collection and re-ingest to enable it. See [Sparse retrieval (SPLADE)](retrieval.md#sparse-retrieval-splade) for the full setup including `UseSpladeEncoder`.
+Pass `enableSparseVectors: true` to `UseQdrant` to register `QdrantSparseVectorStore` — a subtype that creates the collection with a named sparse vector (`"splade"`) next to the dense vector and serves `ISparseSearchable`. The dense-only `QdrantVectorStore` deliberately does **not** implement `ISparseSearchable`, so the pipelines' capability probe is honest and no SPLADE encoding work happens against a store that cannot persist it. Sparse vectors live on the same points as the dense embeddings, under the same [derived point ids](#point-ids), and `StoreSparseAsync` attaches sparse vectors to points previously upserted by `StoreAsync` — ingestion always calls them in that order. `InitializeAsync` fails fast when an existing collection was created without sparse support — delete the collection and re-ingest to enable it. See [Sparse retrieval (SPLADE)](retrieval.md#sparse-retrieval-splade) for the full setup including `UseSpladeEncoder`.
 
 ---
 

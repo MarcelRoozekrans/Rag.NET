@@ -110,10 +110,6 @@ public sealed class QdrantSparseVectorStore : QdrantVectorStore, ISparseSearchab
         return results.Select(MapScoredPoint).ToList();
     }
 
-    /// <summary>Sparse mode requires deterministic ids — see the class remarks.</summary>
-    private protected override Guid CreatePointId(string documentId, int chunkIndex) =>
-        DeterministicPointId(documentId, chunkIndex);
-
     private protected override async Task CreateCollectionCoreAsync(
         string name, int vectorDimensions, CancellationToken cancellationToken)
     {
@@ -135,14 +131,4 @@ public sealed class QdrantSparseVectorStore : QdrantVectorStore, ISparseSearchab
             indices[i] = (uint)span[i];
         return indices;
     }
-
-    /// <summary>
-    /// Deterministic point id per <c>(DocumentId, ChunkIndex)</c> so dense upserts and
-    /// sparse vector updates address the same point, and re-ingesting a chunk replaces it
-    /// instead of duplicating it. Delegates to the shared <see cref="DeterministicChunkId"/>
-    /// derivation (also used by the Weaviate store) — see its PERSISTENT STORAGE CONTRACT;
-    /// the pinned-value unit test lives in this store's suite.
-    /// </summary>
-    internal static Guid DeterministicPointId(string documentId, int chunkIndex) =>
-        DeterministicChunkId.Derive(documentId, chunkIndex);
 }

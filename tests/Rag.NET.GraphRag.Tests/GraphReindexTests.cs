@@ -110,8 +110,8 @@ public sealed class GraphReindexTests
     }
 
     /// <summary>
-    /// A store that never replaces a chunk by its key, as dense Qdrant does not: every write adds a
-    /// record. It can fail writes of graph chunks, which have negative indices, on request.
+    /// A store that never replaces a chunk by its key, as dense Qdrant did not before #1196: every
+    /// write adds a record. It can fail writes of graph chunks, which have negative indices, on request.
     /// </summary>
     private sealed class AppendingVectorStore : IVectorStore, IChunkLookup
     {
