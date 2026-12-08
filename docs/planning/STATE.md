@@ -1,11 +1,13 @@
-**Last updated:** 2026-12-08. **Next:** design **#1189** on branch
-`docs/design-1189-graphrag-reindex`; the operator chose it on 2026-12-08. Stamp the vectors
-GraphRAG's `GraphChunkStore` holds, entity chunks and community reports, and have
-`ReindexStaleAsync` re-embed the stale ones from the text the store already keeps, with the
-registered embedding-purpose hook. Start with brainstorming and a design record under `docs/plans/`;
-put each design choice to the operator with labelled options. The issue names the write sites and
-notes that `GraphProjectionRebuilder.RebuildAsync` re-embeds reports but not entities. When it
-ships, drop the GraphRAG bullet from the ingestion guide's "What a hook cannot cover". #1186 is in
+**Last updated:** 2026-12-08. **Next:** the operator approves the design record for **#1189**,
+`docs/plans/2026-12-08-graphrag-reindex-design.md`, on branch `docs/design-1189-graphrag-reindex`;
+then the build starts test-first on that branch. The operator chose every recommended option on
+2026-12-08: a core `IReindexParticipant` resolved as a collection, entity and relationship vectors
+following the document stamp, a model and dimension stamp in report-chunk metadata, a one-off
+`GraphChunkReembedder.ReembedAllAsync` for installs that already re-indexed, a new explicit
+overload, report sets in `ReindexResult` under their document id, and report-only without a data
+manager. The record adds a two-phase prepare and write per document, because the re-index's
+delete-first also wipes a document's entity chunks when the graph chunk store is the document
+store, a defect on main today. #1186 is in
 release PR #1193, 3.6.0, the operator's to merge. Main's CI failed on c2c5b415, a Renovate bump,
 when the Azure AI Search simulator stalled again; its log, now on #1128, stops after the LiteDB
 repositories initialise and never reaches Kestrel's listen. Not re-run, pending the operator. Other
