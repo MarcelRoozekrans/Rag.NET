@@ -416,6 +416,7 @@ public static class ServiceCollectionExtensions
                 inner,
                 sp.GetRequiredService<ITagIndex>(),
                 sp.GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>(),
+                sp.GetService<EmbeddingPurposeOptions>(),
                 sp.GetRequiredService<TagRetrievalOptions>(),
                 sp.GetService<ILogger<TagRetriever>>());
         });

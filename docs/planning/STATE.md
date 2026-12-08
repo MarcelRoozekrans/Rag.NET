@@ -1,6 +1,26 @@
-**Last updated:** 2026-12-05. **Next:** #1166 is done. 3.4.0 was released on 2026-12-05. Release PR
-**#1177**, 3.5.0, carries #1176 and waits for the operator. Open: **#888**, additive; **#1128**
-when the simulator stalls again; and check that the next scheduled nightly is green.
+**Last updated:** 2026-12-07. **Next:** the operator picks. Recommended: **#1189**, stamping and
+re-indexing GraphRAG's chunk-store vectors, the gap #888 left open by the operator's choice. Main's
+CI failed on c2c5b415, a Renovate bump, when the Azure AI Search simulator stalled again; its log,
+now on #1128, stops after the LiteDB repositories initialise and never reaches Kestrel's listen. Not
+re-run, pending the operator. Other open items: #1128's next step, comparing that log with a ready
+start's, #1082 for the three stale `CompatibilitySuppressions` files pack-validate warns about, the
+feature requests #1103 to #1108, and Renovate's #1169, ngitlab v13. 3.5.1 was released before #888
+merged; check that #1186 appears in the release-please PR.
+
+**#1186, merged** as 4cb97e5e on 2026-12-07, closes #888. `UseEmbeddingPurpose(profile, hook)`
+maps each `EmbeddingPurpose` onto the `EmbeddingGenerationOptions` of every dense embedding call;
+without the hook every call is unchanged. All 23 call sites go through one internal helper. With
+a hook the stamped model identity gains `#purpose=<profile>`, so `ReindexStaleAsync` re-embeds
+documents embedded before the hook or under another profile. `PrefixEmbeddingGenerator` and its
+preset `PurposeHook` add e5 and bge prefixes and remove their key before the provider. The
+evaluators stay without a purpose. Neither Voyage adapter reads a per-call `input_type`, so the
+guide shows the e5 example instead. The design record's amendments section lists every operator
+choice and all four review rounds: the explicit `ReindexStaleAsync` overload, the hook on a RAPTOR
+summary embedder but not on a chunking embedder, parameter positions that keep existing calls
+unambiguous, purpose-aware embedding-cache keys under their own prefix, failing documents with
+precomputed vectors when a hook is registered, and changing the profile when prefixes change.
+GraphRAG's chunk store is not re-embedded; that is #1189, kept out of the PR by the operator.
+CodeRabbit allowed one review an hour and rate-limited three requests for 40 to 45 minutes.
 
 **#1176, merged** as 45daf6d4 on 2026-12-05, closes #1166. Both BM25 indexes implement
 `IChunkMetadataWritable`, `IChunkMetadataCountable` and a new optional `IChunkMetadataSyncable`:

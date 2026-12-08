@@ -19,17 +19,38 @@ public sealed class TagRetriever : IRetriever
     private readonly IEmbeddingGenerator<string, Embedding<float>> _embedder;
     private readonly TagRetrievalOptions _options;
     private readonly ILogger<TagRetriever>? _logger;
+    private readonly EmbeddingPurposeOptions? _embeddingPurpose;
 
+    /// <summary>Creates the retriever; it embeds the query without a purpose.</summary>
     public TagRetriever(
         IRetriever inner,
         ITagIndex tagIndex,
         IEmbeddingGenerator<string, Embedding<float>> embedder,
         TagRetrievalOptions options,
         ILogger<TagRetriever>? logger = null)
+        : this(inner, tagIndex, embedder, embeddingPurpose: null, options, logger)
+    {
+    }
+
+    /// <summary>Creates the retriever; it embeds the query as <see cref="EmbeddingPurpose.Query"/>.</summary>
+    /// <param name="inner">The retriever the filtered query goes to.</param>
+    /// <param name="tagIndex">The embedded tag values.</param>
+    /// <param name="embedder">The dense embedding generator.</param>
+    /// <param name="embeddingPurpose">The purpose hook (#888); without one the call passes no options.</param>
+    /// <param name="options">The tag retrieval options.</param>
+    /// <param name="logger">The logger, if any.</param>
+    public TagRetriever(
+        IRetriever inner,
+        ITagIndex tagIndex,
+        IEmbeddingGenerator<string, Embedding<float>> embedder,
+        EmbeddingPurposeOptions? embeddingPurpose,
+        TagRetrievalOptions options,
+        ILogger<TagRetriever>? logger)
     {
         _inner   = inner;
         _tagIndex = tagIndex;
         _embedder = embedder;
+        _embeddingPurpose = embeddingPurpose;
         _options  = options;
         _logger   = logger;
     }
@@ -64,7 +85,7 @@ public sealed class TagRetriever : IRetriever
         try
         {
             var embeddings = await _embedder
-                .GenerateAsync([query], cancellationToken: cancellationToken)
+                .EmbedAsync([query], EmbeddingPurpose.Query, _embeddingPurpose, cancellationToken)
                 .ConfigureAwait(false);
 
             var matches = _tagIndex.Search(embeddings[0].Vector, _options.MinScore);

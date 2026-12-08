@@ -19,6 +19,30 @@ public sealed class PersistentConversationMemory(
     // sessions with existing entries in the vector store.
     private readonly ConcurrentDictionary<SessionId, int> _sessionCounters = new();
 
+    private readonly EmbeddingPurposeOptions? _embeddingPurpose;
+
+    /// <summary>
+    /// Creates the memory with the embedding purpose hook (#888): a stored exchange embeds as
+    /// <see cref="EmbeddingPurpose.Document"/>, the recall query as <see cref="EmbeddingPurpose.Query"/>.
+    /// </summary>
+    /// <param name="inner">The memory this one decorates.</param>
+    /// <param name="vectorStore">Where exchanges are stored and recalled from.</param>
+    /// <param name="embedder">The dense embedding generator.</param>
+    /// <param name="embeddingPurpose">The purpose hook; <see langword="null"/> passes no options.</param>
+    /// <param name="options">The persistent memory options.</param>
+    /// <param name="logger">The logger, if any.</param>
+    public PersistentConversationMemory(
+        IConversationMemory inner,
+        IVectorStore vectorStore,
+        IEmbeddingGenerator<string, Embedding<float>> embedder,
+        EmbeddingPurposeOptions? embeddingPurpose,
+        PersistentMemoryOptions options,
+        ILogger<PersistentConversationMemory>? logger)
+        : this(inner, vectorStore, embedder, options, logger)
+    {
+        _embeddingPurpose = embeddingPurpose;
+    }
+
     // 0 until the opaque-scale warning has been emitted; flipped once via Interlocked so
     // concurrent recalls on the same instance still warn exactly once.
     private int _opaqueScaleWarned;
@@ -107,7 +131,7 @@ public sealed class PersistentConversationMemory(
         try
         {
             var embeddings = await embedder
-                .GenerateAsync([text], cancellationToken: cancellationToken)
+                .EmbedAsync([text], EmbeddingPurpose.Document, _embeddingPurpose, cancellationToken)
                 .ConfigureAwait(false);
             var chunkIndex = _sessionCounters.AddOrUpdate(sessionId, 0, (_, v) => v + 1);
             var chunk = new EmbeddedChunk
@@ -137,7 +161,7 @@ public sealed class PersistentConversationMemory(
         try
         {
             var embeddings = await embedder
-                .GenerateAsync([query], cancellationToken: cancellationToken)
+                .EmbedAsync([query], EmbeddingPurpose.Query, _embeddingPurpose, cancellationToken)
                 .ConfigureAwait(false);
             return await vectorStore
                 .SearchAsync(embeddings[0].Vector, new SearchOptions { TopK = options.TopK }, cancellationToken)

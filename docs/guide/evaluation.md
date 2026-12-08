@@ -126,6 +126,8 @@ Assert.True(result.MeanScore >= 0.85,
 
 The evaluator makes two embedding API calls (one batch per role: predicted/reference), regardless of the number of samples. This is intentional — batching minimises latency and cost.
 
+Both calls go without an embedding purpose, even when the pipeline registers `UseEmbeddingPurpose`. A predicted answer and a reference answer are compared like with like, so a query or document purpose adds nothing, and leaving it out keeps scores comparable with earlier runs. The RAGAS answer-relevance metric does the same. See [Query and document embeddings](ingestion.md#query-and-document-embeddings).
+
 ## Limitations
 
 - **Embedding similarity is not the same as factual correctness.** A confident but wrong answer that is phrased similarly to the reference will score well. Supplement with human review for high-stakes applications.

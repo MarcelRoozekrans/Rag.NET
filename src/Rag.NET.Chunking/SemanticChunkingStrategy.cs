@@ -14,6 +14,26 @@ public sealed partial class SemanticChunkingStrategy(
 {
     private readonly IEmbeddingGenerator<string, Embedding<float>> _embedder = embedder;
     private readonly SemanticChunkingOptions _options = options;
+    private readonly EmbeddingPurposeOptions? _embeddingPurpose;
+
+    /// <summary>
+    /// Creates the strategy with the embedding purpose hook (#888). Sentences and sections are
+    /// compared with each other, so they embed as <see cref="EmbeddingPurpose.Document"/>. The hook
+    /// applies only to <paramref name="embedder"/>: a
+    /// <see cref="SemanticChunkingOptions.ChunkingEmbedder"/> may be another provider, and its
+    /// vectors never leave the chunker, so it is called without options.
+    /// </summary>
+    /// <param name="embedder">The registered dense embedding generator.</param>
+    /// <param name="embeddingPurpose">The purpose hook; <see langword="null"/> passes no options.</param>
+    /// <param name="options">The semantic chunking options.</param>
+    public SemanticChunkingStrategy(
+        IEmbeddingGenerator<string, Embedding<float>> embedder,
+        EmbeddingPurposeOptions? embeddingPurpose,
+        SemanticChunkingOptions options)
+        : this(embedder, options)
+    {
+        _embeddingPurpose = embeddingPurpose;
+    }
 
     // Sentence-ending punctuation followed by whitespace, with negative lookbehind
     // for common abbreviations (Mr., Mrs., Ms., Dr., Jr., Sr., vs., etc., e.g., i.e.)
@@ -49,15 +69,19 @@ public sealed partial class SemanticChunkingStrategy(
     /// <see cref="ModelCallException"/> is not wrapped twice. Kept out of the iterators because
     /// <c>yield return</c> cannot sit inside a <c>try</c> with a <c>catch</c>.
     /// </remarks>
-    private static async Task<GeneratedEmbeddings<Embedding<float>>> EmbedAsync(
+    private async Task<GeneratedEmbeddings<Embedding<float>>> EmbedAsync(
         IEmbeddingGenerator<string, Embedding<float>> embedder,
         IEnumerable<string> texts,
         string what,
         CancellationToken cancellationToken)
     {
+        // The hook is written for the registered embedder's provider; a separate chunking embedder
+        // gets no options (#888).
+        var purposes = ReferenceEquals(embedder, _embedder) ? _embeddingPurpose : null;
         try
         {
-            return await embedder.GenerateAsync(texts, cancellationToken: cancellationToken).ConfigureAwait(false);
+            return await embedder.EmbedAsync(texts, EmbeddingPurpose.Document, purposes, cancellationToken)
+                .ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch (CallRefusedException) { throw; }

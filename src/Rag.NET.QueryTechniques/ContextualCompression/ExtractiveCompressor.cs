@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.ML.Tokenizers;
 using Rag.NET.Models;
+using Rag.NET.Models.Options;
 
 namespace Rag.NET.QueryTechniques.ContextualCompression;
 
@@ -20,6 +21,25 @@ public sealed partial class ExtractiveCompressor(
     private readonly IEmbeddingGenerator<string, Embedding<float>> _embedder = embedder;
     private readonly ContextualCompressionOptions _options = options;
     private readonly ILogger<ExtractiveCompressor> _logger = logger ?? NullLogger<ExtractiveCompressor>.Instance;
+    private readonly EmbeddingPurposeOptions? _embeddingPurpose;
+
+    /// <summary>
+    /// Creates the compressor with the embedding purpose hook (#888): the query embeds as
+    /// <see cref="EmbeddingPurpose.Query"/>, the sentences it ranks as <see cref="EmbeddingPurpose.Document"/>.
+    /// </summary>
+    /// <param name="embedder">The dense embedding generator.</param>
+    /// <param name="embeddingPurpose">The purpose hook; <see langword="null"/> passes no options.</param>
+    /// <param name="options">The compression options.</param>
+    /// <param name="logger">The logger, if any.</param>
+    public ExtractiveCompressor(
+        IEmbeddingGenerator<string, Embedding<float>> embedder,
+        EmbeddingPurposeOptions? embeddingPurpose,
+        ContextualCompressionOptions options,
+        ILogger<ExtractiveCompressor>? logger)
+        : this(embedder, options, logger)
+    {
+        _embeddingPurpose = embeddingPurpose;
+    }
 
     private static readonly Regex SentenceSplit = SentenceSplitRegex();
 
@@ -58,7 +78,7 @@ public sealed partial class ExtractiveCompressor(
         try
         {
             var qResult = await _embedder
-                .GenerateAsync(new[] { query }, cancellationToken: cancellationToken)
+                .EmbedAsync([query], EmbeddingPurpose.Query, _embeddingPurpose, cancellationToken)
                 .ConfigureAwait(false);
             queryEmbedding = qResult[0];
         }
@@ -97,7 +117,7 @@ public sealed partial class ExtractiveCompressor(
             if (sentences.Count == 0) return source;
 
             var sentEmbeddings = await _embedder
-                .GenerateAsync(sentences, cancellationToken: cancellationToken)
+                .EmbedAsync(sentences, EmbeddingPurpose.Document, _embeddingPurpose, cancellationToken)
                 .ConfigureAwait(false);
 
             var order = RankByScore(queryEmbedding, sentEmbeddings, sentences.Count);

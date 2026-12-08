@@ -19,4 +19,10 @@
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- The recording embedder shared with Rag.NET.Tests (#888). -->
+    <Compile Include="..\Shared\PurposeRecordingEmbeddingGenerator.cs" Link="Embeddings\PurposeRecordingEmbeddingGenerator.cs" />
+    <Compile Include="..\Shared\PurposeHooks.cs" Link="Embeddings\PurposeHooks.cs" />
+  </ItemGroup>
+
 </Project>

@@ -14,6 +14,8 @@ public sealed class EmbeddingBehavior : IIngestionBehavior
     private static readonly IngestionOptions DefaultOptions = new();
 
     [Inject] public IEmbeddingGenerator<string, Embedding<float>> Embedder { get; set; } = null!;
+    /// <summary>Turns the purpose of each embedding call into options; none when not registered (#888).</summary>
+    [Inject(Required = false)] public EmbeddingPurposeOptions? EmbeddingPurposeOptions { get; set; }
 
     public async ValueTask<IngestionResult> HandleAsync(
         IngestionContext ctx, CancellationToken ct,
@@ -32,6 +34,7 @@ public sealed class EmbeddingBehavior : IIngestionBehavior
         }
 
         var precomputedCount = ctx.Chunks.Count - pendingIndices.Count;
+        RejectPrecomputedUnderAHook(ctx, EmbeddingPurposeOptions);
         var options = ctx.Options ?? DefaultOptions;
         // The <= comparison (rather than pure ceiling division) also guards against
         // int overflow when EmbedBatchSize is set near int.MaxValue.
@@ -79,6 +82,31 @@ public sealed class EmbeddingBehavior : IIngestionBehavior
     }
 
     /// <summary>
+    /// Refuses a document with precomputed vectors while a purpose hook is registered (#888).
+    /// <see cref="ChunkingBehavior"/> runs it before any behaviour writes; this behaviour runs it
+    /// again for chunks a custom behaviour adds in between.
+    /// </summary>
+    /// <remarks>
+    /// A precomputed vector, from late chunking or a parser, was made without the hook, yet the
+    /// document would be stamped with the hook's profile and read as fresh by
+    /// <c>ReindexStaleAsync</c>. Refusing it beats storing a mismatch nothing can detect later.
+    /// </remarks>
+    internal static void RejectPrecomputedUnderAHook(IngestionContext ctx, EmbeddingPurposeOptions? purposes)
+    {
+        if (purposes is null)
+            return;
+
+        var precomputedCount = ctx.Chunks.Count(c => c.Embedding is { IsEmpty: false });
+        if (precomputedCount == 0)
+            return;
+
+        throw new InvalidOperationException(
+            $"Document '{ctx.Metadata.DocumentId.Value}' has {precomputedCount} chunk(s) with a precomputed " +
+            $"embedding, which cannot carry the embedding purpose of profile '{purposes.Profile}'. Late chunking " +
+            "and parsers that set TextChunk.Embedding cannot be combined with UseEmbeddingPurpose.");
+    }
+
+    /// <summary>
     /// Calls the embedder once and checks it returned one vector per text, classifying any failure
     /// as a model failure (#930).
     /// </summary>
@@ -106,7 +134,8 @@ public sealed class EmbeddingBehavior : IIngestionBehavior
     {
         try
         {
-            var generated = await Embedder.GenerateAsync(texts, cancellationToken: ct).ConfigureAwait(false);
+            var generated = await Embedder.EmbedAsync(texts, EmbeddingPurpose.Document, EmbeddingPurposeOptions, ct)
+                .ConfigureAwait(false);
             if (generated.Count != texts.Count)
             {
                 throw new InvalidOperationException(

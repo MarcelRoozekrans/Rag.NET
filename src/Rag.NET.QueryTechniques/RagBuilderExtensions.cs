@@ -94,6 +94,7 @@ public static class RagBuilderExtensions
             builder.Services.AddSingleton<IContextualCompressor>(sp =>
                 new ExtractiveCompressor(
                     sp.GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>(),
+                    sp.GetService<EmbeddingPurposeOptions>(),
                     sp.GetRequiredService<ContextualCompressionOptions>(),
                     sp.GetService<ILogger<ExtractiveCompressor>>()));
         }

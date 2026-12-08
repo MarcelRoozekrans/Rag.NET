@@ -13,6 +13,8 @@ public sealed class EmbeddingCacheBehavior : IRetrievalBehavior
 {
     [Inject(Required = false)] public HybridCache? Cache { get; set; }
     [Inject(Required = false)] public CachingOptions? CachingOptions { get; set; }
+    /// <summary>The purpose hook; with one, the key tells a query from a HyDE override (#888).</summary>
+    [Inject(Required = false)] public EmbeddingPurposeOptions? EmbeddingPurposeOptions { get; set; }
 
     public async ValueTask<IReadOnlyList<SearchResult>> HandleAsync(
         RetrievalContext ctx, CancellationToken ct,
@@ -26,8 +28,11 @@ public sealed class EmbeddingCacheBehavior : IRetrievalBehavior
             return await next(ctx, ct).ConfigureAwait(false);
         }
 
-        var textToEmbed = ctx.Options.EmbeddingTextOverride ?? ctx.Query;
-        var cacheKey = CacheKeyGenerator.ForEmbedding(textToEmbed);
+        // The same purposes QueryVectorResolver embeds with: a HyDE override is a document.
+        var (textToEmbed, purpose) = ctx.Options.EmbeddingTextOverride is { } hypothetical
+            ? (hypothetical, EmbeddingPurpose.Document)
+            : (ctx.Query, EmbeddingPurpose.Query);
+        var cacheKey = CacheKeyGenerator.ForEmbedding(textToEmbed, purpose, EmbeddingPurposeOptions);
 
         try
         {

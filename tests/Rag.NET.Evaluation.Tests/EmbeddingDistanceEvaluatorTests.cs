@@ -114,4 +114,19 @@ public class EmbeddingDistanceEvaluatorTests
         Assert.Equal(0.0, result.Scores[1], precision: 10);
         Assert.Equal(0.5, result.MeanScore, precision: 10);
     }
+
+    [Fact]
+    public async Task EvaluateAsync_CallsTheEmbedderWithoutAPurpose()
+    {
+        // The two sides compare like with like, so a purpose adds nothing, and leaving it out keeps
+        // scores comparable with past baselines (#888).
+        var embedder = new Rag.NET.Tests.Embeddings.PurposeRecordingEmbeddingGenerator();
+        var evaluator = new EmbeddingDistanceEvaluator(embedder);
+
+        await evaluator.EvaluateAsync(
+            [new EvaluationSample("q", "predicted", "reference")], TestContext.Current.CancellationToken);
+
+        Assert.Equal(2, embedder.Calls.Count);
+        Assert.All(embedder.Calls, c => Assert.Null(c.Options));
+    }
 }
