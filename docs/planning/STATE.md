@@ -2,9 +2,13 @@
 3.7.0, carries #1195 and #1200 and is the operator's to merge. Open: #1197, the GraphRAG re-index
 cannot detect lost graph chunks of a document whose entities were all merged into another document's;
 it needs a per-document contribution query on `IGraphStore`, a design decision. #1128, the Azure AI
-Search simulator stall behind main's red CI on c2c5b415, not re-run pending the operator; #1082, three
-stale `CompatibilitySuppressions` files pack-validate warns about; the feature requests #1103 to
-#1108; and Renovate's #1169, ngitlab v13.
+Search simulator stall behind main's red CI on c2c5b415, not re-run pending the operator; the feature
+requests #1103 to #1108; and Renovate's #1169, ngitlab v13.
+
+**#1202, merged** as 01fecf40 on 2026-12-08, closes #1082. It deletes the stale
+`CompatibilitySuppressions` files of `Rag.NET.Api` and `Rag.NET.Api.Grpc`, both 1.x, and of
+`Rag.NET.GraphRag`, 2.x. All three packages validate against 3.5.1, and pack-validate no longer
+warns. A `build` commit, so it does not release. CodeRabbit approved without findings.
 
 **#1200, merged** as b633590c on 2026-12-08, closes #1196. The dense `QdrantVectorStore` derives
 point ids from `(DocumentId, ChunkIndex)` as the sparse store did, so a re-stored chunk replaces its
