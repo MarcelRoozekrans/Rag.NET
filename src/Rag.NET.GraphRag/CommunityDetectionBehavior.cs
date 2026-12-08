@@ -110,6 +110,12 @@ public sealed class CommunityDetectionBehavior(
     internal IReadOnlyList<IChunkSanitiser> Sanitisers => _sanitisers;
 
     /// <summary>
+    /// The versioning options, if registered, so the model identity stamped on report chunks is
+    /// the one <c>ReindexStaleAsync</c> compares with (#1189). <c>UseGraphRag</c> sets it.
+    /// </summary>
+    internal EmbeddingVersioningOptions? VersioningOptions { get; init; }
+
+    /// <summary>
     /// Characters held back from the content budget for the truncation notices, so the finished
     /// prompt stays inside <see cref="GraphRagOptions.MaxCommunityReportPromptLength"/> rather than
     /// overshooting it by whatever the notices happen to cost.
@@ -343,6 +349,8 @@ public sealed class CommunityDetectionBehavior(
                         return false;
                     }
 
+                    // The lock GraphChunkReembedder holds while it re-embeds the shared-id set (#1189).
+                    using var held = await DocumentLocks.Shared.AcquireAsync(ReportDocumentId.Value, ct).ConfigureAwait(false);
                     await publishTo.Store.DeleteByDocumentIdAsync(ReportDocumentId.Value, ct).ConfigureAwait(false);
                     return true;
                 }, ct).ConfigureAwait(false);
@@ -553,6 +561,9 @@ public sealed class CommunityDetectionBehavior(
     {
         try
         {
+            // The lock GraphChunkReembedder holds while it re-embeds the shared-id set, so a
+            // re-embed read before this delete cannot store the old set back over this one (#1189).
+            using var held = await DocumentLocks.Shared.AcquireAsync(ReportDocumentId.Value, ct).ConfigureAwait(false);
             await publishTo.Store.DeleteByDocumentIdAsync(ReportDocumentId.Value, ct).ConfigureAwait(false);
             if (reportChunks.Count > 0)
             {
@@ -942,10 +953,16 @@ public sealed class CommunityDetectionBehavior(
                 $"The embedding model failed for {communities.Count} community reports.", ex);
         }
 
+        // Report sets belong to no document, so no document stamp describes them; each chunk
+        // carries the model it was embedded with, which ReindexStaleAsync compares (#1189). An
+        // unresolvable identity stamps nothing, as document versioning does.
+        var modelId = EmbeddingModelIdentity.Resolve(embedder, VersioningOptions, _embeddingPurpose);
+
         var chunks = new List<EmbeddedChunk>(communities.Count);
         for (int i = 0; i < communities.Count; i++)
         {
             var community = communities[i];
+            var metadata = ReportMetadata(community);
             chunks.Add(new EmbeddedChunk
             {
                 Chunk = new TextChunk
@@ -957,7 +974,9 @@ public sealed class CommunityDetectionBehavior(
                     // the triggering document before, and every run's reports piled up.
                     DocumentId = ReportDocumentId,
                     ChunkIndex = -(i + 1),
-                    Metadata = ReportMetadata(community),
+                    Metadata = modelId is null
+                        ? metadata
+                        : GraphEmbeddingStamp.With(metadata, modelId, embeddings[i].Vector.Length),
                 },
                 Embedding = embeddings[i].Vector,
             });

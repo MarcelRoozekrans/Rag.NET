@@ -16,9 +16,6 @@ namespace Rag.NET.Pipeline;
 /// </summary>
 public static class RagPipelineReindexExtensions
 {
-    /// <summary>Constant probe text used to learn the current model's vector dimension.</summary>
-    private const string DimensionProbeText = "ragnet dimension probe";
-
     /// <summary>
     /// Re-indexes every document whose embedding version stamp differs from the current
     /// model identity or vector dimension. Stale documents are re-embedded from the chunk
@@ -38,6 +35,10 @@ public static class RagPipelineReindexExtensions
     /// loop continues. When <paramref name="sparseGenerator"/> is supplied and the store is
     /// <see cref="ISparseSearchable"/>, sparse vectors are regenerated too (a sparse
     /// failure is logged; dense re-indexing still counts as success).
+    /// This overload covers <paramref name="vectorStore"/> only: it calls no
+    /// <see cref="IReindexParticipant"/>, so a store a package keeps beside it, such as GraphRAG's
+    /// chunk store, is not re-embedded. Use the overload that takes the participants, or the
+    /// <see cref="IServiceProvider"/> overload, which resolves them (#1189).
     /// </summary>
     /// <remarks>
     /// Dimension staleness is detected against the current model's actual output dimension,
@@ -68,7 +69,8 @@ public static class RagPipelineReindexExtensions
     /// Re-indexes every document whose embedding version stamp differs from the current model
     /// identity or vector dimension, as the overload without <paramref name="embeddingPurpose"/>
     /// does, and embeds the chunks and the dimension probe as <see cref="EmbeddingPurpose.Document"/>
-    /// through <paramref name="embeddingPurpose"/> (#888).
+    /// through <paramref name="embeddingPurpose"/> (#888). Like that overload it covers
+    /// <paramref name="vectorStore"/> only and calls no <see cref="IReindexParticipant"/> (#1189).
     /// </summary>
     /// <remarks>
     /// Every parameter is required so that no existing call becomes ambiguous; the overload without
@@ -90,7 +92,7 @@ public static class RagPipelineReindexExtensions
     /// <see cref="EmbeddingGeneratorMetadata"/> with a model id and no
     /// <see cref="EmbeddingVersioningOptions.ModelId"/> override).
     /// </exception>
-    public static async Task<ReindexResult> ReindexStaleAsync(
+    public static Task<ReindexResult> ReindexStaleAsync(
         this IRagPipeline pipeline,
         IEmbeddingVersionStore versionStore,
         IEmbeddingGenerator<string, Embedding<float>> embedder,
@@ -101,9 +103,67 @@ public static class RagPipelineReindexExtensions
         IngestionOptions? ingestionOptions,
         ISparseEmbeddingGenerator? sparseGenerator,
         ILogger? logger,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        pipeline.ReindexStaleAsync(
+            versionStore, embedder, vectorStore, embeddingPurpose, participants: [], dataManager, options,
+            ingestionOptions, sparseGenerator, logger, cancellationToken);
+
+    /// <summary>
+    /// Re-indexes every stale document as the overload without <paramref name="participants"/> does,
+    /// and re-embeds what each participant holds with it (#1189): per document between core's read
+    /// and stamp, and once per run for data that belongs to no single document. The
+    /// <see cref="IServiceProvider"/> overload resolves the registered participants and calls this.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Per stale document, holding its lock: read the chunks, check the stamp, prepare every
+    /// participant, embed the chunks, delete the document from <paramref name="vectorStore"/>, store
+    /// the chunks, regenerate sparse vectors, write every prepared participant, stamp. A failure in
+    /// any step fails the document, which keeps its old stamp, so the next run retries it with every
+    /// participant.
+    /// </para>
+    /// <para>
+    /// After the documents, each participant's <see cref="IReindexParticipant.ReindexCorpusAsync"/>
+    /// runs once; its outcomes join the result under their ids. Without a data manager it only
+    /// reports, as documents are only reported.
+    /// </para>
+    /// <para>
+    /// Every parameter is required so that no existing call becomes ambiguous.
+    /// </para>
+    /// </remarks>
+    /// <param name="pipeline">The pipeline being re-indexed.</param>
+    /// <param name="versionStore">The embedding version stamps.</param>
+    /// <param name="embedder">The current dense embedding generator.</param>
+    /// <param name="vectorStore">The store the re-embedded chunks go to.</param>
+    /// <param name="embeddingPurpose">The purpose hook; <see langword="null"/> passes no options.</param>
+    /// <param name="participants">The stores re-embedded with the documents.</param>
+    /// <param name="dataManager">Reads the stored chunk text; without it stale documents are only reported.</param>
+    /// <param name="options">The versioning options, if any.</param>
+    /// <param name="ingestionOptions">Sets the re-embedding batch size, if any.</param>
+    /// <param name="sparseGenerator">Regenerates sparse vectors, if any.</param>
+    /// <param name="logger">The logger, if any.</param>
+    /// <param name="cancellationToken">Cancels the run.</param>
+    /// <exception cref="InvalidOperationException">
+    /// The current embedding model identity is unresolvable (no
+    /// <see cref="EmbeddingGeneratorMetadata"/> with a model id and no
+    /// <see cref="EmbeddingVersioningOptions.ModelId"/> override).
+    /// </exception>
+    public static async Task<ReindexResult> ReindexStaleAsync(
+        this IRagPipeline pipeline,
+        IEmbeddingVersionStore versionStore,
+        IEmbeddingGenerator<string, Embedding<float>> embedder,
+        IVectorStore vectorStore,
+        EmbeddingPurposeOptions? embeddingPurpose,
+        IEnumerable<IReindexParticipant> participants,
+        IRagDataManager? dataManager,
+        EmbeddingVersioningOptions? options,
+        IngestionOptions? ingestionOptions,
+        ISparseEmbeddingGenerator? sparseGenerator,
+        ILogger? logger,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(pipeline);
+        ArgumentNullException.ThrowIfNull(participants);
         ArgumentNullException.ThrowIfNull(versionStore);
         ArgumentNullException.ThrowIfNull(embedder);
         ArgumentNullException.ThrowIfNull(vectorStore);
@@ -114,24 +174,23 @@ public static class RagPipelineReindexExtensions
                 "exposes no EmbeddingGeneratorMetadata with a model id — set EmbeddingVersioningOptions.ModelId " +
                 "explicitly (UseEmbeddingVersioning(o => o.ModelId = \"...\")).");
 
+        var embedding = new ReindexEmbedding(
+            embedder, modelId, embeddingPurpose, (ingestionOptions ?? new IngestionOptions()).EmbedBatchSize);
         var run = new ReindexRun(
-            versionStore, embedder, embeddingPurpose, vectorStore, dataManager, sparseGenerator, modelId,
-            options?.IncludeUnstamped == true, ingestionOptions ?? new IngestionOptions(),
-            logger ?? NullLogger.Instance);
+            versionStore, embedding, vectorStore, [.. participants], dataManager, sparseGenerator,
+            options?.IncludeUnstamped == true, logger ?? NullLogger.Instance);
         return await run.ExecuteAsync(cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>The state of one <c>ReindexStaleAsync</c> run: what it reads, and what it collects.</summary>
     private sealed class ReindexRun(
         IEmbeddingVersionStore versionStore,
-        IEmbeddingGenerator<string, Embedding<float>> embedder,
-        EmbeddingPurposeOptions? embeddingPurpose,
+        ReindexEmbedding embedding,
         IVectorStore vectorStore,
+        IReadOnlyList<IReindexParticipant> participants,
         IRagDataManager? dataManager,
         ISparseEmbeddingGenerator? sparseGenerator,
-        string modelId,
         bool includeUnstamped,
-        IngestionOptions batchOptions,
         ILogger log)
     {
         private readonly List<string> _reindexed = [];
@@ -150,6 +209,8 @@ public static class RagPipelineReindexExtensions
             if (dataManager is not null)
                 await ReindexUnstampedAsync(dataManager, entries, ct).ConfigureAwait(false);
 
+            await ReindexCorpusAsync(ct).ConfigureAwait(false);
+
             return new ReindexResult
             {
                 Reindexed = _reindexed,
@@ -161,17 +222,14 @@ public static class RagPipelineReindexExtensions
 
         private async Task ReindexStampedAsync(IReadOnlyList<EmbeddingVersionStamp> entries, CancellationToken ct)
         {
-            int? currentDimension = null;
-
             foreach (var entry in entries)
             {
                 ct.ThrowIfCancellationRequested();
 
-                if (string.Equals(entry.ModelId, modelId, StringComparison.Ordinal))
+                if (string.Equals(entry.ModelId, embedding.ModelId, StringComparison.Ordinal)
+                    && entry.Dimension == await embedding.GetDimensionAsync(ct).ConfigureAwait(false))
                 {
-                    currentDimension ??= await ProbeDimensionAsync(embedder, embeddingPurpose, ct).ConfigureAwait(false);
-                    if (entry.Dimension == currentDimension.Value)
-                        continue; // fresh
+                    continue; // fresh
                 }
 
                 if (dataManager is null)
@@ -244,10 +302,78 @@ public static class RagPipelineReindexExtensions
             if (requireStamp && !await IsStampedAsync(documentId, ct).ConfigureAwait(false))
                 return false;
 
+            // Before the delete: a participant whose store is the document store reads what the
+            // delete below removes, and writes it back after the store (#1189).
+            var writes = new List<IReindexWrite>(participants.Count);
+            foreach (var participant in participants)
+            {
+                if (await participant.PrepareDocumentAsync(documentId, embedding, ct).ConfigureAwait(false) is { } write)
+                    writes.Add(write);
+            }
+
             var dimension = await ReindexChunksAsync(
-                embedder, embeddingPurpose, vectorStore, sparseGenerator, chunks, documentId, batchOptions, log, ct).ConfigureAwait(false);
-            await versionStore.SetAsync(documentId, modelId, dimension, ct).ConfigureAwait(false);
+                embedding, vectorStore, sparseGenerator, chunks, documentId, log, ct).ConfigureAwait(false);
+
+            foreach (var write in writes)
+                await write.WriteAsync(ct).ConfigureAwait(false);
+
+            await versionStore.SetAsync(documentId, embedding.ModelId, dimension, ct).ConfigureAwait(false);
             return true;
+        }
+
+        /// <summary>
+        /// Runs every participant's corpus pass once and files its outcomes with the documents'. A
+        /// pass that throws is listed under the participant's type name, and the others still run.
+        /// </summary>
+        private async Task ReindexCorpusAsync(CancellationToken ct)
+        {
+            if (participants.Count == 0)
+                return;
+
+            var mode = new ReindexCorpusMode { ReportOnly = dataManager is null, IncludeUnstamped = includeUnstamped };
+            foreach (var participant in participants)
+            {
+                ct.ThrowIfCancellationRequested();
+
+                IReadOnlyList<ReindexOutcome> outcomes;
+                try
+                {
+                    outcomes = await participant.ReindexCorpusAsync(embedding, mode, ct).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    var name = participant.GetType().FullName ?? participant.GetType().Name;
+                    RagPipelineLog.ReindexCorpusFailed(log, name, ex);
+                    _failed.Add((name, ex.Message));
+                    continue;
+                }
+
+                foreach (var outcome in outcomes)
+                    Record(outcome);
+            }
+        }
+
+        private void Record(ReindexOutcome outcome)
+        {
+            switch (outcome.Kind)
+            {
+                case ReindexOutcomeKind.Reindexed:
+                    _reindexed.Add(outcome.DocumentId);
+                    break;
+                case ReindexOutcomeKind.ReportedStale:
+                    _reportedStale.Add(outcome.DocumentId);
+                    break;
+                case ReindexOutcomeKind.Unstamped:
+                    _unstamped.Add(outcome.DocumentId);
+                    break;
+                default:
+                    _failed.Add((outcome.DocumentId, outcome.Error ?? "Re-indexing failed."));
+                    break;
+            }
         }
 
         private async Task<bool> IsStampedAsync(string documentId, CancellationToken ct)
@@ -260,8 +386,9 @@ public static class RagPipelineReindexExtensions
     /// <summary>
     /// DI convenience overload: resolves the version store (required —
     /// <c>UseEmbeddingVersioning</c> must have been called), embedder, vector store, and
-    /// the optional data manager, options, and sparse generator from
-    /// <paramref name="services"/>. Pass <paramref name="ingestionOptions"/> to tune
+    /// the optional purpose hook, data manager, options, sparse generator and every registered
+    /// <see cref="IReindexParticipant"/> from <paramref name="services"/>, so the stores a package
+    /// such as GraphRAG registers are re-embedded with the documents (#1189). Pass <paramref name="ingestionOptions"/> to tune
     /// <see cref="IngestionOptions.EmbedBatchSize"/> for the re-embedding calls.
     /// </summary>
     /// <exception cref="InvalidOperationException">
@@ -285,29 +412,13 @@ public static class RagPipelineReindexExtensions
             services.GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>(),
             services.GetRequiredService<IVectorStore>(),
             services.GetService<EmbeddingPurposeOptions>(),
+            services.GetServices<IReindexParticipant>(),
             services.GetService<IRagDataManager>(),
             services.GetService<EmbeddingVersioningOptions>(),
             ingestionOptions,
             services.GetService<ISparseEmbeddingGenerator>(),
             services.GetService<ILoggerFactory>()?.CreateLogger(typeof(RagPipelineReindexExtensions)),
             cancellationToken);
-    }
-
-    /// <summary>Learns the current model's output dimension by embedding one probe text.</summary>
-    private static async Task<int> ProbeDimensionAsync(
-        IEmbeddingGenerator<string, Embedding<float>> embedder, EmbeddingPurposeOptions? embeddingPurpose, CancellationToken ct)
-    {
-        // The probe embeds the way the chunks do, so a hook that changes the dimension per purpose
-        // is measured for the purpose the stored vectors were made for (#888).
-        var generated = await embedder.EmbedAsync([DimensionProbeText], EmbeddingPurpose.Document, embeddingPurpose, ct)
-            .ConfigureAwait(false);
-        if (generated.Count == 0)
-        {
-            throw new InvalidOperationException(
-                "Embedding generator returned no embedding for the dimension probe; cannot determine the current vector dimension.");
-        }
-
-        return generated[0].Vector.Length;
     }
 
     /// <summary>Reads one document's stored chunks; a document with none cannot be re-embedded.</summary>
@@ -325,22 +436,20 @@ public static class RagPipelineReindexExtensions
     }
 
     /// <summary>
-    /// Re-embeds one document's stored chunks (batched by
-    /// <see cref="IngestionOptions.EmbedBatchSize"/>), re-stores dense (and, when
+    /// Re-embeds one document's stored chunks through the run's <see cref="ReindexEmbedding"/>
+    /// (batched by <see cref="IngestionOptions.EmbedBatchSize"/>), re-stores dense (and, when
     /// available, sparse) vectors, and returns the new dense dimension.
     /// </summary>
     private static async Task<int> ReindexChunksAsync(
-        IEmbeddingGenerator<string, Embedding<float>> embedder,
-        EmbeddingPurposeOptions? embeddingPurpose,
+        ReindexEmbedding embedding,
         IVectorStore vectorStore,
         ISparseEmbeddingGenerator? sparseGenerator,
         IReadOnlyList<TextChunk> chunks,
         string documentId,
-        IngestionOptions options,
         ILogger logger,
         CancellationToken ct)
     {
-        var vectors = await EmbedInBatchesAsync(embedder, embeddingPurpose, chunks, options, documentId, ct).ConfigureAwait(false);
+        var vectors = await embedding.EmbedDocumentsAsync([.. chunks.Select(c => c.Text)], ct).ConfigureAwait(false);
 
         var embedded = new List<EmbeddedChunk>(chunks.Count);
         for (var i = 0; i < chunks.Count; i++)
@@ -360,38 +469,6 @@ public static class RagPipelineReindexExtensions
         await RegenerateSparseAsync(vectorStore, sparseGenerator, embedded, documentId, logger, ct).ConfigureAwait(false);
 
         return vectors[0].Length;
-    }
-
-    /// <summary>Sequential local batching loop; all chunks are re-embedded from stored text.</summary>
-    private static async Task<ReadOnlyMemory<float>[]> EmbedInBatchesAsync(
-        IEmbeddingGenerator<string, Embedding<float>> embedder,
-        EmbeddingPurposeOptions? embeddingPurpose,
-        IReadOnlyList<TextChunk> chunks,
-        IngestionOptions options,
-        string documentId,
-        CancellationToken ct)
-    {
-        var vectors = new ReadOnlyMemory<float>[chunks.Count];
-        for (var start = 0; start < chunks.Count; start += options.EmbedBatchSize)
-        {
-            var count = Math.Min(options.EmbedBatchSize, chunks.Count - start);
-            var texts = new List<string>(count);
-            for (var i = 0; i < count; i++)
-                texts.Add(chunks[start + i].Text);
-
-            var generated = await embedder.EmbedAsync(texts, EmbeddingPurpose.Document, embeddingPurpose, ct)
-                .ConfigureAwait(false);
-            if (generated.Count != texts.Count)
-            {
-                throw new InvalidOperationException(
-                    $"Embedding generator returned {generated.Count} embeddings for {texts.Count} inputs (document '{documentId}').");
-            }
-
-            for (var i = 0; i < generated.Count; i++)
-                vectors[start + i] = generated[i].Vector;
-        }
-
-        return vectors;
     }
 
     /// <summary>

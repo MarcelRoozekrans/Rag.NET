@@ -340,6 +340,58 @@ documents' parts of a merged entity.
 `GraphChunkStore` as its second argument, and the `GraphGlobalSearchBehavior` constructor without
 guards takes the `IGraphStore` as its fifth. Instances resolved through `UseGraphRag` need no change.
 
+### Switching embedding models
+
+Local and global search embed the query with the current model and compare it with the vectors in
+the graph chunk store, so those vectors have to come from the same model and purpose profile.
+`ReindexStaleAsync(serviceProvider)` re-embeds them with the documents (#1189): `UseGraphRag`
+registers `GraphChunkReembedder` as an `IReindexParticipant`.
+
+- **Entity and relationship chunks** are re-embedded from their stored text whenever their document
+  is, before the document is stamped, so the document's stamp describes them too. Extraction does not
+  run again.
+- **The published report set** carries the model and dimension it was embedded with in each chunk's
+  metadata. When they differ from the current model, the set is re-embedded from the stored report
+  text under the id it is stored under, and that id is listed in `ReindexResult`:
+  `graphrag://communities/{generation}` for a set published under a generation, and
+  `graphrag://communities` for generation 0: a set published before generations, also in a
+  `SqliteGraphStore`, or by a graph store that keeps no version. No report is written
+  again. A set that a newer generation replaces during the re-embed is deleted again, so only the
+  newer set is left. Without a data manager a stale set is only reported. A set published before
+  this release has no stamp and is listed in `Unstamped`; it is re-embedded when you set
+  `IncludeUnstamped` and a data manager is registered, or by the catch-up below.
+
+The chunks are read back by key, so the graph chunk store must implement `IChunkLookup` and be able
+to read back every chunk it holds: its `SupportsLookupOfEveryChunk` must be true, as it is for every
+bundled vector store. Each write deletes the document's or the set's id first, so a store that does
+not replace a chunk stored again under its key, such as dense Qdrant, keeps one copy; a lookup that
+missed some chunks would let the delete lose them. The exception is `ReembedAllAsync` on a graph
+chunk store shared with the documents, described below. With a store that cannot read back every chunk,
+such as a federation with a member that cannot, each stale document fails and its graph chunks are
+left as they are. A document that is the source of an extracted entity, but whose graph chunks
+cannot be read, fails with a message to re-ingest it, instead of being stamped current without them;
+that is the state a write that failed after its delete leaves behind. A document whose extracted
+entities were all merged into entities another document wrote last is not recognised this way: the
+graph records only the last writer as an entity's source, so after such a failed write it is stamped
+current without its graph chunks, until you re-ingest it (#1197).
+
+**After upgrading, once:** if you ran `ReindexStaleAsync` after a model switch or a purpose-profile
+change on an earlier release, your documents are stamped current while their graph chunks hold the
+old vectors, and no stamp records it. Re-embed the whole graph chunk store once:
+
+```csharp
+var reembedder = provider.GetRequiredService<GraphChunkReembedder>();
+var result = await reembedder.ReembedAllAsync();
+```
+
+It re-embeds every graph chunk of every document the graph names, each under its document's lock,
+and the published report set, whatever their stamps say. A document counts when the graph records
+it on an entity or relationship, as its source or through one of the chunk ids a merged entity
+keeps, mind-map nodes included. It does not change
+document stamps and calls no LLM. When the graph chunk store is the document store, a document's
+graph chunks are stored again without a delete, which would remove the document's own chunks; on
+dense Qdrant the old graph vectors then stay beside the new ones. See [Embedding versioning & re-indexing](ingestion.md#embedding-versioning--re-indexing).
+
 ### Graph Store
 
 ```csharp

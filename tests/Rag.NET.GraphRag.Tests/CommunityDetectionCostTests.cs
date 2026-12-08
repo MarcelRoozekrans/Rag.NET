@@ -150,6 +150,45 @@ public sealed class CommunityDetectionCostTests : IAsyncDisposable
     }
 
     /// <remarks>
+    /// Without a graph version the report set has one shared id, and <see cref="GraphChunkReembedder"/>
+    /// re-embeds it under that id's document lock. A publication takes the same lock, so a re-embed
+    /// read before it cannot store the old set back over the new one (#1189).
+    /// </remarks>
+    [Fact]
+    public async Task AnUnversionedRebuildPublishesUnderTheSharedReportSetsLock()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        SetupModels();
+        await SeedTwoCliquesAsync();
+        var behaviour = new CommunityDetectionBehavior(
+            _chatClient, _embedder, new CountingGraphStore(_inner), new GraphRagOptions { Enabled = true });
+        using var vectorStore = new InMemoryVectorStore();
+        using var chunkStore = new InMemoryVectorStore();
+        var sut = new GraphProjectionRebuilder(
+            behaviour, new GraphChunkStore(chunkStore), vectorStore, new InMemoryBm25Index());
+
+        // The reports are embedded just before they are published, so once the embedder is called
+        // the rebuild is past the model calls; only the lock can hold it from here.
+        var embedded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _embedder.When(e => e.GenerateAsync(
+                Arg.Any<IEnumerable<string>>(), Arg.Any<EmbeddingGenerationOptions?>(), Arg.Any<CancellationToken>()))
+            .Do(_ => embedded.TrySetResult());
+
+        Task<int> rebuild;
+        using (await DocumentLocks.Shared.AcquireAsync(GraphProjectionRebuilder.ReportDocumentId, ct))
+        {
+            rebuild = sut.RebuildAsync(ct);
+            await embedded.Task.WaitAsync(TimeSpan.FromSeconds(30), ct);
+            await Task.Delay(100, ct);
+            Assert.False(rebuild.IsCompleted);
+            Assert.Empty(await chunkStore.SearchAsync(new float[] { 0.1f, 0.2f, 0.3f }, new SearchOptions { TopK = 100 }, ct));
+        }
+
+        Assert.True(await rebuild > 0);
+        Assert.NotEmpty(await chunkStore.SearchAsync(new float[] { 0.1f, 0.2f, 0.3f }, new SearchOptions { TopK = 100 }, ct));
+    }
+
+    /// <remarks>
     /// Reports are addressable: they go under a synthetic document id rather than whichever article
     /// happened to trigger detection, so deleting that id removes exactly the reports. They go to
     /// <see cref="GraphChunkStore"/>, where global search reads them; the rebuilder wrote them to

@@ -111,6 +111,9 @@ internal static partial class RagPipelineLog
     [LoggerMessage(EventId = 742987774, EventName = "reindex_document_deleted", Level = LogLevel.Information, Message = "Skipped re-indexing document '{DocumentId}': its embedding version stamp was removed during the run, so it was deleted")]
     internal static partial void ReindexDocumentDeleted(ILogger logger, string documentId);
 
+    [LoggerMessage(EventName = "reindex_corpus_failed", Level = LogLevel.Warning, Message = "The corpus pass of re-index participant '{Participant}' failed; the run's other results stand")]
+    internal static partial void ReindexCorpusFailed(ILogger logger, string participant, Exception exception);
+
     [LoggerMessage(EventId = 1495423416, EventName = "cost_ledger_read_failed", Level = LogLevel.Warning, Message = "Cost ledger read failed; proceeding without budget enforcement for this call")]
     internal static partial void CostLedgerReadFailed(ILogger logger, Exception exception);
 

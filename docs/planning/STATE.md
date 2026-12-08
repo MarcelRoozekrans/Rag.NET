@@ -1,11 +1,19 @@
-**Last updated:** 2026-12-07. **Next:** the operator picks. Recommended: **#1189**, stamping and
-re-indexing GraphRAG's chunk-store vectors, the gap #888 left open by the operator's choice. Main's
-CI failed on c2c5b415, a Renovate bump, when the Azure AI Search simulator stalled again; its log,
-now on #1128, stops after the LiteDB repositories initialise and never reaches Kestrel's listen. Not
-re-run, pending the operator. Other open items: #1128's next step, comparing that log with a ready
-start's, #1082 for the three stale `CompatibilitySuppressions` files pack-validate warns about, the
-feature requests #1103 to #1108, and Renovate's #1169, ngitlab v13. 3.5.1 was released before #888
-merged; check that #1186 appears in the release-please PR.
+**Last updated:** 2026-12-08. **Next:** build **#1189** test-first on branch `docs/design-1189-graphrag-reindex`, following
+`docs/plans/2026-12-08-graphrag-reindex-design.md`, approved by the operator on 2026-12-08, in its
+build order: core seam first, starting with the tests listed there; one PR. The operator chose every recommended option on
+2026-12-08: a core `IReindexParticipant` resolved as a collection, entity and relationship vectors
+following the document stamp, a model and dimension stamp in report-chunk metadata, a one-off
+`GraphChunkReembedder.ReembedAllAsync` for installs that already re-indexed, a new explicit
+overload, report sets in `ReindexResult` under their document id, and report-only without a data
+manager. The record adds a two-phase prepare and write per document, because the re-index's
+delete-first also wipes a document's entity chunks when the graph chunk store is the document
+store, a defect on main today. #1186 is in
+release PR #1193, 3.6.0, the operator's to merge. Main's CI failed on c2c5b415, a Renovate bump,
+when the Azure AI Search simulator stalled again; its log, now on #1128, stops after the LiteDB
+repositories initialise and never reaches Kestrel's listen. Not re-run, pending the operator. Other
+open items: #1128's next step, comparing that log with a ready start's, #1082 for the three stale
+`CompatibilitySuppressions` files pack-validate warns about, the feature requests #1103 to #1108,
+and Renovate's #1169, ngitlab v13.
 
 **#1186, merged** as 4cb97e5e on 2026-12-07, closes #888. `UseEmbeddingPurpose(profile, hook)`
 maps each `EmbeddingPurpose` onto the `EmbeddingGenerationOptions` of every dense embedding call;

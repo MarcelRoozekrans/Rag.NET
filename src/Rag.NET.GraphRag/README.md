@@ -115,6 +115,14 @@ over community reports (opt-in, as above). `UseMindMapExtraction` adds hierarchi
 nodes instead of flat entities; it places its own ingestion behavior, and
 `ExtractAtIngestion = true` switches it on.
 
+After an embedding model switch, `ReindexStaleAsync(provider)` re-embeds the graph's entity,
+relationship and community-report vectors with the documents, from their stored text. If you ran
+`ReindexStaleAsync` after a model switch on an earlier release, run the catch-up once:
+
+```csharp
+var result = await provider.GetRequiredService<GraphChunkReembedder>().ReembedAllAsync();
+```
+
 ## Full guide
 
 - [GraphRAG](https://github.com/MarcelRoozekrans/Rag.NET/blob/main/docs/guide/graphrag.md)
