@@ -5,11 +5,12 @@ re-index cannot detect lost graph chunks of a document whose entities were all m
 document's; it needs a per-document contribution query on `IGraphStore`, a design decision. The
 feature requests #1103 to #1108.
 
-**#1206, merged** as f95815ce on 2026-12-09, closes #1128. The Azure AI Search simulator stalled because Kestrel deadlocks at
-bind when it watches a certificate loaded from a file, dotnet/aspnetcore#70027, open upstream, and
-the image configures its certificate by path. A throwaway probe workflow on GitHub runners started
-the pinned image in pairs and crash-dumped any start that did not log `Now listening on:` within 60
-seconds: 5 stalls in 18,263 starts, and with the store certificate 0 in 26,232. Every dump shows the main thread in
+**#1206, merged** as f95815ce on 2026-12-09, closes #1128. The Azure AI Search simulator stalled
+because Kestrel deadlocks at bind when it watches a certificate loaded from a file,
+dotnet/aspnetcore#70027, open upstream, and the image configures its certificate by path. A
+throwaway probe workflow on GitHub runners started the pinned image in pairs and crash-dumped any
+start that did not log `Now listening on:` within 60 seconds: 5 stalls in 18,263 starts, and with
+the store certificate 0 in 26,232. Every dump shows the main thread in
 `CertificatePathWatcher.UpdateWatches` holding the watcher's lock and waiting for
 `CompositeChangeToken`'s callback lock, and a polling-timer thread holding that lock in
 `CertificatePathWatcher.OnChange`. 252 starts on the agents host never stalled. Kestrel passes
