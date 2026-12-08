@@ -3,7 +3,16 @@
 cannot detect lost graph chunks of a document whose entities were all merged into another document's;
 it needs a per-document contribution query on `IGraphStore`, a design decision. #1128, the Azure AI
 Search simulator stall behind main's red CI on c2c5b415, not re-run pending the operator; the feature
-requests #1103 to #1108; and Renovate's #1169, ngitlab v13.
+requests #1103 to #1108.
+
+**NGitLab v13**, Renovate's #1169 bump from 12.6.1 to 13.0.2, needs no connector change. The major
+comes from upstream's ubisoft/NGitLab#1177, which only drops `net6.0` from `NGitLab.Mock`; we do not
+reference `NGitLab.Mock`. NGitLab's own sources are unchanged from 12.6.1, and its `net10.0`
+dependency group is still empty. The GitLab connector builds without warnings against 13.0.2 and its
+42 tests pass on both runtimes, so there was no failing build or test to fix. A `chore(deps)`
+commit, so it does not release. CodeRabbit skips Renovate's PRs, because the bot has no review seat,
+so the bump moved to the branch `deps/ngitlab-13` under a human author and #1169 was closed in its
+favour.
 
 **#1202, merged** as 01fecf40 on 2026-12-08, closes #1082. It deletes the stale
 `CompatibilitySuppressions` files of `Rag.NET.Api` and `Rag.NET.Api.Grpc`, both 1.x, and of
