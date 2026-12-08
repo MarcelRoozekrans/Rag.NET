@@ -998,7 +998,7 @@ var reembedder = serviceProvider.GetRequiredService<GraphChunkReembedder>();
 ReindexResult result = await reembedder.ReembedAllAsync(cancellationToken: cancellationToken);
 ```
 
-It re-embeds the graph chunks of every document the graph names and the published report set, whatever their stamps say, and leaves document stamps alone. It needs no data manager. When the graph chunk store is the document store, it stores a document's graph chunks again without deleting first, since the delete would remove the document's own chunks too. On a Qdrant collection written by an earlier version, which holds random point ids, run [`MigratePointIdsAsync`](vector-stores.md#point-ids) first, or the old graph vectors stay beside the new ones.
+It re-embeds the graph chunks of every document the graph names and the published report set, whatever their stamps say, and leaves document stamps alone. It needs no data manager. When the graph chunk store is the document store, it stores a document's graph chunks again without deleting first, since the delete would remove the document's own chunks too. On a Qdrant collection written by an earlier version, which holds random point ids, run [`MigratePointIdsAsync`](vector-stores.md#point-ids) first, or the old graph vectors stay beside the new ones. On Weaviate the same holds for graph chunks written by a host whose culture writes the minus sign as U+2212; re-ingest those documents first, as [Object ids](vector-stores.md#object-ids) describes.
 
 ### Limitations
 

@@ -702,6 +702,10 @@ var store = provider.GetRequiredService<IVectorStore>() as WeaviateVectorStore;
 await store!.InitializeAsync();
 ```
 
+### Object ids
+
+Each chunk is stored under an object id derived from its `(DocumentId, ChunkIndex)`, so storing a chunk again replaces it. Earlier versions formatted the index with the current culture. On a host whose culture writes the minus sign as U+2212, such as `sv-SE`, `fi-FI` or `nb-NO`, graph chunks, which have negative indices, therefore got other ids than they get now. Ingestion deletes a document by its `document_id` before storing it again, so it removes those objects. `GraphChunkReembedder.ReembedAllAsync` on a graph chunk store shared with the documents stores without a delete, so on such a host re-ingest the documents that have graph chunks before running it, or the old objects stay beside the new ones.
+
 ### Scores
 
 Dense search maps Weaviate's cosine `distance` (0 = identical … 2 = opposite) to `Score = 1 - distance / 2`, so an identical vector scores 1.0. Hybrid search returns Weaviate's relative-score-fusion value, already in `[0, 1]` but ordinal rather than a similarity. `MinScore` is applied to the dense path's mapped score only — the hybrid path's fused score is never thresholded by it (see [Native hybrid scores are ordinal, not similarities](#native-hybrid-scores-are-ordinal-not-similarities)).

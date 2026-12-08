@@ -391,7 +391,7 @@ keeps, mind-map nodes included. It does not change
 document stamps and calls no LLM. When the graph chunk store is the document store, a document's
 graph chunks are stored again without a delete, which would remove the document's own chunks; on a
 Qdrant collection written by an earlier version, run
-[`MigratePointIdsAsync`](vector-stores.md#point-ids) first, or the old graph vectors stay beside the new ones. See [Embedding versioning & re-indexing](ingestion.md#embedding-versioning--re-indexing).
+[`MigratePointIdsAsync`](vector-stores.md#point-ids) first, or the old graph vectors stay beside the new ones; on Weaviate, see [Object ids](vector-stores.md#object-ids). See [Embedding versioning & re-indexing](ingestion.md#embedding-versioning--re-indexing).
 
 ### Graph Store
 
