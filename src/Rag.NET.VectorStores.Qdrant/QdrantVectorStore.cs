@@ -329,7 +329,7 @@ public class QdrantVectorStore
     }
 
     /// <summary>A read point's vectors as an upsert's input, named vectors included.</summary>
-    private Vectors ToVectors(RetrievedPoint point)
+    internal Vectors ToVectors(RetrievedPoint point)
     {
         var output = point.Vectors;
         switch (output?.VectorsOptionsCase)
@@ -347,7 +347,8 @@ public class QdrantVectorStore
         }
     }
 
-    private static Vector ToVector(VectorOutput output) => output.VectorCase switch
+    /// <summary>One read vector as an upsert's input, keeping its kind.</summary>
+    internal static Vector ToVector(VectorOutput output) => output.VectorCase switch
     {
         VectorOutput.VectorOneofCase.Sparse => new Vector { Sparse = output.Sparse },
         VectorOutput.VectorOneofCase.MultiDense => new Vector { MultiDense = output.MultiDense },
