@@ -1,9 +1,15 @@
-**Last updated:** 2026-12-08. **Next:** pick the next item with the operator. Release PR #1198,
-3.7.0, carries #1195 and #1200 and is the operator's to merge. Open: #1197, the GraphRAG re-index
-cannot detect lost graph chunks of a document whose entities were all merged into another document's;
-it needs a per-document contribution query on `IGraphStore`, a design decision. #1128, the Azure AI
-Search simulator stall behind main's red CI on c2c5b415, not re-run pending the operator; the feature
-requests #1103 to #1108.
+**Last updated:** 2026-12-08. **Next:** #1128, picked by the operator on 2026-12-08, on branch
+`fix/azureaisearch-simulator-stall`. `Rag.NET.VectorStores.AzureAISearch.Tests` stalls in its class
+fixture in the Docker tier: first on PR #1127, net10.0, killed by the 10-minute hang dump; then on
+main at c2c5b415, net11.0, where `AzureAISearchVectorStoreTelemetryTests.InitializeAsync` threw
+`TimeoutException` from `WaitStrategy.WaitAsync` after 3 minutes with the log #1151 added. Start
+from that run's log and the issue's comments, find why the simulator container does not come up, and
+fix the root cause; the fixture should fail fast with the reason rather than hang. Do not re-run
+main's CI. Locally the simulator exits on the agents host because of the inotify limit, so a local
+red run is not a regression. Release PR #1198, 3.7.0, carries #1195 and #1200 and is the operator's
+to merge. Open: #1197, the GraphRAG re-index cannot detect lost graph chunks of a document whose
+entities were all merged into another document's; it needs a per-document contribution query on
+`IGraphStore`, a design decision. The feature requests #1103 to #1108.
 
 **#1204, merged** as 27931621 on 2026-12-08, takes over Renovate's #1169: NGitLab 12.6.1 to 13.0.2
 needs no connector change. The major comes from upstream's ubisoft/NGitLab#1177, which only drops
