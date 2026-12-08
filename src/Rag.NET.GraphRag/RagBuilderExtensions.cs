@@ -119,6 +119,8 @@ public static class RagBuilderExtensions
                 sp.GetRequiredService<IVectorStore>(),
                 sp.GetRequiredService<IBm25Index>()));
 
+        RegisterReembedder(builder.Services);
+
         RegisterLocalSearch(builder.Services, options, localSearch);
 
         // Retrieval behaviors
@@ -127,6 +129,26 @@ public static class RagBuilderExtensions
         PlaceGraphRagBehaviors(builder.Services);
 
         return builder;
+    }
+
+    /// <summary>Registers <see cref="GraphChunkReembedder"/>, also as an <see cref="IReindexParticipant"/>.</summary>
+    /// <remarks>
+    /// <c>ReindexStaleAsync(services)</c> resolves the participants, so the graph's chunks are
+    /// re-embedded with the documents (#1189). One instance, so <see cref="GraphChunkReembedder.ReembedAllAsync"/>
+    /// and the participant are the same object.
+    /// </remarks>
+    /// <param name="services">The collection to register into.</param>
+    private static void RegisterReembedder(IServiceCollection services)
+    {
+        services.AddSingleton(sp =>
+            new GraphChunkReembedder(
+                sp.GetRequiredService<GraphChunkStore>(),
+                sp.GetRequiredService<IGraphStore>(),
+                sp.GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>(),
+                sp.GetService<EmbeddingPurposeOptions>(),
+                sp.GetService<EmbeddingVersioningOptions>(),
+                sp.GetService<ILogger<GraphChunkReembedder>>()));
+        services.AddSingleton<IReindexParticipant>(sp => sp.GetRequiredService<GraphChunkReembedder>());
     }
 
     /// <summary>Registers GraphRAG's own query surface — local search, outside the pipeline.</summary>
@@ -198,7 +220,10 @@ public static class RagBuilderExtensions
                 sp.GetRequiredService<IGraphStore>(),
                 options,
                 sp.GetServices<IChunkSanitiser>(),
-                sp.GetRequiredService<GraphChunkStore>()));
+                sp.GetRequiredService<GraphChunkStore>())
+            {
+                VersioningOptions = sp.GetService<EmbeddingVersioningOptions>(),
+            });
     }
 
     /// <summary>Registers the retrieval-side behaviours and the ingest-side chunk router.</summary>

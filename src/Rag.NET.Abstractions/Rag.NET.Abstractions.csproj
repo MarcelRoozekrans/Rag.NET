@@ -97,6 +97,11 @@
     <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
       <_Parameter1>Rag.NET.QueryTechniques</_Parameter1>
     </AssemblyAttribute>
+    <!-- DocumentLocks lives here since #1189 so GraphRAG can take it; its tests hold it to show
+         the shared report set is re-embedded under it. -->
+    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
+      <_Parameter1>Rag.NET.GraphRag.Tests</_Parameter1>
+    </AssemblyAttribute>
   </ItemGroup>
 
   <ItemGroup>

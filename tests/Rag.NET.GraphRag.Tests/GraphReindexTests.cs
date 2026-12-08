@@ -1,0 +1,489 @@
+using Microsoft.Extensions.AI;
+using Microsoft.Extensions.DependencyInjection;
+using NSubstitute;
+using Rag.NET.Abstractions;
+using Rag.NET.DependencyInjection;
+using Rag.NET.Graph;
+using Rag.NET.Ingestion;
+using Rag.NET.Models;
+using Rag.NET.Models.Options;
+using Rag.NET.Pipeline;
+using Rag.NET.Storage;
+using Rag.NET.Tests.Embeddings;
+using Xunit;
+
+namespace Rag.NET.GraphRag.Tests;
+
+/// <summary>
+/// <c>ReindexStaleAsync</c> re-embeds GraphRAG's chunk store with the documents (#1189): entity and
+/// relationship chunks with their document, community report sets by the stamp in their metadata,
+/// and <see cref="GraphChunkReembedder.ReembedAllAsync"/> everything, once.
+/// </summary>
+/// <remarks>
+/// Model "a" embeds every text as (1, 0, 0) and model "b" as (0, 1, 0), so a search for (0, 1, 0)
+/// with a minimum score near 1 returns exactly the chunks embedded by "b".
+/// </remarks>
+public sealed class GraphReindexTests
+{
+    private const string DocumentId = "doc-1";
+    private const string ModelA = "provider/a";
+    private const string ModelB = "provider/b";
+
+    private static readonly float[] VectorB = [0f, 1f, 0f];
+
+    // ── Fakes ────────────────────────────────────────────────────────────────
+
+    /// <summary>An embedder whose model can be switched, recording each call and its options.</summary>
+    private sealed class SwitchableEmbedder : IEmbeddingGenerator<string, Embedding<float>>
+    {
+        private readonly Lock _gate = new();
+        private readonly List<(IReadOnlyList<string> Inputs, EmbeddingGenerationOptions? Options)> _calls = [];
+
+        public string Model { get; set; } = "a";
+
+        public IReadOnlyList<(IReadOnlyList<string> Inputs, EmbeddingGenerationOptions? Options)> Calls
+        {
+            get { lock (_gate) return [.. _calls]; }
+        }
+
+        public void ClearCalls()
+        {
+            lock (_gate) _calls.Clear();
+        }
+
+        public Task<GeneratedEmbeddings<Embedding<float>>> GenerateAsync(
+            IEnumerable<string> values, EmbeddingGenerationOptions? options = null, CancellationToken cancellationToken = default)
+        {
+            var inputs = values.ToList();
+            lock (_gate) _calls.Add((inputs, options));
+            float[] vector = string.Equals(Model, "a", StringComparison.Ordinal) ? [1f, 0f, 0f] : [0f, 1f, 0f];
+            return Task.FromResult(new GeneratedEmbeddings<Embedding<float>>(
+                inputs.Select(_ => new Embedding<float>((float[])vector.Clone()))));
+        }
+
+        public object? GetService(Type serviceType, object? serviceKey = null) =>
+            serviceType == typeof(EmbeddingGeneratorMetadata)
+                ? new EmbeddingGeneratorMetadata("provider", defaultModelId: Model)
+                : null;
+
+        public void Dispose() { }
+    }
+
+    private sealed class VersionStore : IEmbeddingVersionStore
+    {
+        public Dictionary<string, (string ModelId, int Dimension)> Rows { get; } = new(StringComparer.Ordinal);
+
+        public Task InitializeAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+        public Task SetAsync(string documentId, string modelId, int dimension, CancellationToken cancellationToken = default)
+        {
+            lock (Rows) Rows[documentId] = (modelId, dimension);
+            return Task.CompletedTask;
+        }
+
+        public Task<IReadOnlyList<EmbeddingVersionStamp>> GetAllAsync(CancellationToken cancellationToken = default)
+        {
+            lock (Rows)
+            {
+                return Task.FromResult<IReadOnlyList<EmbeddingVersionStamp>>(
+                [
+                    .. Rows.Select(kv => new EmbeddingVersionStamp
+                    {
+                        DocumentId = kv.Key, ModelId = kv.Value.ModelId, Dimension = kv.Value.Dimension,
+                        EmbeddedAt = DateTimeOffset.UtcNow,
+                    }),
+                ]);
+            }
+        }
+
+        public Task RemoveAsync(string documentId, CancellationToken cancellationToken = default)
+        {
+            lock (Rows) Rows.Remove(documentId);
+            return Task.CompletedTask;
+        }
+    }
+
+    /// <summary>One ingested document, the stores it went to, and the services to re-index with.</summary>
+    private sealed class Fixture : IAsyncDisposable
+    {
+        public required ServiceProvider Provider { get; init; }
+        public required SwitchableEmbedder Embedder { get; init; }
+        public required VersionStore Versions { get; init; }
+        public required IVectorStore Chunks { get; init; }
+
+        public IRagPipeline Pipeline { get; } = Substitute.For<IRagPipeline>();
+
+        public ValueTask DisposeAsync() => Provider.DisposeAsync();
+    }
+
+    private static async Task<Fixture> IngestAsync(
+        bool withPurpose = false,
+        bool sharedStore = false,
+        bool withDataManager = true,
+        IVectorStore? chunkStore = null)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var chat = Substitute.For<IChatClient>();
+        chat.GetResponseAsync(Arg.Any<IEnumerable<ChatMessage>>(), Arg.Any<ChatOptions?>(), Arg.Any<CancellationToken>())
+            .Returns(new ChatResponse([new ChatMessage(ChatRole.Assistant, """
+                {"entities":[{"name":"Acme","type":"Organization","description":"Makes anvils"},
+                {"name":"Beta","type":"Organization","description":"Buys anvils"}],
+                "relationships":[{"source":"Acme","target":"Beta","description":"supplies","weight":1.0}]}
+                """)]));
+        var embedder = new SwitchableEmbedder();
+        var versions = new VersionStore();
+        var documents = new InMemoryVectorStore();
+        var chunks = chunkStore ?? (sharedStore ? documents : new InMemoryVectorStore());
+
+        var services = new ServiceCollection();
+        services.AddSingleton(chat);
+        services.AddSingleton<IEmbeddingGenerator<string, Embedding<float>>>(embedder);
+        services.AddSingleton<IVectorStore>(documents);
+        services.AddSingleton<IEmbeddingVersionStore>(versions);
+        if (withDataManager)
+        {
+            var dataManager = Substitute.For<IRagDataManager>();
+            dataManager.GetChunksAsync(DocumentId, Arg.Any<CancellationToken>()).Returns(
+                (IReadOnlyList<TextChunk>)[new TextChunk { Text = "Acme supplies anvils to Beta.", DocumentId = new DocumentId(DocumentId), ChunkIndex = 0 }]);
+            dataManager.GetDocumentsAsync(Arg.Any<CancellationToken>()).Returns((IReadOnlyList<DocumentSummary>)[]);
+            services.AddSingleton(dataManager);
+        }
+
+        services.AddRagNet(rag =>
+        {
+            rag.UseGraphRag(o => o.GleaningPasses = 0, chunks: c => c.Use(chunks));
+            if (withPurpose)
+                rag.UseEmbeddingPurpose("e5", PurposeHooks.Options().Hook);
+        });
+        var provider = services.BuildServiceProvider();
+
+        using var stream = new MemoryStream("Acme supplies anvils to Beta."u8.ToArray());
+        var result = await provider.GetRequiredService<IIngestor>().IngestAsync(
+            stream,
+            new DocumentMetadata { DocumentId = new DocumentId(DocumentId), FileName = "doc-1.txt", ContentType = "text/plain" },
+            new IngestionOptions(),
+            progress: null,
+            cancellationToken: ct);
+        Assert.True(result.IsSuccess);
+
+        return new Fixture { Provider = provider, Embedder = embedder, Versions = versions, Chunks = chunks };
+    }
+
+    private static async Task<IReadOnlyList<TextChunk>> ReadAsync(IVectorStore store, string id, int count)
+    {
+        var keys = Enumerable.Range(1, count).Select(i => new ChunkKey(id, -i)).ToList();
+        return await ((IChunkLookup)store).GetChunksAsync(keys, TestContext.Current.CancellationToken);
+    }
+
+    /// <summary>The (id, index) of every chunk under <paramref name="id"/> embedded by model "b".</summary>
+    private static async Task<HashSet<int>> EmbeddedByBAsync(IVectorStore store, string id)
+    {
+        var hits = await store.SearchAsync(
+            VectorB, new SearchOptions { TopK = 1000, MinScore = 0.99 }, TestContext.Current.CancellationToken);
+        return [.. hits.Where(h => string.Equals(h.Chunk.DocumentId.Value, id, StringComparison.Ordinal)).Select(h => h.Chunk.ChunkIndex)];
+    }
+
+    private static async Task<string> ReportSetIdAsync(Fixture fixture)
+    {
+        var state = await fixture.Provider.GetRequiredService<IGraphStore>()
+            .GetReportPublicationAsync(TestContext.Current.CancellationToken);
+        Assert.NotNull(state);
+        return ReportPublication.DocumentIdFor(state.Generation);
+    }
+
+    private static async Task<int> ReportCountAsync(Fixture fixture) =>
+        (await fixture.Provider.GetRequiredService<IGraphStore>().GetFullGraphAsync(TestContext.Current.CancellationToken))
+            .Communities.Count;
+
+    // ── Entity and relationship chunks follow their document ─────────────────
+
+    [Fact]
+    public async Task AModelSwitch_ReembedsTheDocumentsEntityAndRelationshipChunks_KeepingTextAndMetadata()
+    {
+        await using var fixture = await IngestAsync();
+        var before = await ReadAsync(fixture.Chunks, DocumentId, 3);
+        Assert.Equal(3, before.Count);
+        Assert.Equal(ModelA, fixture.Versions.Rows[DocumentId].ModelId);
+
+        fixture.Embedder.Model = "b";
+        var result = await fixture.Pipeline.ReindexStaleAsync(fixture.Provider, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Contains(DocumentId, result.Reindexed, StringComparer.Ordinal);
+        Assert.Empty(result.Failed);
+        Assert.Equal([-3, -2, -1], (await EmbeddedByBAsync(fixture.Chunks, DocumentId)).Order());
+        var after = await ReadAsync(fixture.Chunks, DocumentId, 3);
+        foreach (var chunk in before)
+        {
+            var same = Assert.Single(after, c => c.ChunkIndex == chunk.ChunkIndex);
+            Assert.Equal(chunk.Text, same.Text);
+            Assert.Equal(chunk.Metadata.Count, same.Metadata.Count);
+            foreach (var (key, value) in chunk.Metadata)
+                Assert.Equal(value, same.Metadata[key]);
+        }
+
+        Assert.Equal(ModelB, fixture.Versions.Rows[DocumentId].ModelId);
+    }
+
+    [Fact]
+    public async Task WithAPurposeHook_TheGraphChunksAreReembeddedThroughIt_AsDocument()
+    {
+        await using var fixture = await IngestAsync(withPurpose: true);
+        fixture.Embedder.Model = "b";
+        fixture.Embedder.ClearCalls();
+
+        var result = await fixture.Pipeline.ReindexStaleAsync(fixture.Provider, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Contains(DocumentId, result.Reindexed, StringComparer.Ordinal);
+        var graphCall = Assert.Single(fixture.Embedder.Calls, c => c.Inputs.Contains("Makes anvils", StringComparer.Ordinal));
+        Assert.Same(PurposeHooks.Document, graphCall.Options);
+        Assert.Equal(ModelB + "#purpose=e5", fixture.Versions.Rows[DocumentId].ModelId);
+    }
+
+    [Fact]
+    public async Task WhenTheGraphChunkStoreIsTheDocumentStore_TheGraphChunksSurviveTheReindex_Reembedded()
+    {
+        await using var fixture = await IngestAsync(sharedStore: true);
+        Assert.Equal(3, (await ReadAsync(fixture.Chunks, DocumentId, 3)).Count);
+
+        fixture.Embedder.Model = "b";
+        var result = await fixture.Pipeline.ReindexStaleAsync(fixture.Provider, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Contains(DocumentId, result.Reindexed, StringComparer.Ordinal);
+        Assert.Equal(3, (await ReadAsync(fixture.Chunks, DocumentId, 3)).Count);
+        Assert.Equal([-3, -2, -1, 0], (await EmbeddedByBAsync(fixture.Chunks, DocumentId)).Order());
+    }
+
+    [Fact]
+    public async Task AGraphChunkStoreWithoutChunkLookup_FailsTheDocument_NamingIChunkLookup()
+    {
+        var store = Substitute.For<IVectorStore>();
+        await using var fixture = await IngestAsync(chunkStore: store);
+        fixture.Embedder.Model = "b";
+
+        var result = await fixture.Pipeline.ReindexStaleAsync(fixture.Provider, cancellationToken: TestContext.Current.CancellationToken);
+
+        var failure = Assert.Single(result.Failed, f => string.Equals(f.DocumentId, DocumentId, StringComparison.Ordinal));
+        Assert.Contains(nameof(IChunkLookup), failure.Error, StringComparison.Ordinal);
+        Assert.Equal(ModelA, fixture.Versions.Rows[DocumentId].ModelId);
+    }
+
+    // ── Report sets ──────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Detection_StampsEveryReportChunkWithTheModelAndDimension()
+    {
+        await using var fixture = await IngestAsync();
+        var setId = await ReportSetIdAsync(fixture);
+
+        var reports = await ReadAsync(fixture.Chunks, setId, await ReportCountAsync(fixture));
+
+        Assert.NotEmpty(reports);
+        Assert.All(reports, r =>
+        {
+            Assert.Equal(ModelA, r.Metadata["graph_embedding_model"].ToString());
+            Assert.Equal("3", r.Metadata["graph_embedding_dimension"].ToString());
+        });
+    }
+
+    [Fact]
+    public async Task AStaleReportSet_IsReembeddedAndRestamped_UnderItsGenerationId()
+    {
+        await using var fixture = await IngestAsync();
+        var setId = await ReportSetIdAsync(fixture);
+        var count = await ReportCountAsync(fixture);
+        fixture.Embedder.Model = "b";
+
+        var result = await fixture.Pipeline.ReindexStaleAsync(fixture.Provider, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Contains(setId, result.Reindexed, StringComparer.Ordinal);
+        Assert.Equal(count, (await EmbeddedByBAsync(fixture.Chunks, setId)).Count);
+        Assert.All(await ReadAsync(fixture.Chunks, setId, count), r =>
+            Assert.Equal(ModelB, r.Metadata["graph_embedding_model"].ToString()));
+    }
+
+    [Fact]
+    public async Task AFreshReportSet_IsLeftAlone()
+    {
+        await using var fixture = await IngestAsync();
+        fixture.Embedder.ClearCalls();
+
+        var result = await fixture.Pipeline.ReindexStaleAsync(fixture.Provider, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Empty(result.Reindexed);
+        Assert.Empty(result.Unstamped);
+        Assert.Single(fixture.Embedder.Calls); // the dimension probe
+    }
+
+    [Fact]
+    public async Task AnUnstampedReportSet_IsListedUnstamped_AndReembeddedWhenIncluded()
+    {
+        await using var fixture = await IngestAsync();
+        var ct = TestContext.Current.CancellationToken;
+        var setId = await ReportSetIdAsync(fixture);
+        var count = await ReportCountAsync(fixture);
+        var unstamped = (await ReadAsync(fixture.Chunks, setId, count)).Select(c => new EmbeddedChunk
+        {
+            Chunk = c with
+            {
+                Metadata = new Dictionary<string, MetadataValue>(
+                    c.Metadata.Where(kv => !kv.Key.StartsWith("graph_embedding_", StringComparison.Ordinal)), StringComparer.Ordinal),
+            },
+            Embedding = new float[] { 1f, 0f, 0f },
+        }).ToList();
+        await fixture.Chunks.StoreAsync(unstamped, ct);
+
+        var listed = await fixture.Pipeline.ReindexStaleAsync(fixture.Provider, cancellationToken: ct);
+
+        Assert.Equal([setId], listed.Unstamped);
+        Assert.Empty(await EmbeddedByBAsync(fixture.Chunks, setId));
+
+        fixture.Embedder.Model = "b";
+        var included = await fixture.Pipeline.ReindexStaleAsync(
+            fixture.Versions,
+            fixture.Embedder,
+            fixture.Provider.GetRequiredService<IVectorStore>(),
+            embeddingPurpose: null,
+            fixture.Provider.GetServices<IReindexParticipant>(),
+            fixture.Provider.GetRequiredService<IRagDataManager>(),
+            new EmbeddingVersioningOptions { IncludeUnstamped = true },
+            ingestionOptions: null,
+            sparseGenerator: null,
+            logger: null,
+            ct);
+
+        Assert.Contains(setId, included.Reindexed, StringComparer.Ordinal);
+        Assert.Equal(count, (await EmbeddedByBAsync(fixture.Chunks, setId)).Count);
+    }
+
+    [Fact]
+    public async Task WithoutADataManager_AStaleReportSetIsOnlyReported()
+    {
+        await using var fixture = await IngestAsync(withDataManager: false);
+        var setId = await ReportSetIdAsync(fixture);
+        fixture.Embedder.Model = "b";
+
+        var result = await fixture.Pipeline.ReindexStaleAsync(fixture.Provider, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Contains(setId, result.ReportedStale, StringComparer.Ordinal);
+        Assert.DoesNotContain(setId, result.Reindexed, StringComparer.Ordinal);
+        Assert.Empty(await EmbeddedByBAsync(fixture.Chunks, setId));
+        Assert.All(await ReadAsync(fixture.Chunks, setId, await ReportCountAsync(fixture)), r =>
+            Assert.Equal(ModelA, r.Metadata["graph_embedding_model"].ToString()));
+    }
+
+    [Fact]
+    public async Task ANewerGenerationPublishedDuringTheReembed_LeavesNoChunksOfTheRetiredGeneration()
+    {
+        await using var fixture = await IngestAsync();
+        var ct = TestContext.Current.CancellationToken;
+        var setId = await ReportSetIdAsync(fixture);
+        fixture.Embedder.Model = "b";
+        var reembedder = fixture.Provider.GetRequiredService<GraphChunkReembedder>();
+        reembedder.ReportSetEmbeddedForTesting = async token =>
+        {
+            reembedder.ReportSetEmbeddedForTesting = null;
+            _ = await fixture.Provider.GetRequiredService<GraphProjectionRebuilder>().RebuildAsync(token);
+        };
+
+        var result = await fixture.Pipeline.ReindexStaleAsync(fixture.Provider, cancellationToken: ct);
+
+        var newer = await ReportSetIdAsync(fixture);
+        Assert.NotEqual(setId, newer, StringComparer.Ordinal);
+        Assert.DoesNotContain(setId, result.Reindexed, StringComparer.Ordinal);
+        Assert.Empty(await ReadAsync(fixture.Chunks, setId, 16));
+        Assert.NotEmpty(await ReadAsync(fixture.Chunks, newer, 16));
+    }
+
+    [Fact]
+    public async Task TheSharedReportSetOfAnUnversionedGraphStore_IsReembeddedUnderItsLock()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var chunks = new InMemoryVectorStore();
+        await chunks.StoreAsync(
+        [
+            ReportChunk(GraphProjectionRebuilder.ReportDocumentId, -1, ModelA),
+            ReportChunk(GraphProjectionRebuilder.ReportDocumentId, -2, ModelA),
+        ], ct);
+        var embedder = new SwitchableEmbedder { Model = "b" };
+        var sut = new GraphChunkReembedder(
+            new GraphChunkStore(chunks), Substitute.For<IGraphStore>(), embedder, embeddingPurpose: null, versioning: null);
+        var embedding = new ReindexEmbedding(embedder, ModelB, purposes: null, batchSize: 100);
+
+        Task<IReadOnlyList<ReindexOutcome>> run;
+        using (await DocumentLocks.Shared.AcquireAsync(GraphProjectionRebuilder.ReportDocumentId, ct))
+        {
+            run = sut.ReindexCorpusAsync(embedding, new ReindexCorpusMode(), ct);
+            await Task.Delay(100, ct);
+            Assert.False(run.IsCompleted);
+            Assert.Empty(embedder.Calls);
+        }
+
+        var outcome = Assert.Single(await run);
+        Assert.Equal(new ReindexOutcome(GraphProjectionRebuilder.ReportDocumentId, ReindexOutcomeKind.Reindexed), outcome);
+        Assert.Equal([-2, -1], (await EmbeddedByBAsync(chunks, GraphProjectionRebuilder.ReportDocumentId)).Order());
+    }
+
+    // ── The one-time catch-up ────────────────────────────────────────────────
+
+    [Fact]
+    public async Task ReembedAll_ReembedsTheGraphChunksOfACurrentlyStampedDocument_AndTheReportSetWhateverItsStamp()
+    {
+        await using var fixture = await IngestAsync();
+        var ct = TestContext.Current.CancellationToken;
+        var setId = await ReportSetIdAsync(fixture);
+        fixture.Embedder.Model = "b";
+
+        // An install that re-indexed before this release: the document is stamped current, its graph
+        // chunks still hold model "a"'s vectors, and the report set is stamped "b".
+        await fixture.Versions.SetAsync(DocumentId, ModelB, 3, ct);
+        var reports = await ReadAsync(fixture.Chunks, setId, await ReportCountAsync(fixture));
+        await fixture.Chunks.StoreAsync(
+            [.. reports.Select(r => new EmbeddedChunk
+            {
+                Chunk = r with { Metadata = new Dictionary<string, MetadataValue>(r.Metadata, StringComparer.Ordinal) { ["graph_embedding_model"] = ModelB } },
+                Embedding = new float[] { 1f, 0f, 0f },
+            })],
+            ct);
+        var stale = await fixture.Pipeline.ReindexStaleAsync(fixture.Provider, cancellationToken: ct);
+        Assert.Empty(stale.Reindexed);
+
+        var result = await fixture.Provider.GetRequiredService<GraphChunkReembedder>().ReembedAllAsync(cancellationToken: ct);
+
+        Assert.Equal([DocumentId, setId], result.Reindexed);
+        Assert.Empty(result.Failed);
+        Assert.Equal([-3, -2, -1], (await EmbeddedByBAsync(fixture.Chunks, DocumentId)).Order());
+        Assert.Equal(reports.Count, (await EmbeddedByBAsync(fixture.Chunks, setId)).Count);
+    }
+
+    [Fact]
+    public async Task UseGraphRag_RegistersTheReembedderAsAReindexParticipant()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton(Substitute.For<IChatClient>());
+        services.AddSingleton(Substitute.For<IEmbeddingGenerator<string, Embedding<float>>>());
+        services.AddSingleton<IVectorStore>(new InMemoryVectorStore());
+        services.AddRagNet(rag => rag.UseGraphRag());
+        await using var provider = services.BuildServiceProvider();
+
+        Assert.Same(
+            provider.GetRequiredService<GraphChunkReembedder>(),
+            Assert.Single(provider.GetServices<IReindexParticipant>()));
+    }
+
+    private static EmbeddedChunk ReportChunk(string setId, int index, string model) => new()
+    {
+        Chunk = new TextChunk
+        {
+            Text = $"report {index}",
+            DocumentId = new DocumentId(setId),
+            ChunkIndex = index,
+            Metadata = new Dictionary<string, MetadataValue>(StringComparer.Ordinal)
+            {
+                ["graph_type"] = "community_report",
+                ["graph_embedding_model"] = model,
+                ["graph_embedding_dimension"] = "3",
+            },
+        },
+        Embedding = new float[] { 1f, 0f, 0f },
+    };
+}

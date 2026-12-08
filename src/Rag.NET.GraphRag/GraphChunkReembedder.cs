@@ -1,0 +1,394 @@
+using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Rag.NET.Abstractions;
+using Rag.NET.Graph;
+using Rag.NET.Ingestion;
+using Rag.NET.Models;
+using Rag.NET.Models.Options;
+
+namespace Rag.NET.GraphRag;
+
+/// <summary>
+/// Re-embeds the vectors in <see cref="GraphChunkStore"/> from the text they already store: entity
+/// and relationship chunks, and the published community report set (#1189).
+/// </summary>
+/// <remarks>
+/// <para>
+/// <b>Why it exists.</b> <c>ReindexStaleAsync</c> re-embedded a stale document's chunks in the main
+/// vector store only. After a model switch or a purpose-profile change, local and global search
+/// embedded the query the new way and compared it with graph vectors embedded the old way, and the
+/// only fix was to re-ingest every document, which ran entity extraction with the LLM again.
+/// </para>
+/// <para>
+/// <b>Registered by <c>UseGraphRag</c> as an <see cref="IReindexParticipant"/>,</b> so
+/// <c>ReindexStaleAsync(services)</c> re-embeds a stale document's entity and relationship chunks
+/// with it, before its stamp, and re-embeds the report set when its stamp is stale. Nothing calls
+/// the LLM.
+/// </para>
+/// <para>
+/// <b><see cref="ReembedAllAsync"/> is the one-time catch-up</b> for installs that ran
+/// <c>ReindexStaleAsync</c> before this release: their documents are stamped current while their
+/// graph chunks were embedded the old way, and nothing recorded it.
+/// </para>
+/// <para>
+/// <b>Chunks are read back by key.</b> Extraction stores a document's graph chunks under its own id
+/// at contiguous indices from -1 down, entities first, then relationships; detection stores a report
+/// set the same way under its set's id. The store therefore has to implement
+/// <see cref="IChunkLookup"/>, as every bundled store does. Each chunk is stored again under its
+/// own key with its stored text and metadata, so the store replaces it in place.
+/// </para>
+/// </remarks>
+public sealed partial class GraphChunkReembedder : IReindexParticipant
+{
+    /// <summary>How many keys one lookup asks for.</summary>
+    private const int PageSize = 256;
+
+    private readonly GraphChunkStore _chunkStore;
+    private readonly IGraphStore _graphStore;
+    private readonly IEmbeddingGenerator<string, Embedding<float>> _embedder;
+    private readonly EmbeddingPurposeOptions? _embeddingPurpose;
+    private readonly EmbeddingVersioningOptions? _versioning;
+    private readonly ILogger _logger;
+
+    /// <summary>Creates the re-embedder; <c>UseGraphRag</c> registers one.</summary>
+    /// <param name="chunkStore">The graph's chunk store.</param>
+    /// <param name="graphStore">The graph store, for the documents it names and the published report generation.</param>
+    /// <param name="embedder">The current embedding generator, for <see cref="ReembedAllAsync"/>.</param>
+    /// <param name="embeddingPurpose">The purpose hook, if registered.</param>
+    /// <param name="versioning">The versioning options, if registered.</param>
+    /// <param name="logger">Logs each failure, if any.</param>
+    internal GraphChunkReembedder(
+        GraphChunkStore chunkStore,
+        IGraphStore graphStore,
+        IEmbeddingGenerator<string, Embedding<float>> embedder,
+        EmbeddingPurposeOptions? embeddingPurpose,
+        EmbeddingVersioningOptions? versioning,
+        ILogger<GraphChunkReembedder>? logger = null)
+    {
+        ArgumentNullException.ThrowIfNull(chunkStore);
+        ArgumentNullException.ThrowIfNull(graphStore);
+        ArgumentNullException.ThrowIfNull(embedder);
+        _chunkStore = chunkStore;
+        _graphStore = graphStore;
+        _embedder = embedder;
+        _embeddingPurpose = embeddingPurpose;
+        _versioning = versioning;
+        _logger = logger ?? (ILogger)NullLogger.Instance;
+    }
+
+    /// <summary>
+    /// Runs after a report set is read and re-embedded and before it is stored, so a test can
+    /// publish a newer generation in between.
+    /// </summary>
+    internal Func<CancellationToken, Task>? ReportSetEmbeddedForTesting { get; set; }
+
+    /// <inheritdoc/>
+    public async Task<IReindexWrite?> PrepareDocumentAsync(
+        string documentId, ReindexEmbedding embedding, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(documentId);
+        ArgumentNullException.ThrowIfNull(embedding);
+
+        var chunks = await ReadAsync(Lookup(), documentId, cancellationToken).ConfigureAwait(false);
+        if (chunks.Count == 0)
+        {
+            return null;
+        }
+
+        var embedded = await EmbedAsync(chunks, embedding, stamp: false, cancellationToken).ConfigureAwait(false);
+        return new Write(_chunkStore.Store, embedded);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Re-embeds the published community report set when its stamp differs from the run's model or
+    /// dimension, under the id it is stored under, which is the id listed in the result.
+    /// </remarks>
+    public Task<IReadOnlyList<ReindexOutcome>> ReindexCorpusAsync(
+        ReindexEmbedding embedding, ReindexCorpusMode mode, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(embedding);
+        ArgumentNullException.ThrowIfNull(mode);
+
+        return ReembedReportsAsync(embedding, mode, force: false, cancellationToken);
+    }
+
+    /// <summary>
+    /// Re-embeds every graph chunk of every document the graph names, and the published report set,
+    /// whatever their stamps say. The one-time step after upgrading an install that already ran
+    /// <c>ReindexStaleAsync</c> after a model switch.
+    /// </summary>
+    /// <remarks>
+    /// The documents are the distinct <see cref="GraphEntity.SourceDocumentId"/> and
+    /// <see cref="GraphRelationship.SourceDocumentId"/> values of the graph. Each is re-embedded under
+    /// its document lock, so an ingest or a delete of it waits. A failure is listed with the
+    /// document's id and the run continues. Document stamps are not changed.
+    /// </remarks>
+    /// <param name="ingestionOptions">Sets the embedding batch size, if any.</param>
+    /// <param name="cancellationToken">Cancels the run.</param>
+    /// <returns>
+    /// The documents and the report set re-embedded, in <see cref="ReindexResult.Reindexed"/>, and
+    /// those that failed, in <see cref="ReindexResult.Failed"/>.
+    /// </returns>
+    /// <exception cref="InvalidOperationException">
+    /// The embedding model identity is unresolvable, as <c>ReindexStaleAsync</c> reports it.
+    /// </exception>
+    public async Task<ReindexResult> ReembedAllAsync(
+        IngestionOptions? ingestionOptions = null, CancellationToken cancellationToken = default)
+    {
+        var modelId = EmbeddingModelIdentity.Resolve(_embedder, _versioning, _embeddingPurpose)
+            ?? throw new InvalidOperationException(
+                "Cannot re-embed the graph: the embedding model identity is unresolvable. The embedding generator "
+                + "exposes no EmbeddingGeneratorMetadata with a model id — set EmbeddingVersioningOptions.ModelId "
+                + "explicitly (UseEmbeddingVersioning(o => o.ModelId = \"...\")).");
+        var embedding = new ReindexEmbedding(
+            _embedder, modelId, _embeddingPurpose, (ingestionOptions ?? new IngestionOptions()).EmbedBatchSize);
+
+        var reindexed = new List<string>();
+        var failed = new List<(string DocumentId, string Error)>();
+
+        var graph = await _graphStore.GetFullGraphAsync(cancellationToken).ConfigureAwait(false);
+        var documents = graph.Entities.Select(e => e.SourceDocumentId)
+            .Concat(graph.Relationships.Select(r => r.SourceDocumentId))
+            .OfType<string>()
+            .Where(id => id.Length > 0)
+            .Distinct(StringComparer.Ordinal)
+            .Order(StringComparer.Ordinal);
+
+        foreach (var documentId in documents)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                if (await ReembedDocumentAsync(documentId, embedding, cancellationToken).ConfigureAwait(false))
+                {
+                    reindexed.Add(documentId);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                LogReembedFailed(_logger, documentId, ex);
+                failed.Add((documentId, ex.Message));
+            }
+        }
+
+        var reports = await ReembedReportsAsync(
+            embedding, new ReindexCorpusMode { IncludeUnstamped = true }, force: true, cancellationToken).ConfigureAwait(false);
+        foreach (var outcome in reports)
+        {
+            if (outcome.Kind == ReindexOutcomeKind.Reindexed)
+            {
+                reindexed.Add(outcome.DocumentId);
+            }
+            else
+            {
+                failed.Add((outcome.DocumentId, outcome.Error ?? "Re-embedding failed."));
+            }
+        }
+
+        return new ReindexResult { Reindexed = reindexed, ReportedStale = [], Failed = failed };
+    }
+
+    private async Task<bool> ReembedDocumentAsync(string documentId, ReindexEmbedding embedding, CancellationToken ct)
+    {
+        using var held = await DocumentLocks.Shared.AcquireAsync(documentId, ct).ConfigureAwait(false);
+        var write = await PrepareDocumentAsync(documentId, embedding, ct).ConfigureAwait(false);
+        if (write is null)
+        {
+            return false;
+        }
+
+        await write.WriteAsync(ct).ConfigureAwait(false);
+        return true;
+    }
+
+    /// <summary>Re-embeds the report set global search reads: the current generation's, or the shared id's.</summary>
+    private async Task<IReadOnlyList<ReindexOutcome>> ReembedReportsAsync(
+        ReindexEmbedding embedding, ReindexCorpusMode mode, bool force, CancellationToken ct)
+    {
+        var state = await _graphStore.GetReportPublicationAsync(ct).ConfigureAwait(false);
+        var generation = state?.Generation ?? 0;
+        if (generation > 0)
+        {
+            return await ReembedSetAsync(
+                ReportPublication.DocumentIdFor(generation), generation, embedding, mode, force, ct).ConfigureAwait(false);
+        }
+
+        // The shared id has no generation to compare against, so the publish path and this one take
+        // the same lock instead (#1189). Like the document lock, it orders writers in one process.
+        using var held = await DocumentLocks.Shared
+            .AcquireAsync(GraphProjectionRebuilder.ReportDocumentId, ct).ConfigureAwait(false);
+        return await ReembedSetAsync(GraphProjectionRebuilder.ReportDocumentId, 0, embedding, mode, force, ct)
+            .ConfigureAwait(false);
+    }
+
+    private async Task<IReadOnlyList<ReindexOutcome>> ReembedSetAsync(
+        string setId, long generation, ReindexEmbedding embedding, ReindexCorpusMode mode, bool force, CancellationToken ct)
+    {
+        try
+        {
+            var chunks = await ReadAsync(Lookup(), setId, ct).ConfigureAwait(false);
+            if (chunks.Count == 0)
+            {
+                return [];
+            }
+
+            if (!force)
+            {
+                var status = await StatusAsync(chunks, embedding, ct).ConfigureAwait(false);
+                if (status == SetStatus.Fresh)
+                {
+                    return [];
+                }
+
+                if (status == SetStatus.Unstamped && (!mode.IncludeUnstamped || mode.ReportOnly))
+                {
+                    return [new ReindexOutcome(setId, ReindexOutcomeKind.Unstamped)];
+                }
+
+                if (mode.ReportOnly)
+                {
+                    return [new ReindexOutcome(setId, ReindexOutcomeKind.ReportedStale)];
+                }
+            }
+
+            var embedded = await EmbedAsync(chunks, embedding, stamp: true, ct).ConfigureAwait(false);
+            if (ReportSetEmbeddedForTesting is { } hook)
+            {
+                await hook(ct).ConfigureAwait(false);
+            }
+
+            await _chunkStore.Store.StoreAsync(embedded, ct).ConfigureAwait(false);
+
+            if (generation > 0 && !await StillCurrentAsync(generation, ct).ConfigureAwait(false))
+            {
+                // A newer generation was committed while this set was re-embedded. Its publisher
+                // deletes this set, and may already have done so before the store above put it back.
+                await _chunkStore.Store.DeleteByDocumentIdAsync(setId, ct).ConfigureAwait(false);
+                return [];
+            }
+
+            return [new ReindexOutcome(setId, ReindexOutcomeKind.Reindexed)];
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            LogReembedFailed(_logger, setId, ex);
+            return [new ReindexOutcome(setId, ReindexOutcomeKind.Failed, ex.Message)];
+        }
+    }
+
+    private async Task<bool> StillCurrentAsync(long generation, CancellationToken ct)
+    {
+        var state = await _graphStore.GetReportPublicationAsync(ct).ConfigureAwait(false);
+        return state is not null && state.Generation == generation;
+    }
+
+    private enum SetStatus
+    {
+        Fresh,
+        Stale,
+        Unstamped,
+    }
+
+    private static async Task<SetStatus> StatusAsync(
+        IReadOnlyList<TextChunk> chunks, ReindexEmbedding embedding, CancellationToken ct)
+    {
+        var status = SetStatus.Fresh;
+        foreach (var chunk in chunks)
+        {
+            if (!GraphEmbeddingStamp.TryRead(chunk, out var modelId, out var dimension))
+            {
+                return SetStatus.Unstamped;
+            }
+
+            if (status == SetStatus.Fresh
+                && (!string.Equals(modelId, embedding.ModelId, StringComparison.Ordinal)
+                    || dimension != await embedding.GetDimensionAsync(ct).ConfigureAwait(false)))
+            {
+                status = SetStatus.Stale;
+            }
+        }
+
+        return status;
+    }
+
+    private IChunkLookup Lookup() =>
+        _chunkStore.Store is IChunkLookup { SupportsChunkLookup: true } lookup
+            ? lookup
+            : throw new InvalidOperationException(
+                $"GraphRAG's chunk store, {_chunkStore.Store.GetType().Name}, does not implement {nameof(IChunkLookup)}, "
+                + "so its entity, relationship and community report chunks cannot be read back and re-embedded. "
+                + $"Use a vector store that implements {nameof(IChunkLookup)} for UseGraphRag(chunks: ...).");
+
+    /// <summary>
+    /// Reads the graph chunks stored under one id, from index -1 down, a page at a time until a page
+    /// comes back short. Graph chunk indices are contiguous by construction.
+    /// </summary>
+    private static async Task<IReadOnlyList<TextChunk>> ReadAsync(IChunkLookup lookup, string id, CancellationToken ct)
+    {
+        var found = new List<TextChunk>();
+        for (var start = 1; ; start += PageSize)
+        {
+            var keys = new ChunkKey[PageSize];
+            for (var i = 0; i < PageSize; i++)
+            {
+                keys[i] = new ChunkKey(id, -(start + i));
+            }
+
+            var page = await lookup.GetChunksAsync(keys, ct).ConfigureAwait(false);
+            foreach (var chunk in page)
+            {
+                if (chunk.ChunkIndex < 0 && chunk.Metadata.ContainsKey("graph_type"))
+                {
+                    found.Add(chunk);
+                }
+            }
+
+            if (page.Count < PageSize)
+            {
+                break;
+            }
+        }
+
+        found.Sort((a, b) => b.ChunkIndex.CompareTo(a.ChunkIndex));
+        return found;
+    }
+
+    private static async Task<List<EmbeddedChunk>> EmbedAsync(
+        IReadOnlyList<TextChunk> chunks, ReindexEmbedding embedding, bool stamp, CancellationToken ct)
+    {
+        var vectors = await embedding.EmbedDocumentsAsync([.. chunks.Select(c => c.Text)], ct).ConfigureAwait(false);
+        var embedded = new List<EmbeddedChunk>(chunks.Count);
+        for (var i = 0; i < chunks.Count; i++)
+        {
+            var chunk = stamp
+                ? chunks[i] with { Metadata = GraphEmbeddingStamp.With(chunks[i].Metadata, embedding.ModelId, vectors[i].Length) }
+                : chunks[i];
+            embedded.Add(new EmbeddedChunk { Chunk = chunk, Embedding = vectors[i] });
+        }
+
+        return embedded;
+    }
+
+    /// <summary>Stores a document's re-embedded graph chunks, after core stored the document.</summary>
+    private sealed class Write(IVectorStore store, IReadOnlyList<EmbeddedChunk> chunks) : IReindexWrite
+    {
+        public Task WriteAsync(CancellationToken cancellationToken = default) =>
+            store.StoreAsync(chunks, cancellationToken);
+    }
+
+    [LoggerMessage(
+        EventName = "graph_reembed_failed",
+        Level = LogLevel.Warning,
+        Message = "Re-embedding GraphRAG's chunks of '{Id}' failed; it keeps its old vectors and the run continues")]
+    private static partial void LogReembedFailed(ILogger logger, string id, Exception exception);
+}

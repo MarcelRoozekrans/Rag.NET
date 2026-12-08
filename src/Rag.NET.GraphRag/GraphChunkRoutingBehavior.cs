@@ -180,6 +180,9 @@ public sealed class GraphChunkRoutingBehavior : IIngestionBehavior
         }
 
         // A detection run's reports are the whole set, under one id, so the previous set goes.
+        // Under the lock GraphChunkReembedder holds while it re-embeds that set (#1189).
+        using var held = await DocumentLocks.Shared
+            .AcquireAsync(GraphProjectionRebuilder.ReportDocumentId, ct).ConfigureAwait(false);
         await chunkStore.Store
             .DeleteByDocumentIdAsync(GraphProjectionRebuilder.ReportDocumentId, ct)
             .ConfigureAwait(false);

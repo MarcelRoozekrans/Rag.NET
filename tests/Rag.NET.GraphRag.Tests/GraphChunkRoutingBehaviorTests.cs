@@ -184,6 +184,32 @@ public sealed class GraphChunkRoutingBehaviorTests
         Assert.Contains("current report", await StoredTextsAsync(inner), StringComparer.Ordinal);
     }
 
+    /// <remarks>
+    /// The shared report set is re-embedded under its document lock by
+    /// <see cref="GraphChunkReembedder"/>; replacing it takes the same lock (#1189).
+    /// </remarks>
+    [Fact]
+    public async Task ReplacingTheSharedReportSetWaitsForItsLock()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var inner = new InMemoryVectorStore();
+        var sut = new GraphChunkRoutingBehavior(new GraphChunkStore(inner));
+        var ctx = CreateContext();
+        ctx.EmbeddedChunks.Add(Report("a report", index: -1));
+
+        Task routed;
+        using (await DocumentLocks.Shared.AcquireAsync(GraphProjectionRebuilder.ReportDocumentId, ct))
+        {
+            routed = sut.HandleAsync(ctx, ct, Next).AsTask();
+            await Task.Delay(100, ct);
+            Assert.False(routed.IsCompleted);
+            Assert.Empty(await StoredTextsAsync(inner));
+        }
+
+        await routed;
+        Assert.Equal(["a report"], await StoredTextsAsync(inner));
+    }
+
     private static ValueTask<IngestionResult> Next(IngestionContext c, CancellationToken ct) =>
         ValueTask.FromResult(new IngestionResult { DocumentId = c.Metadata.DocumentId, ChunksStored = 0 });
 
