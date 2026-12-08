@@ -1,11 +1,25 @@
-**Last updated:** 2026-12-08. **Next:** pick the next item. Release PR #1198, 3.7.0, carries #1195 and
-is the operator's to merge. Open from this work: #1196, dense `QdrantVectorStore` assigns random point
-ids so a re-stored chunk is duplicated, and #1197, the GraphRAG re-index cannot detect lost graph
-chunks of a document whose entities were all merged into another document's; it needs a per-document
-contribution query on `IGraphStore`, a design decision. Other open items: #1128, the Azure AI Search
-simulator stall behind main's red CI on c2c5b415, not re-run pending the operator; #1082, three stale
-`CompatibilitySuppressions` files pack-validate warns about; the feature requests #1103 to #1108; and
-Renovate's #1169, ngitlab v13.
+**Last updated:** 2026-12-08. **Next:** pick the next item with the operator. Release PR #1198,
+3.7.0, carries #1195 and #1200 and is the operator's to merge. Open: #1197, the GraphRAG re-index
+cannot detect lost graph chunks of a document whose entities were all merged into another document's;
+it needs a per-document contribution query on `IGraphStore`, a design decision. #1128, the Azure AI
+Search simulator stall behind main's red CI on c2c5b415, not re-run pending the operator; #1082, three
+stale `CompatibilitySuppressions` files pack-validate warns about; the feature requests #1103 to
+#1108; and Renovate's #1169, ngitlab v13.
+
+**#1200, merged** as b633590c on 2026-12-08, closes #1196. The dense `QdrantVectorStore` derives
+point ids from `(DocumentId, ChunkIndex)` as the sparse store did, so a re-stored chunk replaces its
+point. The operator chose a one-off migration for legacy random-id points: public
+`MigratePointIdsAsync` returns `QdrantPointIdMigrationResult(Moved, DuplicatesRemoved)`, pages 256
+points, writes before it deletes, keeps payload and named vectors, drops a random-id point whose key
+already has its derived point, and leaves points without a chunk key alone. The vector-stores guide
+has a Point ids section. CodeRabbit round 1 found that `DeterministicChunkId` hashed the index with
+the current culture, so a U+2212 minus sign gave negative graph-chunk indices other ids; it now
+formats invariantly. Its second finding, a 4 MB gRPC receive limit on migration pages, did not
+reproduce: a test asserts one 256-point page over 4 MiB arrives whole. Round 2 found that Weaviate
+objects written under a U+2212 culture keep their old ids; the operator chose to document it, in a
+Weaviate Object ids section that says to re-ingest before `ReembedAllAsync` on a shared store. The
+PR used all four rounds and ran past the 60-minute wait with the operator's approval; CodeRabbit
+allowed one review an hour.
 
 **#1195, merged** as 70a523bd on 2026-12-08, closes #1189. `ReindexStaleAsync` gains
 `IReindexParticipant`, resolved by the `IServiceProvider` overload and taken by a new explicit
