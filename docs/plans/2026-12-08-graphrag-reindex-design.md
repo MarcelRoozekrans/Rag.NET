@@ -183,3 +183,41 @@ Each fails on main or does not compile there.
    catch-up in `docs/guide/graphrag.md` and the GraphRAG package README; the feature ledger.
 5. `pack-validate` locally: the new types are additions, so the package validation baselines from
    nuget.org need no new suppression.
+
+## Amendments
+
+Made during the build, 2026-12-08.
+
+1. **Decision 7, the undo condition.** The re-embed of a versioned report set deletes what it
+   stored when the graph store's current generation is no longer the set's, not only when the set
+   is marked retired. A publisher commits the newer generation, deletes the older set, then marks it
+   retired; a re-embed that stores between the delete and the mark would pass a "retired" check and
+   leave the old set stored. Global search pairs report chunks with the current generation only, so
+   a set of an older generation is never read either way. Put to the operator, who chose the
+   current-generation check.
+2. **Which set the corpus pass reads.** "The published generation" is the generation
+   `GetReportPublicationAsync` returns, the one global search pairs chunks with. Generation 0, and a
+   graph store without a version, mean the shared id `graphrag://communities`, re-embedded under its
+   document lock.
+3. **The shared-id lock covers every writer of that id.** Detection's unversioned publish, the
+   empty-graph clear in `DetectNowAsync` and the router's unversioned report branch all take
+   `DocumentLocks.Shared` on `graphrag://communities`.
+4. **`DocumentLocks` and `EmbeddingModelIdentity` move to Abstractions,** still internal and in the
+   same namespace. GraphRAG needs both: the lock for `ReembedAllAsync` and the shared id, the
+   identity for the report stamp. An `InternalsVisibleTo` from core to GraphRAG clashes with
+   GraphRAG's own linked `RagTelemetrySource`, and Abstractions already grants GraphRAG its
+   internals. The test project `Rag.NET.GraphRag.Tests` is added to Abstractions'
+   `InternalsVisibleTo` to hold the lock in a test.
+5. **Names, final.** `IReindexParticipant`, `IReindexWrite`, `ReindexEmbedding` with `ModelId`,
+   `GetDimensionAsync` and `EmbedDocumentsAsync`, `ReindexCorpusMode` with `ReportOnly` and
+   `IncludeUnstamped`, `ReindexOutcome` with a `ReindexOutcomeKind` enum, and the public
+   `GraphChunkReembedder`, which is the participant and carries `ReembedAllAsync`. Its constructor
+   is internal; `UseGraphRag` registers one instance as itself and as the participant. The new
+   explicit overload takes `participants` after `embeddingPurpose`.
+6. **A corpus pass that throws** is listed in `Failed` under the participant's type name and
+   logged, and the other participants still run. `GraphChunkReembedder` reports its own failures as
+   outcomes, so this covers a participant that does not.
+7. **`ReembedAllAsync`** lists a document in `Reindexed` only when it holds graph chunks, and
+   embeds in `IngestionOptions.EmbedBatchSize` batches, taken as an optional argument.
+8. **The report stamp's dimension** is stored as a string, as the generation key is, so every
+   store round-trips it unchanged.
