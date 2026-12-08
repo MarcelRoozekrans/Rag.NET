@@ -364,7 +364,7 @@ registers `GraphChunkReembedder` as an `IReindexParticipant`.
 The chunks are read back by key, so the graph chunk store must implement `IChunkLookup` and be able
 to read back every chunk it holds: its `SupportsLookupOfEveryChunk` must be true, as it is for every
 bundled vector store. Each write deletes the document's or the set's id first, so a store that does
-not replace a chunk stored again under its key, such as dense Qdrant, keeps one copy; a lookup that
+not replace a chunk stored again under its key keeps one copy; a lookup that
 missed some chunks would let the delete lose them. The exception is `ReembedAllAsync` on a graph
 chunk store shared with the documents, described below. With a store that cannot read back every chunk,
 such as a federation with a member that cannot, each stale document fails and its graph chunks are
@@ -389,8 +389,9 @@ and the published report set, whatever their stamps say. A document counts when 
 it on an entity or relationship, as its source or through one of the chunk ids a merged entity
 keeps, mind-map nodes included. It does not change
 document stamps and calls no LLM. When the graph chunk store is the document store, a document's
-graph chunks are stored again without a delete, which would remove the document's own chunks; on
-dense Qdrant the old graph vectors then stay beside the new ones. See [Embedding versioning & re-indexing](ingestion.md#embedding-versioning--re-indexing).
+graph chunks are stored again without a delete, which would remove the document's own chunks; on a
+Qdrant collection written by an earlier version, run
+[`MigratePointIdsAsync`](vector-stores.md#point-ids) first, or the old graph vectors stay beside the new ones; on Weaviate, see [Object ids](vector-stores.md#object-ids). See [Embedding versioning & re-indexing](ingestion.md#embedding-versioning--re-indexing).
 
 ### Graph Store
 

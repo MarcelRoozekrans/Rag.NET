@@ -64,7 +64,7 @@ public class QdrantVectorStore
 
         foreach (var chunk in chunks)
         {
-            var pointId = CreatePointId((string)chunk.Chunk.DocumentId, chunk.Chunk.ChunkIndex);
+            var pointId = DeterministicPointId((string)chunk.Chunk.DocumentId, chunk.Chunk.ChunkIndex);
 
             points.Add(new PointStruct
             {
@@ -192,10 +192,168 @@ public class QdrantVectorStore
     }
 
     /// <summary>
-    /// Point id for one chunk. Random by default; <see cref="QdrantSparseVectorStore"/>
-    /// overrides with deterministic ids so sparse vectors can address the same points.
+    /// Deterministic point id per <c>(DocumentId, ChunkIndex)</c>, so a chunk stored again replaces
+    /// its point instead of adding a second one (#1196), and the sparse store's vector updates
+    /// address the point the dense upsert wrote. Delegates to the shared
+    /// <see cref="DeterministicChunkId"/> derivation, also used by the Weaviate store; see its
+    /// PERSISTENT STORAGE CONTRACT. The pinned-value unit test lives in this store's suite.
+    /// Earlier versions stored random ids; <see cref="MigratePointIdsAsync"/> moves those points.
     /// </summary>
-    private protected virtual Guid CreatePointId(string documentId, int chunkIndex) => Guid.NewGuid();
+    internal static Guid DeterministicPointId(string documentId, int chunkIndex) =>
+        DeterministicChunkId.Derive(documentId, chunkIndex);
+
+    /// <summary>Points read per scroll page by <see cref="MigratePointIdsAsync"/>.</summary>
+    private const uint MigrationPageSize = 256;
+
+    /// <summary>
+    /// Moves every point stored under a random id to the id derived from its
+    /// <c>(document_id, chunk_index)</c>. Run it once on a collection written by an earlier version,
+    /// which gave every point a random id, before anything stores chunks again without deleting
+    /// their document first, such as <c>GraphChunkReembedder.ReembedAllAsync</c> on a graph chunk
+    /// store shared with the documents. Without it, such a write leaves the old point beside the new.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Each moved point keeps its payload and vectors, named sparse vectors included. When the
+    /// derived point already exists, the random-id point is deleted instead: the derived one was
+    /// stored after the upgrade and is the newer copy. When an earlier version stored a chunk twice,
+    /// one copy is moved and the other deleted; Qdrant records no write time, so which copy survives
+    /// is not defined. A point without a string <c>document_id</c> and an integer
+    /// <c>chunk_index</c> in its payload was not written by this store and is left alone.
+    /// </para>
+    /// <para>
+    /// A page is written before its old points are deleted, so an interrupted run leaves at most a
+    /// duplicate, and running it again finishes the work. A second run finds nothing to move. Run it
+    /// while nothing writes to the collection: a chunk stored between the read of a page and its
+    /// write can be overwritten by the copy being moved. Like <see cref="DeleteByDocumentIdAsync"/>
+    /// it does not create a missing collection.
+    /// </para>
+    /// </remarks>
+    /// <param name="cancellationToken">Cancels the migration between requests.</param>
+    /// <returns>How many points were moved and how many duplicates were deleted.</returns>
+    public async Task<QdrantPointIdMigrationResult> MigratePointIdsAsync(CancellationToken cancellationToken = default)
+    {
+        using var activity = RagTelemetrySource.ActivitySource.StartActivity("ragnet.vectorstore.migrate_point_ids");
+        activity?.SetTag("vector.store", GetType().Name);
+        activity?.SetTag("vectorstore.collection", CollectionName);
+
+        if (!await Client.CollectionExistsAsync(CollectionName, cancellationToken).ConfigureAwait(false))
+            return new QdrantPointIdMigrationResult(0, 0);
+
+        long moved = 0;
+        long removed = 0;
+        PointId? offset = null;
+
+        do
+        {
+            var page = await Client.ScrollAsync(
+                CollectionName,
+                limit: MigrationPageSize,
+                offset: offset,
+                payloadSelector: true,
+                vectorsSelector: true,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+
+            var (pageMoved, pageRemoved) = await MigratePageAsync(page.Result, cancellationToken).ConfigureAwait(false);
+            moved += pageMoved;
+            removed += pageRemoved;
+            offset = page.NextPageOffset;
+        }
+        while (offset is not null);
+
+        activity?.SetTag("vectorstore.migration.moved", moved);
+        activity?.SetTag("vectorstore.migration.duplicates_removed", removed);
+        return new QdrantPointIdMigrationResult(moved, removed);
+    }
+
+    /// <summary>
+    /// Moves one page's random-id points: writes each chunk key's derived point unless it exists,
+    /// then deletes the random-id points. Returns how many were moved and how many only deleted.
+    /// </summary>
+    private async Task<(long Moved, long Removed)> MigratePageAsync(
+        IReadOnlyList<RetrievedPoint> page, CancellationToken cancellationToken)
+    {
+        var candidates = new List<(RetrievedPoint Point, Guid Derived)>();
+        foreach (var point in page)
+        {
+            if (DerivedIdOf(point) is { } derived
+                && !(point.Id.HasUuid && Guid.TryParse(point.Id.Uuid, out var id) && id == derived))
+            {
+                candidates.Add((point, derived));
+            }
+        }
+
+        if (candidates.Count == 0)
+            return (0, 0);
+
+        var existing = await Client.RetrieveAsync(
+            CollectionName,
+            [.. candidates.Select(c => c.Derived).Distinct()],
+            withPayload: false,
+            withVectors: false,
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+
+        var taken = existing.Select(point => Guid.Parse(point.Id.Uuid)).ToHashSet();
+        var moves = new List<PointStruct>();
+        foreach (var (point, derived) in candidates)
+        {
+            if (taken.Add(derived))
+                moves.Add(new PointStruct { Id = derived, Payload = { point.Payload }, Vectors = ToVectors(point) });
+        }
+
+        if (moves.Count > 0)
+            await Client.UpsertAsync(CollectionName, moves, wait: true, cancellationToken: cancellationToken).ConfigureAwait(false);
+
+        await Client.DeleteAsync(
+            CollectionName,
+            [.. candidates.Select(c => c.Point.Id)],
+            wait: true,
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+
+        return (moves.Count, candidates.Count - moves.Count);
+    }
+
+    /// <summary>The derived id of a point this store wrote, or null when its payload holds no chunk key.</summary>
+    private static Guid? DerivedIdOf(RetrievedPoint point)
+    {
+        if (!point.Payload.TryGetValue("document_id", out var documentId)
+            || documentId.KindCase != Value.KindOneofCase.StringValue
+            || !point.Payload.TryGetValue("chunk_index", out var chunkIndex)
+            || chunkIndex.KindCase != Value.KindOneofCase.IntegerValue
+            || chunkIndex.IntegerValue is < int.MinValue or > int.MaxValue)
+        {
+            return null;
+        }
+
+        return DeterministicPointId(documentId.StringValue, (int)chunkIndex.IntegerValue);
+    }
+
+    /// <summary>A read point's vectors as an upsert's input, named vectors included.</summary>
+    internal Vectors ToVectors(RetrievedPoint point)
+    {
+        var output = point.Vectors;
+        switch (output?.VectorsOptionsCase)
+        {
+            case VectorsOutput.VectorsOptionsOneofCase.Vector:
+                return new Vectors { Vector = ToVector(output.Vector) };
+            case VectorsOutput.VectorsOptionsOneofCase.Vectors:
+                var named = new NamedVectors();
+                foreach (var (name, vector) in output.Vectors.Vectors)
+                    named.Vectors.Add(name, ToVector(vector));
+                return new Vectors { Vectors_ = named };
+            default:
+                throw new InvalidOperationException(
+                    $"Qdrant point {point.Id} in collection '{CollectionName}' was read without vectors, so it cannot be moved.");
+        }
+    }
+
+    /// <summary>One read vector as an upsert's input, keeping its kind.</summary>
+    internal static Vector ToVector(VectorOutput output) => output.VectorCase switch
+    {
+        VectorOutput.VectorOneofCase.Sparse => new Vector { Sparse = output.Sparse },
+        VectorOutput.VectorOneofCase.MultiDense => new Vector { MultiDense = output.MultiDense },
+        _ => new Vector { Dense = output.GetDenseVector() },
+    };
 
     /// <summary>
     /// Creates a collection. Dense-only by default; <see cref="QdrantSparseVectorStore"/>
@@ -230,12 +388,11 @@ public class QdrantVectorStore
     /// </summary>
     /// <remarks>
     /// <para>
-    /// <b>This cannot be a point-id fetch, which is the difference from every SQL backend.</b>
-    /// <see cref="CreatePointId"/> returns <see cref="Guid.NewGuid"/>, so a point's id carries no
-    /// relationship to its <c>(document_id, chunk_index)</c> — Qdrant is told the identity only as
-    /// payload. The lookup is therefore a filter over that payload, and the id is never consulted.
-    /// A subclass overriding <see cref="CreatePointId"/> to something derived does not change this:
-    /// the payload is written either way, so this keeps working for both.
+    /// <b>This is a payload filter, not a point-id fetch.</b> Points are stored under
+    /// <see cref="DeterministicPointId"/>, but a collection written by an earlier version holds points with
+    /// random ids until <see cref="MigratePointIdsAsync"/> moves them. The payload carries
+    /// <c>(document_id, chunk_index)</c> on every point either way, so the lookup filters on it and
+    /// never consults the id.
     /// </para>
     /// <para>
     /// <b>The pairs are matched as pairs.</b> Each key becomes a nested <c>must</c> of

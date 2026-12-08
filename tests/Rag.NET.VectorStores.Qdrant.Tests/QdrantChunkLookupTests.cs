@@ -14,9 +14,9 @@ namespace Rag.NET.Qdrant.Tests;
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>Qdrant cannot answer this by point id, unlike every SQL backend.</b>
-/// <c>CreatePointId</c> returns <see cref="Guid.NewGuid"/>, so a point's id carries no relationship
-/// to its <c>(document_id, chunk_index)</c> — the identity exists only as payload. The lookup is a
+/// <b>Qdrant answers this with a payload filter, not a point-id fetch.</b> Point ids are derived
+/// from <c>(document_id, chunk_index)</c>, but a collection written by an earlier version holds
+/// random ids until migrated, and the payload carries the identity either way. The lookup is a
 /// filter, and these tests are against the container because whether a nested <c>should</c> of
 /// <c>must</c> pairs actually matches pairs, and whether a negative integer round-trips through a
 /// payload match, are facts about Qdrant rather than about this code.

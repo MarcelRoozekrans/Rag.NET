@@ -11,7 +11,7 @@ namespace Rag.NET.Pinecone.Tests;
 /// <para>
 /// <b>Pinecone can answer by id, because this store derives one.</b> <c>RecordId</c> composes
 /// <c>documentId + ":" + chunkIndex</c>, so the lookup is a <c>Fetch</c> — no query vector, no
-/// filter. Same shape as Redis, and the opposite of Qdrant, whose ids are random GUIDs.
+/// filter. Same shape as Redis; Qdrant filters on payload instead.
 /// </para>
 /// <para>
 /// <b>One index for the whole class, deleted in teardown.</b> Pinecone Local allocates one

@@ -531,8 +531,9 @@ public class PineconeVectorStore
     /// <para>
     /// <b>Pinecone can answer by id, because this store derives one.</b> <see cref="RecordId"/>
     /// composes <c>documentId + ":" + chunkIndex</c>, so the key is reconstructible and the lookup
-    /// is a <c>Fetch</c> — no query vector, no filter. That is the same shape Redis has and the
-    /// opposite of Qdrant, whose ids are random GUIDs.
+    /// is a <c>Fetch</c> — no query vector, no filter. That is the same shape Redis has. Qdrant
+    /// derives its ids too, but filters on payload because collections from earlier versions hold
+    /// random ids until migrated.
     /// </para>
     /// <para>
     /// <b>Ids are constructed here, never parsed.</b> <see cref="BuildChunk"/> deliberately refuses

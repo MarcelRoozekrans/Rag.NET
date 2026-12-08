@@ -37,7 +37,8 @@ namespace Rag.NET.GraphRag;
 /// at contiguous indices from -1 down, entities first, then relationships; detection stores a report
 /// set the same way under its set's id. The store therefore has to implement
 /// <see cref="IChunkLookup"/>, as every bundled store does. A store need not replace a chunk
-/// stored again under its key: dense Qdrant gives every write a new point id. So a write deletes
+/// stored again under its key, as a Qdrant collection written by an earlier version did not, so
+/// a write deletes
 /// first, by the document's or the report set's id, then stores the chunks with their stored text
 /// and metadata. When the graph chunk store is the document store, the re-index's own delete has
 /// already removed a document's graph chunks, and deleting again would remove its new chunks.
@@ -163,7 +164,8 @@ public sealed partial class GraphChunkReembedder : IReindexParticipant
     /// and the run continues. Document stamps are not changed. When the graph chunk store is the
     /// document store, a document's graph chunks are stored again without a delete, which would also
     /// remove the document's own chunks; on a store that does not replace a chunk by its key, such as
-    /// dense Qdrant, the old vectors then stay beside the new ones.
+    /// a Qdrant collection with points from an earlier version until <c>MigratePointIdsAsync</c>
+    /// moves them, the old vectors then stay beside the new ones.
     /// </remarks>
     /// <param name="ingestionOptions">Sets the embedding batch size, if any.</param>
     /// <param name="cancellationToken">Cancels the run.</param>
