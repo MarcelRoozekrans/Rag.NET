@@ -161,6 +161,20 @@ public class ConfigureResilienceTests
 
         public bool SupportsDeleteFromChunkIndex { get; init; } = true;
 
+        public int RangeDeleteAttempts { get; private set; }
+
+        public (int From, int To)? LastRange { get; private set; }
+
+        public bool SupportsDeleteChunkIndexRange { get; init; } = true;
+
+        public Task DeleteByDocumentIdAsync(
+            string documentId, int fromChunkIndex, int toChunkIndex, CancellationToken cancellationToken = default)
+        {
+            RangeDeleteAttempts++;
+            LastRange = (fromChunkIndex, toChunkIndex);
+            return RangeDeleteAttempts <= failures ? throw failure() : Task.CompletedTask;
+        }
+
         public Task DeleteByDocumentIdAsync(string documentId, int fromChunkIndex, CancellationToken cancellationToken = default)
         {
             TailDeleteAttempts++;
@@ -481,6 +495,28 @@ public class ConfigureResilienceTests
         Assert.Equal(3, inner.TailDeleteAttempts);
         Assert.Equal(4, inner.LastFromChunkIndex);
         Assert.Equal(0, inner.DeleteAttempts);
+    }
+
+    [Fact]
+    public async Task VectorStore_DeleteChunkIndexRange_TransientFailure_IsRetried()
+    {
+        var inner = new CountingVectorStore(2, Transient);
+
+        await ResilientStoreOver(inner).DeleteByDocumentIdAsync("doc1", -5, -3, TestContext.Current.CancellationToken);
+
+        Assert.Equal(3, inner.RangeDeleteAttempts);
+        Assert.Equal((-5, -3), inner.LastRange);
+        Assert.Equal(0, inner.DeleteAttempts);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void VectorStore_SupportsDeleteChunkIndexRange_IsTheInnerStoresAnswer(bool innerSupports)
+    {
+        var inner = new CountingVectorStore(0, Transient) { SupportsDeleteChunkIndexRange = innerSupports };
+
+        Assert.Equal(innerSupports, ((IVectorStore)ResilientStoreOver(inner)).SupportsDeleteChunkIndexRange);
     }
 
     [Theory]

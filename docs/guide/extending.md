@@ -153,19 +153,26 @@ public interface IVectorStore
 
     Task DeleteByDocumentIdAsync(string documentId, CancellationToken cancellationToken = default);
 
-    // Optional. The defaults are false and NotSupportedException; every shipped store overrides both.
+    // Optional. The defaults are false and NotSupportedException; every shipped store overrides all four.
     bool SupportsDeleteFromChunkIndex => false;
 
     Task DeleteByDocumentIdAsync(
         string documentId, int fromChunkIndex, CancellationToken cancellationToken = default) =>
         throw new NotSupportedException();
+
+    bool SupportsDeleteChunkIndexRange => false;
+
+    Task DeleteByDocumentIdAsync(
+        string documentId, int fromChunkIndex, int toChunkIndex, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException();
 }
 ```
 
-`SupportsDeleteFromChunkIndex` and the second `DeleteByDocumentIdAsync` overload are optional.
-Implement them when your backend can delete a document's chunks at or above a chunk index: the
-corpus RAPTOR tree is then replaced by writing first and trimming after, so it is never absent
-from search. See [Vector stores](vector-stores.md#replacing-a-document-without-a-gap).
+The two capability flags and the two extra `DeleteByDocumentIdAsync` overloads are optional.
+Implement the range pair when your backend can delete a document's chunks between two chunk indices:
+a document replaced wholesale, such as the corpus RAPTOR tree or a document's graph chunks, is then
+written first and trimmed after, so it is never absent from search. The tail pair alone serves only
+the corpus tree. See [Vector stores](vector-stores.md#replacing-a-document-without-a-gap).
 
 `SearchOptions`:
 

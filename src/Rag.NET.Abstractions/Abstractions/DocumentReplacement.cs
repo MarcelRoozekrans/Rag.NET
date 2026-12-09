@@ -22,27 +22,33 @@ internal static class DocumentReplacement
     /// </summary>
     /// <remarks>
     /// <para>
-    /// <b>Write, then trim,</b> when every replaced document is the corpus RAPTOR tree, the store
-    /// reports <see cref="IVectorStore.SupportsDeleteFromChunkIndex"/> and is not
-    /// <see cref="ISparseSearchable"/>, and the new chunks hold exactly the indices <c>0..n-1</c>. The upsert on <c>(DocumentId, ChunkIndex)</c>
-    /// replaces each of those, and the trim removes <c>n</c> and above, which only a longer previous
-    /// version holds. A failed write deletes nothing; a failed trim leaves a stale tail, not a gap.
+    /// <b>Write, then trim both sides,</b> when the store reports
+    /// <see cref="IVectorStore.SupportsDeleteChunkIndexRange"/> and is not
+    /// <see cref="ISparseSearchable"/>, and each replaced document's new chunks hold a contiguous
+    /// run of indices <c>lo..hi</c>: <c>0..n-1</c> for document chunks and the corpus RAPTOR tree,
+    /// <c>-n..-1</c> for graph chunks (#1213). The upsert on <c>(DocumentId, ChunkIndex)</c>
+    /// replaces each of those, and the trims remove every index below <c>lo</c> and above
+    /// <c>hi</c>, which only a previous version holds. A replaced document with no new chunks is
+    /// deleted after the write. A failed write deletes nothing; a failed trim leaves stale
+    /// chunks, not a gap.
     /// </para>
     /// <para>
-    /// <b>Why only the corpus tree.</b> The trim does not reach negative indices, so a previous
-    /// version that held one would keep it. The library numbers the corpus tree from 0, every
-    /// version of it; a document a custom behaviour adds to the purge ids carries no such promise,
-    /// and graph chunks are negative (#1213).
+    /// <b>Write, then trim the tail,</b> on a store that reports only
+    /// <see cref="IVectorStore.SupportsDeleteFromChunkIndex"/>, when every replaced document is the
+    /// corpus RAPTOR tree and its new chunks hold exactly <c>0..n-1</c>. The tail trim does not
+    /// reach negative indices, so a previous version that held one would keep it. The library
+    /// numbers the corpus tree from 0, every version of it; a document a custom behaviour adds to
+    /// the purge ids carries no such promise (#1211).
     /// </para>
     /// <para>
     /// <b>Why not on a sparse-capable store.</b> A dense write does not replace a chunk's sparse
     /// vector on every store: PgVector leaves the column alone by design, and the in-memory store
-    /// keeps sparse entries apart. Writing first would leave the previous tree's sparse vectors on
-    /// the rewritten indices, where deleting first removed them.
+    /// keeps sparse entries apart. Writing first would leave the previous version's sparse vectors
+    /// on the rewritten indices, where deleting first removed them (#1215).
     /// </para>
     /// <para>
     /// <b>Otherwise delete, then write.</b> A gap or a duplicate index would let a previous chunk
-    /// survive below the bound, and a store without the overload has no other way to remove the
+    /// survive inside the run, and a store without either overload has no other way to remove the
     /// surplus. The documents not being replaced are written before anything is deleted, so a store
     /// that does not initialise on delete is initialised by then.
     /// </para>
@@ -63,19 +69,30 @@ internal static class DocumentReplacement
             return;
         }
 
-        if (store.SupportsDeleteFromChunkIndex
-            && store is not ISparseSearchable
-            && replacedDocumentIds.All(id => string.Equals(id, RaptorCorpusTreeId, StringComparison.Ordinal))
-            && TryCountContiguous(chunks, replacedDocumentIds, out var counts))
+        if (store is not ISparseSearchable && TryFindRuns(chunks, replacedDocumentIds, out var runs))
         {
-            await store.StoreAsync(chunks, cancellationToken).ConfigureAwait(false);
-            foreach (var documentId in replacedDocumentIds)
+            if (store.SupportsDeleteChunkIndexRange)
             {
-                await store.DeleteByDocumentIdAsync(
-                    documentId, counts.GetValueOrDefault(documentId), cancellationToken).ConfigureAwait(false);
+                await store.StoreAsync(chunks, cancellationToken).ConfigureAwait(false);
+                foreach (var documentId in replacedDocumentIds)
+                    await TrimAroundAsync(store, documentId, runs, cancellationToken).ConfigureAwait(false);
+
+                return;
             }
 
-            return;
+            if (store.SupportsDeleteFromChunkIndex
+                && replacedDocumentIds.All(id => string.Equals(id, RaptorCorpusTreeId, StringComparison.Ordinal))
+                && runs.Values.All(run => run.Lowest == 0))
+            {
+                await store.StoreAsync(chunks, cancellationToken).ConfigureAwait(false);
+                foreach (var documentId in replacedDocumentIds)
+                {
+                    var from = runs.TryGetValue(documentId, out var run) ? run.Highest + 1 : 0;
+                    await store.DeleteByDocumentIdAsync(documentId, from, cancellationToken).ConfigureAwait(false);
+                }
+
+                return;
+            }
         }
 
         var own = new List<EmbeddedChunk>(chunks.Count);
@@ -96,17 +113,41 @@ internal static class DocumentReplacement
     }
 
     /// <summary>
-    /// Counts each replaced document's chunks, and reports whether every count <c>n</c> covers
-    /// exactly the indices <c>0..n-1</c>.
+    /// Removes the document's chunks outside its new run, or all of them when it has no new chunks.
     /// </summary>
-    private static bool TryCountContiguous(
+    private static async Task TrimAroundAsync(
+        IVectorStore store, string documentId, Dictionary<string, Run> runs, CancellationToken cancellationToken)
+    {
+        if (!runs.TryGetValue(documentId, out var run))
+        {
+            await store.DeleteByDocumentIdAsync(documentId, cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        if (run.Lowest > int.MinValue)
+        {
+            await store.DeleteByDocumentIdAsync(documentId, int.MinValue, run.Lowest - 1, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        if (run.Highest < int.MaxValue)
+        {
+            await store.DeleteByDocumentIdAsync(documentId, run.Highest + 1, int.MaxValue, cancellationToken)
+                .ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Finds each replaced document's lowest and highest new index, and reports whether every one
+    /// of them holds each index between the two exactly once.
+    /// </summary>
+    private static bool TryFindRuns(
         IReadOnlyList<EmbeddedChunk> chunks,
         ICollection<string> replacedDocumentIds,
-        out Dictionary<string, int> counts)
+        out Dictionary<string, Run> runs)
     {
-        counts = new Dictionary<string, int>(StringComparer.Ordinal);
+        runs = new Dictionary<string, Run>(StringComparer.Ordinal);
         var seen = new HashSet<ChunkKey>();
-        var highest = new Dictionary<string, int>(StringComparer.Ordinal);
         for (var i = 0; i < chunks.Count; i++)
         {
             var chunk = chunks[i].Chunk;
@@ -114,22 +155,26 @@ internal static class DocumentReplacement
             if (!replacedDocumentIds.Contains(documentId))
                 continue;
 
-            if (chunk.ChunkIndex < 0 || !seen.Add(new ChunkKey(documentId, chunk.ChunkIndex)))
+            if (!seen.Add(new ChunkKey(documentId, chunk.ChunkIndex)))
                 return false;
 
-            ref var count = ref CollectionsMarshal.GetValueRefOrAddDefault(counts, documentId, out _);
-            count++;
-            ref var max = ref CollectionsMarshal.GetValueRefOrAddDefault(highest, documentId, out _);
-            max = Math.Max(max, chunk.ChunkIndex);
+            ref var run = ref CollectionsMarshal.GetValueRefOrAddDefault(runs, documentId, out var exists);
+            run = exists
+                ? new Run(Math.Min(run.Lowest, chunk.ChunkIndex), Math.Max(run.Highest, chunk.ChunkIndex), run.Count + 1)
+                : new Run(chunk.ChunkIndex, chunk.ChunkIndex, 1);
         }
 
-        // Distinct and non-negative, so n indices are 0..n-1 exactly when the largest is n-1.
-        foreach (var (documentId, count) in counts)
+        // Distinct, so n indices fill lo..hi exactly when hi - lo + 1 is n.
+        foreach (var run in runs.Values)
         {
-            if (highest[documentId] != count - 1)
+            if ((long)run.Highest - run.Lowest + 1 != run.Count)
                 return false;
         }
 
         return true;
     }
+
+    /// <summary>A replaced document's new indices: the lowest, the highest and how many.</summary>
+    [StructLayout(LayoutKind.Auto)]
+    private readonly record struct Run(int Lowest, int Highest, int Count);
 }

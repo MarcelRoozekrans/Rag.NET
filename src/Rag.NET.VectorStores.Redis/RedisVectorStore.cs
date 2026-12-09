@@ -721,7 +721,7 @@ public sealed class RedisVectorStore
         string documentId, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(documentId);
-        return DeleteAsync(documentId, fromChunkIndex: null, cancellationToken);
+        return DeleteAsync(documentId, bound: string.Empty, cancellationToken);
     }
 
     /// <inheritdoc />
@@ -732,10 +732,32 @@ public sealed class RedisVectorStore
         string documentId, int fromChunkIndex, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(documentId);
-        return DeleteAsync(documentId, fromChunkIndex, cancellationToken);
+        return DeleteAsync(
+            documentId,
+            string.Create(CultureInfo.InvariantCulture, $" @{ChunkIndexField}:[{fromChunkIndex} +inf]"),
+            cancellationToken);
     }
 
-    private async Task DeleteAsync(string documentId, int? fromChunkIndex, CancellationToken cancellationToken)
+    /// <inheritdoc />
+    public bool SupportsDeleteChunkIndexRange => true;
+
+    /// <inheritdoc />
+    public Task DeleteByDocumentIdAsync(
+        string documentId, int fromChunkIndex, int toChunkIndex, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(documentId);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(fromChunkIndex, toChunkIndex);
+        return DeleteAsync(
+            documentId,
+            string.Create(CultureInfo.InvariantCulture, $" @{ChunkIndexField}:[{fromChunkIndex} {toChunkIndex}]"),
+            cancellationToken);
+    }
+
+    /// <summary>Deletes the document's chunks that also match <paramref name="bound"/>.</summary>
+    /// <param name="documentId">The document.</param>
+    /// <param name="bound">A chunk-index clause, with a leading space, or empty for every chunk.</param>
+    /// <param name="cancellationToken">Cancels the delete.</param>
+    private async Task DeleteAsync(string documentId, string bound, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         // Deliberately no first-use initialisation here: a delete has nothing to delete from a
@@ -746,9 +768,6 @@ public sealed class RedisVectorStore
         // keys: KEYS blocks the server, and SCAN over a shared Redis walks keys this store did not
         // write. A page at a time: deleting a key drops it from the index, so each search returns
         // the next page from the start, until none is left.
-        var bound = fromChunkIndex is { } from
-            ? string.Create(CultureInfo.InvariantCulture, $" @{ChunkIndexField}:[{from} +inf]")
-            : string.Empty;
         var query = new Query($"@{DocumentIdField}:{{{EscapeTag(documentId)}}}{bound}")
             .ReturnFields(DocumentIdField)
             .Dialect(2);

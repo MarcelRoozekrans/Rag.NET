@@ -33,6 +33,8 @@ classDiagram
         +DeleteByDocumentIdAsync(documentId)
         +SupportsDeleteFromChunkIndex
         +DeleteByDocumentIdAsync(documentId, fromChunkIndex)
+        +SupportsDeleteChunkIndexRange
+        +DeleteByDocumentIdAsync(documentId, fromChunkIndex, toChunkIndex)
     }
     class IHybridSearchable {
         +HybridSearchAsync(textQuery, queryEmbedding, options)
@@ -106,11 +108,17 @@ public interface IVectorStore
 
     Task DeleteByDocumentIdAsync(string documentId, CancellationToken cancellationToken = default);
 
-    // Optional. The defaults are false and NotSupportedException; every shipped store overrides both.
+    // Optional. The defaults are false and NotSupportedException; every shipped store overrides all four.
     bool SupportsDeleteFromChunkIndex => false;
 
     Task DeleteByDocumentIdAsync(
         string documentId, int fromChunkIndex, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException();
+
+    bool SupportsDeleteChunkIndexRange => false;
+
+    Task DeleteByDocumentIdAsync(
+        string documentId, int fromChunkIndex, int toChunkIndex, CancellationToken cancellationToken = default) =>
         throw new NotSupportedException();
 }
 ```
@@ -203,13 +211,23 @@ reports `SupportsDeleteFromChunkIndex` as `true`; the resilience and federation 
 both to the store they wrap. An `IVectorStore` written outside this library keeps the defaults,
 `false` and `NotSupportedException`, and callers fall back to deleting first.
 
-The library uses it for the corpus RAPTOR tree, which is rebuilt wholesale under
-`raptor://corpus-tree` and numbered from 0: both the ingest path and `RaptorTreeRebuilder` write the
-new tree first and trim the surplus after, when the store supports it. On a store that also
-implements `ISparseSearchable` they still delete first: a dense write does not replace a sparse
-vector on every store, so writing first would leave the previous tree's sparse vectors behind.
+Graph chunks are numbered down from -1, so a shorter version of them leaves its surplus below the
+new run, where the tail delete does not reach. `DeleteByDocumentIdAsync(documentId, fromChunkIndex,
+toChunkIndex)` takes both bounds, inclusive, and is reported by `SupportsDeleteChunkIndexRange`. With
+it, a replaced document's new chunks only have to hold a contiguous run, `0..n-1` or `-n..-1`: they
+are written first, and everything below and above the run is trimmed after. Every store in this
+library implements it too, and the decorators forward it.
 
-Azure AI Search and Qdrant also remove, in the same call, the document's records still stored under
+The library replaces documents this way wherever it replaces one wholesale: the corpus RAPTOR tree,
+in the ingest path and in `RaptorTreeRebuilder`; any other id a behaviour adds to
+`IngestionContext.AdditionalAppendOnlyPurgeIds`; and GraphRAG's graph chunks and community report
+sets, on ingest and on re-index. On a store with only the tail delete, only the corpus tree is
+replaced write-first, because the library numbers it from 0 in every version. A new run with a gap
+or a duplicate index falls back to deleting first. So does a store that also implements
+`ISparseSearchable`: a dense write does not replace a sparse vector on every store, so writing first
+would leave the previous version's sparse vectors behind.
+
+Azure AI Search and Qdrant also remove, in either trim, the document's records still stored under
 a random key from an earlier version, at any index. A write never replaces those, so they would
 otherwise survive beside the new chunks.
 

@@ -164,18 +164,44 @@ public sealed class ChromaVectorStore
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(documentId);
-        var where = new Dictionary<string, object?>(StringComparer.Ordinal)
+        return DeleteAsync(documentId, RangeWhere(documentId, fromChunkIndex, toChunkIndex: null), cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public bool SupportsDeleteChunkIndexRange => true;
+
+    /// <inheritdoc />
+    public Task DeleteByDocumentIdAsync(
+        string documentId,
+        int fromChunkIndex,
+        int toChunkIndex,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(documentId);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(fromChunkIndex, toChunkIndex);
+        return DeleteAsync(documentId, RangeWhere(documentId, fromChunkIndex, toChunkIndex), cancellationToken);
+    }
+
+    /// <summary>The document's chunks from one index, and up to another when given.</summary>
+    private static Dictionary<string, object?> RangeWhere(string documentId, int fromChunkIndex, int? toChunkIndex)
+    {
+        var clauses = new List<object>
         {
-            ["$and"] = new object[]
+            new Dictionary<string, object?>(StringComparer.Ordinal) { ["document_id"] = EqualityClause(documentId) },
+            new Dictionary<string, object?>(StringComparer.Ordinal)
             {
-                new Dictionary<string, object?>(StringComparer.Ordinal) { ["document_id"] = EqualityClause(documentId) },
-                new Dictionary<string, object?>(StringComparer.Ordinal)
-                {
-                    ["chunk_index"] = new Dictionary<string, object?>(StringComparer.Ordinal) { ["$gte"] = fromChunkIndex },
-                },
+                ["chunk_index"] = new Dictionary<string, object?>(StringComparer.Ordinal) { ["$gte"] = fromChunkIndex },
             },
         };
-        return DeleteAsync(documentId, where, cancellationToken);
+        if (toChunkIndex is { } to)
+        {
+            clauses.Add(new Dictionary<string, object?>(StringComparer.Ordinal)
+            {
+                ["chunk_index"] = new Dictionary<string, object?>(StringComparer.Ordinal) { ["$lte"] = to },
+            });
+        }
+
+        return new Dictionary<string, object?>(StringComparer.Ordinal) { ["$and"] = clauses.ToArray() };
     }
 
     private async Task DeleteAsync(

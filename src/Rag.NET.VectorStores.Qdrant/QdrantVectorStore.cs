@@ -138,6 +138,27 @@ public class QdrantVectorStore
         return DeleteTailAsync(documentId, filter, cancellationToken);
     }
 
+    /// <inheritdoc />
+    public bool SupportsDeleteChunkIndexRange => true;
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// The document's points still under a random id go too, at any index, as the tail delete
+    /// removes them.
+    /// </remarks>
+    public Task DeleteByDocumentIdAsync(
+        string documentId,
+        int fromChunkIndex,
+        int toChunkIndex,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(fromChunkIndex, toChunkIndex);
+        var filter = new Filter();
+        filter.Must.Add(MatchKeyword("document_id", documentId));
+        filter.Must.Add(Range("chunk_index", new global::Qdrant.Client.Grpc.Range { Gte = fromChunkIndex, Lte = toChunkIndex }));
+        return DeleteTailAsync(documentId, filter, cancellationToken);
+    }
+
     /// <summary>
     /// Deletes the tail, then the document's points still under a random id from before
     /// <see cref="MigratePointIdsAsync"/>. A write never replaces those, so after the document is

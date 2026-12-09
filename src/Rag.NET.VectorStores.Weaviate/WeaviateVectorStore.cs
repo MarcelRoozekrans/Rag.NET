@@ -206,6 +206,31 @@ public sealed class WeaviateVectorStore
         return DeleteAsync(documentId, where, cancellationToken);
     }
 
+    /// <inheritdoc />
+    public bool SupportsDeleteChunkIndexRange => true;
+
+    /// <inheritdoc />
+    public Task DeleteByDocumentIdAsync(
+        string documentId,
+        int fromChunkIndex,
+        int toChunkIndex,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(documentId);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(fromChunkIndex, toChunkIndex);
+        var where = new WeaviateWhereFilter
+        {
+            Operator = "And",
+            Operands =
+            [
+                DocumentFilter(documentId),
+                new WeaviateWhereFilter { Path = ["chunk_index"], Operator = "GreaterThanEqual", ValueInt = fromChunkIndex },
+                new WeaviateWhereFilter { Path = ["chunk_index"], Operator = "LessThanEqual", ValueInt = toChunkIndex },
+            ],
+        };
+        return DeleteAsync(documentId, where, cancellationToken);
+    }
+
     private static WeaviateWhereFilter DocumentFilter(string documentId) =>
         new() { Path = ["document_id"], Operator = "Equal", ValueText = documentId };
 

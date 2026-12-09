@@ -124,4 +124,53 @@ public interface IVectorStore
         CancellationToken cancellationToken = default) =>
         throw new NotSupportedException(
             $"{GetType().Name} cannot delete from a chunk index; check {nameof(SupportsDeleteFromChunkIndex)} first.");
+
+    /// <summary>
+    /// Whether <see cref="DeleteByDocumentIdAsync(string, int, int, CancellationToken)"/> is
+    /// implemented by this instance.
+    /// </summary>
+    /// <remarks>
+    /// <see langword="false"/> by default, so an <see cref="IVectorStore"/> written before the
+    /// member existed keeps compiling and is never asked for it. A store that implements the
+    /// overload returns <see langword="true"/>; a decorator forwards its inner store's answer.
+    /// </remarks>
+    bool SupportsDeleteChunkIndexRange => false;
+
+    /// <summary>
+    /// Removes the given document's chunks whose <c>ChunkIndex</c> lies between
+    /// <paramref name="fromChunkIndex"/> and <paramref name="toChunkIndex"/>, both included, and
+    /// keeps the others. A no-op, not an error, when there are none, and when the store has not
+    /// been initialised yet.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>Why it exists.</b> <see cref="DeleteByDocumentIdAsync(string, int, CancellationToken)"/>
+    /// trims above a new version, which serves chunks numbered from 0. Graph chunks are numbered
+    /// down from -1, so a new version of them is written first and the surplus a longer previous
+    /// version left below it is trimmed after; this takes either bound (#1213).
+    /// </para>
+    /// <para>
+    /// A store that can hold a chunk under a superseded key, such as a random one from an earlier
+    /// version, may remove those records too, at any index, as the tail delete does.
+    /// </para>
+    /// <para>
+    /// The default throws <see cref="NotSupportedException"/>. Check
+    /// <see cref="SupportsDeleteChunkIndexRange"/> first.
+    /// </para>
+    /// </remarks>
+    /// <param name="documentId">The document whose chunks are removed.</param>
+    /// <param name="fromChunkIndex">The lowest chunk index removed.</param>
+    /// <param name="toChunkIndex">The highest chunk index removed.</param>
+    /// <param name="cancellationToken">Cancels the delete.</param>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="fromChunkIndex"/> is greater than <paramref name="toChunkIndex"/>.
+    /// </exception>
+    /// <exception cref="NotSupportedException">The store does not implement the overload.</exception>
+    Task DeleteByDocumentIdAsync(
+        string documentId,
+        int fromChunkIndex,
+        int toChunkIndex,
+        CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException(
+            $"{GetType().Name} cannot delete a range of chunk indices; check {nameof(SupportsDeleteChunkIndexRange)} first.");
 }

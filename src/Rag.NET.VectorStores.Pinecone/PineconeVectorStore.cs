@@ -222,7 +222,7 @@ public class PineconeVectorStore
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(documentId);
-        return DeleteAsync(documentId, fromChunkIndex: int.MinValue, cancellationToken);
+        return DeleteAsync(documentId, int.MinValue, int.MaxValue, cancellationToken);
     }
 
     /// <inheritdoc />
@@ -239,10 +239,29 @@ public class PineconeVectorStore
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(documentId);
-        return DeleteAsync(documentId, fromChunkIndex, cancellationToken);
+        return DeleteAsync(documentId, fromChunkIndex, int.MaxValue, cancellationToken);
     }
 
-    private async Task DeleteAsync(string documentId, int fromChunkIndex, CancellationToken cancellationToken)
+    /// <inheritdoc />
+    public bool SupportsDeleteChunkIndexRange => true;
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// The document's ids are listed by prefix, as the whole-document delete does, and the chunk
+    /// index is read from each id.
+    /// </remarks>
+    public Task DeleteByDocumentIdAsync(
+        string documentId,
+        int fromChunkIndex,
+        int toChunkIndex,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(documentId);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(fromChunkIndex, toChunkIndex);
+        return DeleteAsync(documentId, fromChunkIndex, toChunkIndex, cancellationToken);
+    }
+
+    private async Task DeleteAsync(string documentId, int fromChunkIndex, int toChunkIndex, CancellationToken cancellationToken)
     {
         // Deliberately no first-use initialisation here: a delete has nothing to delete from a
         // collection that does not exist, and provisioning one to satisfy it would be pure waste —
@@ -264,8 +283,13 @@ public class PineconeVectorStore
         }
 
         var ids = await ListChunkIdsAsync(index, documentId, cancellationToken).ConfigureAwait(false);
-        if (fromChunkIndex > int.MinValue)
-            ids.RemoveAll(id => ChunkIndexOf(id, documentId) < fromChunkIndex);
+        // An id whose index does not fit an int is above every bound but int.MaxValue's, so only a
+        // range open to the top deletes it.
+        if (fromChunkIndex > int.MinValue || toChunkIndex < int.MaxValue)
+        {
+            ids.RemoveAll(id => ChunkIndexOf(id, documentId) is var index
+                && (index < fromChunkIndex || (toChunkIndex < int.MaxValue && index > toChunkIndex)));
+        }
 
         for (var offset = 0; offset < ids.Count; offset += DeleteBatchSize)
         {

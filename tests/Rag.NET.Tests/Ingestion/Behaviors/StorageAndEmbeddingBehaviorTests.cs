@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using NSubstitute;
@@ -280,8 +281,9 @@ public class StorageAndEmbeddingBehaviorTests
     }
 
     /// <summary>
-    /// Only the corpus tree is known to number every version from 0. Any other id could have held
-    /// negative indices the trim does not reach, so it keeps delete-then-write.
+    /// On a store that can only trim the tail, only the corpus tree is known to number every
+    /// version from 0. Any other id could have held negative indices the tail trim does not reach,
+    /// so it keeps delete-then-write.
     /// </summary>
     [Fact]
     public async Task Storage_DeletesFirst_ForAReplacedDocumentOtherThanTheCorpusTree()
@@ -296,6 +298,109 @@ public class StorageAndEmbeddingBehaviorTests
         _ = await sut.HandleAsync(ctx, TestContext.Current.CancellationToken, NeverCalledNext);
 
         Assert.Equal(["store doc-1#0", "delete custom://set", "store custom://set#0"], calls);
+    }
+
+    private static IVectorStore RecordingRangeDeleteStore(List<string> calls)
+    {
+        var vectorStore = RecordingTailDeleteStore(calls);
+        vectorStore.SupportsDeleteChunkIndexRange.Returns(true);
+        vectorStore.DeleteByDocumentIdAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                calls.Add(string.Create(
+                    CultureInfo.InvariantCulture, $"delete {call.ArgAt<string>(0)} {Bound(call.ArgAt<int>(1))}..{Bound(call.ArgAt<int>(2))}"));
+                return Task.CompletedTask;
+            });
+        return vectorStore;
+
+        static string Bound(int index) => index switch
+        {
+            int.MinValue => "min",
+            int.MaxValue => "max",
+            _ => index.ToString(CultureInfo.InvariantCulture),
+        };
+    }
+
+    /// <summary>
+    /// A store that can delete a range of chunk indices gets any replaced document written first
+    /// and everything outside its new run trimmed after, on both sides, so a previous version's
+    /// negative indices go too and the corpus tree is no special case (#1213).
+    /// </summary>
+    [Theory]
+    [InlineData("raptor://corpus-tree")]
+    [InlineData("custom://set")]
+    public async Task Storage_WritesAReplacedDocumentFirst_ThenTrimsBothSides_OnARangeStore(string id)
+    {
+        var calls = new List<string>();
+        var sut = new StorageBehavior { VectorStore = RecordingRangeDeleteStore(calls), Bm25Index = Substitute.For<IBm25Index>() };
+        var ctx = MakeContext();
+        ctx.AdditionalAppendOnlyPurgeIds.Add(id);
+        ctx.EmbeddedChunks.Add(Embedded("doc-1", 0));
+        ctx.EmbeddedChunks.Add(Embedded(id, 1));
+        ctx.EmbeddedChunks.Add(Embedded(id, 0));
+
+        _ = await sut.HandleAsync(ctx, TestContext.Current.CancellationToken, NeverCalledNext);
+
+        Assert.Equal([$"store doc-1#0,{id}#1,{id}#0", $"delete {id} min..-1", $"delete {id} 2..max"], calls);
+    }
+
+    /// <summary>Graph chunks run down from -1, and the run is trimmed below and above the same way.</summary>
+    [Fact]
+    public async Task Storage_TrimsAroundANegativeRun_OnARangeStore()
+    {
+        var calls = new List<string>();
+        var sut = new StorageBehavior { VectorStore = RecordingRangeDeleteStore(calls), Bm25Index = Substitute.For<IBm25Index>() };
+        var ctx = MakeContext();
+        ctx.AdditionalAppendOnlyPurgeIds.Add("custom://set");
+        ctx.EmbeddedChunks.Add(Embedded("doc-1", 0));
+        ctx.EmbeddedChunks.Add(Embedded("custom://set", -1));
+        ctx.EmbeddedChunks.Add(Embedded("custom://set", -2));
+
+        _ = await sut.HandleAsync(ctx, TestContext.Current.CancellationToken, NeverCalledNext);
+
+        Assert.Equal(
+            ["store doc-1#0,custom://set#-1,custom://set#-2", "delete custom://set min..-3", "delete custom://set 0..max"],
+            calls);
+    }
+
+    /// <summary>A replaced document with nothing to write this time is deleted whole, after the write.</summary>
+    [Fact]
+    public async Task Storage_DeletesAReplacedDocumentWithNoNewChunks_AfterTheWrite_OnARangeStore()
+    {
+        var calls = new List<string>();
+        var sut = new StorageBehavior { VectorStore = RecordingRangeDeleteStore(calls), Bm25Index = Substitute.For<IBm25Index>() };
+        var ctx = MakeContext();
+        ctx.AdditionalAppendOnlyPurgeIds.Add("custom://set");
+        ctx.EmbeddedChunks.Add(Embedded("doc-1", 0));
+
+        _ = await sut.HandleAsync(ctx, TestContext.Current.CancellationToken, NeverCalledNext);
+
+        Assert.Equal(["store doc-1#0", "delete custom://set"], calls);
+    }
+
+    /// <summary>A gap or a duplicate inside the run falls back to delete-then-write on a range store too.</summary>
+    [Theory]
+    [InlineData(new[] { -1, -3 })]
+    [InlineData(new[] { 0, 0 })]
+    public async Task Storage_FallsBackToDeleteThenWrite_OnARangeStore_WhenTheRunHasAGap(int[] indices)
+    {
+        var calls = new List<string>();
+        var sut = new StorageBehavior { VectorStore = RecordingRangeDeleteStore(calls), Bm25Index = Substitute.For<IBm25Index>() };
+        var ctx = MakeContext();
+        ctx.AdditionalAppendOnlyPurgeIds.Add("custom://set");
+        ctx.EmbeddedChunks.Add(Embedded("doc-1", 0));
+        foreach (var index in indices)
+            ctx.EmbeddedChunks.Add(Embedded("custom://set", index));
+
+        _ = await sut.HandleAsync(ctx, TestContext.Current.CancellationToken, NeverCalledNext);
+
+        Assert.Equal(
+            [
+                "store doc-1#0",
+                "delete custom://set",
+                "store " + string.Join(",", indices.Select(i => string.Create(CultureInfo.InvariantCulture, $"custom://set#{i}"))),
+            ],
+            calls);
     }
 
     /// <summary>
