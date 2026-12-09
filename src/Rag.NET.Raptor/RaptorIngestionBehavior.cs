@@ -97,10 +97,7 @@ public sealed partial class RaptorIngestionBehavior(
             return await next(ctx, ct).ConfigureAwait(false);
 
         if (options.TreeScope == RaptorTreeScope.Corpus)
-        {
-            await BuildCorpusScopeAsync(ctx, ct).ConfigureAwait(false);
-            return await next(ctx, ct).ConfigureAwait(false);
-        }
+            return await HandleCorpusScopeAsync(ctx, ct, next).ConfigureAwait(false);
 
         if (ctx.EmbeddedChunks.Count < options.MinChunksForRaptor)
             return await next(ctx, ct).ConfigureAwait(false);
@@ -337,14 +334,18 @@ public sealed partial class RaptorIngestionBehavior(
     /// Extracted from <c>HandleAsync</c> rather than inlined, so the two scopes read as the two
     /// separate paths they are.
     /// </remarks>
-    private async Task BuildCorpusScopeAsync(IngestionContext ctx, CancellationToken ct)
+    /// <returns>
+    /// The build claim when a build completed, for <see cref="HandleCorpusScopeAsync"/> to hand
+    /// back if storage then fails; <see langword="null"/> when no claim is held.
+    /// </returns>
+    private async Task<BuildClaim?> BuildCorpusScopeAsync(IngestionContext ctx, CancellationToken ct)
     {
 
             await PersistLeavesAsync(ctx, ct).ConfigureAwait(false);
 
             var leafCount = await leafStore!.CountAsync(ct).ConfigureAwait(false);
             if (!TryClaimBuild(leafCount, out var previousBaseline))
-                return;
+                return null;
 
             var built = false;
             try
@@ -366,7 +367,7 @@ public sealed partial class RaptorIngestionBehavior(
                     // Skipped: the document is stored without a tree, the standing tree stays, and
                     // the finally below hands the claim back so the next ingest retries.
                     if (corpusSummaryCount is null)
-                        return;
+                        return null;
 
                     // The tree just appended to ctx.EmbeddedChunks belongs to the corpus id, not to
                     // the article being ingested, so StorageBehavior would never purge the PREVIOUS
@@ -381,12 +382,40 @@ public sealed partial class RaptorIngestionBehavior(
                 }
 
                 built = true;
+                return new BuildClaim(leafCount, previousBaseline);
             }
             finally
             {
                 if (!built)
                     ReleaseBuildClaim(leafCount, previousBaseline);
             }
+    }
+
+    /// <summary>
+    /// The corpus-scope path, with the build claim handed back when the rest of the pipeline fails.
+    /// </summary>
+    /// <remarks>
+    /// The tree is not stored until <c>StorageBehavior</c> runs, and storage replaces the standing
+    /// tree. A failure there loses the tree although the build succeeded, so the claim is kept only
+    /// once the pipeline has completed; otherwise the next ingest builds it again (#1103).
+    /// </remarks>
+    private async ValueTask<IngestionResult> HandleCorpusScopeAsync(
+        IngestionContext ctx, CancellationToken ct,
+        Func<IngestionContext, CancellationToken, ValueTask<IngestionResult>> next)
+    {
+        var claim = await BuildCorpusScopeAsync(ctx, ct).ConfigureAwait(false);
+        var stored = false;
+        try
+        {
+            var result = await next(ctx, ct).ConfigureAwait(false);
+            stored = true;
+            return result;
+        }
+        finally
+        {
+            if (!stored && claim is { } held)
+                ReleaseBuildClaim(held.LeafCount, held.PreviousBaseline);
+        }
     }
 
     /// <summary>Maps stored leaves back to the embedded-chunk shape clustering runs on.</summary>
@@ -430,6 +459,12 @@ public sealed partial class RaptorIngestionBehavior(
                 "RaptorOptions.TreeScope is Corpus but no IRaptorLeafStore is registered. " +
                 "Register one with UseRaptor(..., leafStorePath: \"...\"), or set TreeScope to PerDocument.");
         }
+
+        // Replaces the document's previous leaves, also when this version has none: a shorter
+        // version would otherwise leave its predecessor's tail to be clustered into the next tree
+        // under no document id (#338). Done here, by the writer, because StorageBehavior runs
+        // after this and used to clear the leaf store there, deleting what was just written (#1103).
+        await leafStore.RemoveDocumentAsync(ctx.Metadata.DocumentId.Value, ct).ConfigureAwait(false);
 
         if (ctx.EmbeddedChunks.Count == 0)
             return;
@@ -766,4 +801,8 @@ public sealed partial class RaptorIngestionBehavior(
     }
 
     private readonly record struct ClusterGroup(int ClusterId, List<EmbeddedChunk> Chunks);
+
+    /// <summary>A build claim from <see cref="TryClaimBuild"/> that a completed build kept.</summary>
+    [StructLayout(LayoutKind.Auto)]
+    private readonly record struct BuildClaim(int LeafCount, int PreviousBaseline);
 }

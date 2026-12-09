@@ -484,11 +484,18 @@ before a fix can still carry the consequences.
 ### Deletion reaches the leaves (#338, fixed)
 
 **Resolved in Phase 6.2.14.** `IRaptorLeafStore` extends `IDocumentScopedStore`
-(`Rag.NET.Abstractions`), and both `PipelineIngestor.DeleteAsync` and
-`StorageBehavior` clear every registered document-scoped store — so deleting a document removes its
-leaves, and re-ingesting a shorter one strands none. The purge on re-ingest is unconditional rather
-than gated on `Overwrite`, which places leaves alongside the BM25 index rather than alongside the
-vector store's deliberately-stranded tail.
+(`Rag.NET.Abstractions`), and `PipelineIngestor.DeleteAsync` clears every registered
+document-scoped store, so deleting a document removes its leaves. Re-ingesting a shorter version
+strands none either: `RaptorIngestionBehavior` removes the document's previous leaves before it
+adds the new ones, unconditionally rather than gated on `Overwrite`.
+
+**Until #1103, corpus scope did not accumulate a corpus through the full pipeline.** The 6.2.14 fix
+put the re-ingest purge in `StorageBehavior`, which runs after RAPTOR has persisted the ingesting
+document's leaves, so it deleted them again on every ingest. Each corpus build saw only the
+document being ingested, and the leaf store ended every ingest holding nothing for that document.
+Calling `RaptorIngestionBehavior` directly, as the unit tests did, never ran `StorageBehavior`, and
+`RaptorPipelineLeafTests` now ingests through the whole pipeline. A leaf store used before the fix
+holds no leaves from those ingests, so re-ingest the corpus to populate it.
 
 **One thing the fix cannot do: clean up retroactively.** Summaries already written under
 `raptor://corpus-tree` from documents deleted *before* this landed carry no document id, so nothing

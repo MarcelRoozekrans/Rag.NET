@@ -214,6 +214,30 @@ public class RaptorModelFailureTests
     }
 
     /// <summary>
+    /// A built tree is stored by a later stage, which replaces the standing tree. When that stage
+    /// fails the tree is lost, so the next ingest builds it again.
+    /// </summary>
+    [Fact]
+    public async Task StorageFailureAfterABuild_IsRetriedByTheNextIngest()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var leafStore = new SqliteRaptorLeafStore(":memory:");
+        _helpers.SetupChatClient("a summary");
+        _helpers.SetupEmbedder(8);
+        var options = new RaptorOptions { TreeScope = RaptorTreeScope.Corpus, CorpusGrowthThreshold = 0.5 };
+        var sut = Create(options, leafStore);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(async () => await sut.HandleAsync(
+            _helpers.CreateContext(chunkCount: 6, documentId: "doc-0"), ct,
+            static (_, _) => throw new InvalidOperationException("the vector store is down")));
+
+        var next = _helpers.CreateContext(chunkCount: 1, documentId: "doc-1");
+        await sut.HandleAsync(next, ct, Terminal);
+
+        Assert.Contains(next.EmbeddedChunks, c => c.Chunk.Metadata.ContainsKey("raptor_level"));
+    }
+
+    /// <summary>
     /// An explicit rebuild propagates a model failure whatever <see cref="RaptorOptions.OnModelFailure"/>
     /// says, and moves the debounce baseline only once it has built a tree.
     /// </summary>

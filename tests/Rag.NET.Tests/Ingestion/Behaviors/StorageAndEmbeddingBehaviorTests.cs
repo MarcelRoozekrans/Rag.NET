@@ -130,7 +130,7 @@ public class StorageAndEmbeddingBehaviorTests
     /// The vector store is purged for these ids too, before the new chunks are stored (#1103). It
     /// upserts on <c>(DocumentId, ChunkIndex)</c>, so it never doubled, but a rebuilt tree with
     /// fewer summaries than the last one left the surplus searchable. The ingesting document's own
-    /// id is still not deleted from the vector store: see <c>RemovePreviousAppendOnlyEntriesAsync</c>.
+    /// id is still not deleted from the vector store: see <c>StorageBehavior.StoreVectorsAsync</c>.
     /// </para>
     /// </remarks>
     [Fact]
@@ -144,7 +144,11 @@ public class StorageAndEmbeddingBehaviorTests
         vectorStore.DeleteByDocumentIdAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
             .Returns(call => { calls.Add($"delete {call.ArgAt<string>(0)}"); return Task.CompletedTask; });
         vectorStore.StoreAsync(Arg.Any<IReadOnlyList<EmbeddedChunk>>(), Arg.Any<CancellationToken>())
-            .Returns(_ => { calls.Add("store"); return Task.CompletedTask; });
+            .Returns(call =>
+            {
+                calls.Add("store " + string.Join(",", call.ArgAt<IReadOnlyList<EmbeddedChunk>>(0).Select(c => c.Chunk.DocumentId.Value)));
+                return Task.CompletedTask;
+            });
 
         var sut = new StorageBehavior
         {
@@ -160,6 +164,11 @@ public class StorageAndEmbeddingBehaviorTests
             Chunk = new TextChunk { Text = "hello", DocumentId = new DocumentId("doc-1"), ChunkIndex = 0 },
             Embedding = new float[] { 0.5f },
         });
+        ctx.EmbeddedChunks.Add(new EmbeddedChunk
+        {
+            Chunk = new TextChunk { Text = "summary", DocumentId = new DocumentId("raptor://corpus-tree"), ChunkIndex = 0 },
+            Embedding = new float[] { 0.5f },
+        });
 
         _ = await sut.HandleAsync(ctx, ct, NeverCalledNext);
 
@@ -170,9 +179,10 @@ public class StorageAndEmbeddingBehaviorTests
         bm25.Received(1).Remove(ctx.Metadata.DocumentId);
         await vectorStore.DidNotReceive().DeleteByDocumentIdAsync("doc-1", Arg.Any<CancellationToken>());
 
-        // The extra id is deleted from the vector store before the new chunks are written, or the
+        // The ingesting document is written first, which initialises a store that does not
+        // initialise on delete. The extra id is deleted before its own chunks are written, or the
         // delete would take the rebuilt tree with it.
-        Assert.Equal(["delete raptor://corpus-tree", "store"], calls);
+        Assert.Equal(["store doc-1", "delete raptor://corpus-tree", "store raptor://corpus-tree"], calls);
     }
 
     [Fact]

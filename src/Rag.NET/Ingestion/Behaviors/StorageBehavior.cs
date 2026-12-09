@@ -25,7 +25,16 @@ public sealed class StorageBehavior : IIngestionBehavior
     [Inject(Required = false)] public EmbeddingPurposeOptions? EmbeddingPurposeOptions { get; set; }
     [Inject(Required = false)] public ILogger<StorageBehavior>? Logger { get; set; }
 
-    /// <summary>Document-scoped stores in packages this assembly cannot name — see #338.</summary>
+    /// <summary>No longer read: a store written during ingestion replaces its own entries (#1103).</summary>
+    /// <remarks>
+    /// This behaviour used to remove the document from every document-scoped store after storing,
+    /// which deleted the RAPTOR leaves an earlier behaviour had just written for that very ingest,
+    /// so a corpus-scope leaf store never held more than the document being ingested. Kept so
+    /// existing code that sets it still compiles, to be removed in the next major;
+    /// <c>OverwriteBehavior</c> and
+    /// <c>PipelineIngestor.DeleteAsync</c> still clear these stores.
+    /// </remarks>
+    [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
     [Inject] public IEnumerable<IDocumentScopedStore> DocumentScopedStores { get; set; } = [];
 
     /// <summary>One-time flag for the identity-unresolvable warning (0 = not yet logged).</summary>
@@ -40,14 +49,7 @@ public sealed class StorageBehavior : IIngestionBehavior
         activity?.SetTag("chunk.count", ctx.EmbeddedChunks.Count);
         activity?.SetTag("vector.store", VectorStore.GetType().Name);
 
-        // A document whose chunks this ingest replaces wholesale, such as the corpus RAPTOR tree,
-        // is deleted before the write: the store upserts on (documentId, chunkIndex), so a rebuilt
-        // tree with fewer summaries than the last left the surplus searchable (#1103). Before the
-        // write, because after it the delete would take the new chunks with it.
-        foreach (var documentId in ctx.AdditionalAppendOnlyPurgeIds)
-            await VectorStore.DeleteByDocumentIdAsync(documentId, ct).ConfigureAwait(false);
-
-        await VectorStore.StoreAsync(ctx.EmbeddedChunks, ct).ConfigureAwait(false);
+        await StoreVectorsAsync(ctx, ct).ConfigureAwait(false);
         await StoreSparseVectorsAsync(ctx, ct).ConfigureAwait(false);
 
         RagTelemetry.ChunksStored.Add(ctx.EmbeddedChunks.Count);
@@ -61,8 +63,8 @@ public sealed class StorageBehavior : IIngestionBehavior
             Message = $"Stored {ctx.EmbeddedChunks.Count} chunks",
         });
 
-        // Storing is a replace, not an append — see RemovePreviousAppendOnlyEntriesAsync.
-        await RemovePreviousAppendOnlyEntriesAsync(ctx, ct).ConfigureAwait(false);
+        // Storing is a replace, not an append — see RemovePreviousAppendOnlyEntries.
+        RemovePreviousAppendOnlyEntries(ctx);
 
         foreach (ref readonly var ec in CollectionsMarshal.AsSpan(ctx.EmbeddedChunks))
             Bm25Index.Add(ec.Chunk);
@@ -118,12 +120,12 @@ public sealed class StorageBehavior : IIngestionBehavior
     /// version's tail chunks stranded — a recorded limitation, because making delete-before-insert
     /// unconditional would change what <c>Overwrite</c> means for every existing caller. The ids in
     /// <see cref="IngestionContext.AdditionalAppendOnlyPurgeIds"/> are different: a behaviour adds
-    /// one only when it replaces that document wholesale, so <see cref="HandleAsync"/> deletes them
-    /// from the vector store before its write.
+    /// one only when it replaces that document wholesale, so <see cref="StoreVectorsAsync"/> deletes
+    /// them from the vector store before writing their chunks.
     /// See <c>docs/plans/2026-07-27-service-bus-ingestion-design.md</c> §1.
     /// </para>
     /// </summary>
-    private async Task RemovePreviousAppendOnlyEntriesAsync(IngestionContext ctx, CancellationToken ct)
+    private void RemovePreviousAppendOnlyEntries(IngestionContext ctx)
     {
         Bm25Index.Remove(ctx.Metadata.DocumentId);
         DataManager?.Remove(ctx.Metadata.DocumentId);
@@ -131,23 +133,58 @@ public sealed class StorageBehavior : IIngestionBehavior
         // One ingest can carry chunks belonging to another document -- the corpus RAPTOR tree is
         // appended to whichever article triggered the rebuild, under raptor://corpus-tree. Purging
         // only Metadata.DocumentId left those postings to accumulate on every rebuild, without
-        // bound, which is exactly what this method exists to prevent (#336). HandleAsync deletes
-        // the same ids from the vector store before its write (#1103).
+        // bound, which is exactly what this method exists to prevent (#336). StoreVectorsAsync
+        // deletes the same ids from the vector store (#1103).
         foreach (var documentId in ctx.AdditionalAppendOnlyPurgeIds)
         {
             Bm25Index.Remove(documentId);
             DataManager?.Remove(documentId);
         }
 
-        // Document-scoped stores belong to THIS group rather than to the stranded one above, and
-        // the reason is the same one that puts BM25 here: they are append-only per
-        // (documentId, chunkIndex), so a shorter replacement leaves the previous version's tail
-        // behind for good. For RAPTOR leaves that tail is then read back on the next corpus build
-        // and stored as a summary under raptor://corpus-tree carrying NO document id -- so unlike
-        // a stranded vector chunk it cannot be attributed, cannot be deleted, and is searchable.
-        // #338; #336 is the same accumulation reaching BM25 from the other direction.
-        foreach (var store in DocumentScopedStores)
-            await store.RemoveDocumentAsync(ctx.Metadata.DocumentId, ct).ConfigureAwait(false);
+        // Document-scoped stores are not cleared here (#1103). Their writers run before this
+        // behaviour, so clearing them here deleted the entries this very ingest had just written:
+        // the RAPTOR leaf store never held more than the document being ingested. A writer
+        // replaces its own entries instead; see IDocumentScopedStore.
+    }
+
+    /// <summary>
+    /// Writes the dense vectors, replacing every document in
+    /// <see cref="IngestionContext.AdditionalAppendOnlyPurgeIds"/> wholesale.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The vector store upserts on <c>(documentId, chunkIndex)</c>, so a rebuilt corpus RAPTOR tree
+    /// with fewer summaries than the last left the surplus searchable (#1103). Such a document is
+    /// deleted before its chunks are written; after, the delete would take the new chunks with it.
+    /// </para>
+    /// <para>
+    /// <b>The ingesting document's own chunks are written first.</b> Several stores do not
+    /// initialise on delete, and PgVector's delete fails against a table that does not exist yet,
+    /// so deleting first would fail the very first corpus build on a fresh store. The write
+    /// initialises the store before anything is deleted from it.
+    /// </para>
+    /// </remarks>
+    private async Task StoreVectorsAsync(IngestionContext ctx, CancellationToken ct)
+    {
+        if (ctx.AdditionalAppendOnlyPurgeIds.Count == 0)
+        {
+            await VectorStore.StoreAsync(ctx.EmbeddedChunks, ct).ConfigureAwait(false);
+            return;
+        }
+
+        var own = new List<EmbeddedChunk>(ctx.EmbeddedChunks.Count);
+        var replaced = new List<EmbeddedChunk>();
+        foreach (ref readonly var chunk in CollectionsMarshal.AsSpan(ctx.EmbeddedChunks))
+        {
+            (ctx.AdditionalAppendOnlyPurgeIds.Contains(chunk.Chunk.DocumentId.Value) ? replaced : own).Add(chunk);
+        }
+
+        await VectorStore.StoreAsync(own, ct).ConfigureAwait(false);
+
+        foreach (var documentId in ctx.AdditionalAppendOnlyPurgeIds)
+            await VectorStore.DeleteByDocumentIdAsync(documentId, ct).ConfigureAwait(false);
+
+        await VectorStore.StoreAsync(replaced, ct).ConfigureAwait(false);
     }
 
     /// <summary>
