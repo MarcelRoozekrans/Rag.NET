@@ -217,11 +217,33 @@ public class PineconeVectorStore
     /// answer "Serverless and Starter indexes do not support deleting with metadata
     /// filtering" (verified empirically 2026-07-26).
     /// </summary>
-    public async Task DeleteByDocumentIdAsync(
+    public Task DeleteByDocumentIdAsync(
         string documentId,
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(documentId);
+        return DeleteAsync(documentId, fromChunkIndex: int.MinValue, cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public bool SupportsDeleteFromChunkIndex => true;
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// The document's ids are listed by prefix, as the whole-document delete does, and the chunk
+    /// index is read from each id.
+    /// </remarks>
+    public Task DeleteByDocumentIdAsync(
+        string documentId,
+        int fromChunkIndex,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(documentId);
+        return DeleteAsync(documentId, fromChunkIndex, cancellationToken);
+    }
+
+    private async Task DeleteAsync(string documentId, int fromChunkIndex, CancellationToken cancellationToken)
+    {
         // Deliberately no first-use initialisation here: a delete has nothing to delete from a
         // collection that does not exist, and provisioning one to satisfy it would be pure waste —
         // on pgvector an inline HNSW build under a write-blocking lock, triggered by a delete (#353).
@@ -230,8 +252,21 @@ public class PineconeVectorStore
         activity?.SetTag("vector.store", GetType().Name);
         activity?.SetTag("vectorstore.collection", IndexName);
 
-        var index = await GetIndexAsync(cancellationToken).ConfigureAwait(false);
+        IndexClient index;
+        try
+        {
+            index = await GetIndexAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (InvalidOperationException exception) when (exception.InnerException is NotFoundError)
+        {
+            // No index yet: nothing has been stored, so there is nothing to delete (#1210).
+            return;
+        }
+
         var ids = await ListChunkIdsAsync(index, documentId, cancellationToken).ConfigureAwait(false);
+        if (fromChunkIndex > int.MinValue)
+            ids.RemoveAll(id => ChunkIndexOf(id, documentId) < fromChunkIndex);
+
         for (var offset = 0; offset < ids.Count; offset += DeleteBatchSize)
         {
             var count = Math.Min(DeleteBatchSize, ids.Count - offset);
@@ -240,6 +275,17 @@ public class PineconeVectorStore
                 cancellationToken: cancellationToken).ConfigureAwait(false);
         }
     }
+
+    /// <summary>The chunk index in an id that <see cref="ListChunkIdsAsync"/> returned for the document.</summary>
+    /// <remarks>
+    /// Every such id is the document id, a colon, an optional minus sign and ASCII digits. One too
+    /// long for a <see cref="long"/> is treated as above any bound, so it is deleted.
+    /// </remarks>
+    private static long ChunkIndexOf(string id, string documentId) =>
+        long.TryParse(id.AsSpan(documentId.Length + 1), System.Globalization.NumberStyles.AllowLeadingSign,
+            System.Globalization.CultureInfo.InvariantCulture, out var index)
+            ? index
+            : long.MaxValue;
 
     /// <summary>
     /// Creates a serverless index (cloud/region from <see cref="PineconeOptions"/>;
@@ -716,10 +762,14 @@ public class PineconeVectorStore
     /// </summary>
     private static bool IsChunkOfDocument(string candidateId, string prefix)
     {
-        if (candidateId.Length <= prefix.Length)
+        // A negative chunk index is written with its minus sign, so one may follow the prefix.
+        var digits = candidateId.Length > prefix.Length && candidateId[prefix.Length] == '-'
+            ? prefix.Length + 1
+            : prefix.Length;
+        if (candidateId.Length <= digits)
             return false;
 
-        for (var i = prefix.Length; i < candidateId.Length; i++)
+        for (var i = digits; i < candidateId.Length; i++)
         {
             if (!char.IsAsciiDigit(candidateId[i]))
                 return false;

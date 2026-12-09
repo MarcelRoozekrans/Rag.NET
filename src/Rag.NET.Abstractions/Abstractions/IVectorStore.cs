@@ -69,9 +69,59 @@ public interface IVectorStore
 
     /// <summary>
     /// Removes every chunk belonging to the given document. A no-op, not an error, when the
-    /// document has no chunks in the store.
+    /// document has no chunks in the store, and when the store has not been initialised yet.
     /// </summary>
     Task DeleteByDocumentIdAsync(
         string documentId,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Whether <see cref="DeleteByDocumentIdAsync(string, int, CancellationToken)"/> is
+    /// implemented by this instance.
+    /// </summary>
+    /// <remarks>
+    /// <see langword="false"/> by default, so an <see cref="IVectorStore"/> written before the
+    /// member existed keeps compiling and is never asked for it. A store that implements the
+    /// overload returns <see langword="true"/>; a decorator forwards its inner store's answer.
+    /// Callers that replace a document check this and, when it is <see langword="false"/>, fall
+    /// back to deleting the whole document before writing it.
+    /// </remarks>
+    bool SupportsDeleteFromChunkIndex => false;
+
+    /// <summary>
+    /// Removes the given document's chunks whose <c>ChunkIndex</c> is
+    /// <paramref name="fromChunkIndex"/> or higher, and keeps the ones below it. A no-op, not an
+    /// error, when there are none, and when the store has not been initialised yet.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>Why it exists.</b> Replacing a document with a delete followed by a write leaves the
+    /// document absent if the write fails. Writing first upserts indices <c>0..n-1</c> on
+    /// <c>(DocumentId, ChunkIndex)</c>; this call then removes the surplus a longer previous
+    /// version left at <c>n</c> and above. A failure at any step leaves the document searchable:
+    /// at worst with a stale tail, never with nothing (#1211).
+    /// </para>
+    /// <para>
+    /// A store that can hold a chunk under a superseded key, such as a random one from an earlier
+    /// version, may remove those records too, at any index: a write never replaces them, so once
+    /// the document is stored again they are stale copies.
+    /// </para>
+    /// <para>
+    /// The default throws <see cref="NotSupportedException"/>. Check
+    /// <see cref="SupportsDeleteFromChunkIndex"/> first.
+    /// </para>
+    /// </remarks>
+    /// <param name="documentId">The document whose tail is removed.</param>
+    /// <param name="fromChunkIndex">
+    /// The lowest chunk index removed. It may be negative: chunk indices can be, graph chunks' are,
+    /// so only <see cref="int.MinValue"/> is sure to remove the whole document.
+    /// </param>
+    /// <param name="cancellationToken">Cancels the delete.</param>
+    /// <exception cref="NotSupportedException">The store does not implement the overload.</exception>
+    Task DeleteByDocumentIdAsync(
+        string documentId,
+        int fromChunkIndex,
+        CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException(
+            $"{GetType().Name} cannot delete from a chunk index; check {nameof(SupportsDeleteFromChunkIndex)} first.");
 }

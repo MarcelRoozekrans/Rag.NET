@@ -633,9 +633,25 @@ public partial class PgVectorStore : IVectorStore, ICollectionManageable, IChunk
         return actualMajor > major || (actualMajor == major && actualMinor >= minor);
     }
 
-    public async Task DeleteByDocumentIdAsync(
+    public Task DeleteByDocumentIdAsync(
         string documentId,
+        CancellationToken cancellationToken = default) =>
+        DeleteAsync("DELETE FROM rag_chunks WHERE document_id = $1", documentId, fromChunkIndex: null, cancellationToken);
+
+    /// <inheritdoc />
+    public bool SupportsDeleteFromChunkIndex => true;
+
+    /// <inheritdoc />
+    public Task DeleteByDocumentIdAsync(
+        string documentId,
+        int fromChunkIndex,
         CancellationToken cancellationToken = default)
+    {
+        return DeleteAsync(
+            "DELETE FROM rag_chunks WHERE document_id = $1 AND chunk_index >= $2", documentId, fromChunkIndex, cancellationToken);
+    }
+
+    private async Task DeleteAsync(string sql, string documentId, int? fromChunkIndex, CancellationToken cancellationToken)
     {
         using var activity = RagTelemetrySource.ActivitySource.StartActivity("ragnet.vectorstore.delete");
         activity?.SetTag("vector.store", GetType().Name);
@@ -644,16 +660,24 @@ public partial class PgVectorStore : IVectorStore, ICollectionManageable, IChunk
         // collection that does not exist, and provisioning one to satisfy it would be pure waste —
         // on pgvector an inline HNSW build under a write-blocking lock, triggered by a delete (#353).
 
-
         var conn = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using (conn.ConfigureAwait(false))
         {
-            var cmd = new NpgsqlCommand(
-                "DELETE FROM rag_chunks WHERE document_id = $1", conn);
+            var cmd = new NpgsqlCommand(sql, conn);
             await using (cmd.ConfigureAwait(false))
             {
                 cmd.Parameters.AddWithValue(documentId);
-                await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                if (fromChunkIndex is { } from)
+                    cmd.Parameters.AddWithValue(from);
+
+                try
+                {
+                    await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                }
+                catch (PostgresException ex) when (string.Equals(ex.SqlState, PostgresErrorCodes.UndefinedTable, StringComparison.Ordinal))
+                {
+                    // No table yet: nothing has been stored, so there is nothing to delete (#1210).
+                }
             }
         }
     }

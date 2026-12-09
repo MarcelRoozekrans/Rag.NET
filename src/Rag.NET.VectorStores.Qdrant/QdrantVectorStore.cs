@@ -118,9 +118,82 @@ public class QdrantVectorStore
         return mapped;
     }
 
-    public async Task DeleteByDocumentIdAsync(
+    public Task DeleteByDocumentIdAsync(
         string documentId,
+        CancellationToken cancellationToken = default) =>
+        DeleteAsync(MatchKeyword("document_id", documentId), cancellationToken);
+
+    /// <inheritdoc />
+    public bool SupportsDeleteFromChunkIndex => true;
+
+    /// <inheritdoc />
+    public Task DeleteByDocumentIdAsync(
+        string documentId,
+        int fromChunkIndex,
         CancellationToken cancellationToken = default)
+    {
+        var filter = new Filter();
+        filter.Must.Add(MatchKeyword("document_id", documentId));
+        filter.Must.Add(Range("chunk_index", new global::Qdrant.Client.Grpc.Range { Gte = fromChunkIndex }));
+        return DeleteTailAsync(documentId, filter, cancellationToken);
+    }
+
+    /// <summary>
+    /// Deletes the tail, then the document's points still under a random id from before
+    /// <see cref="MigratePointIdsAsync"/>. A write never replaces those, so after the document is
+    /// stored again they are stale copies, at any index.
+    /// </summary>
+    private async Task DeleteTailAsync(string documentId, Filter tail, CancellationToken cancellationToken)
+    {
+        await DeleteAsync(tail, cancellationToken).ConfigureAwait(false);
+
+        var legacy = new List<PointId>();
+        PointId? offset = null;
+        try
+        {
+            do
+            {
+                var page = await Client.ScrollAsync(
+                    CollectionName,
+                    filter: MatchKeyword("document_id", documentId),
+                    limit: MigrationPageSize,
+                    offset: offset,
+                    payloadSelector: new WithPayloadSelector
+                    {
+                        Include = new PayloadIncludeSelector { Fields = { "document_id", "chunk_index" } },
+                    },
+                    vectorsSelector: false,
+                    cancellationToken: cancellationToken).ConfigureAwait(false);
+
+                foreach (var point in page.Result)
+                {
+                    if (DerivedIdOf(point) is { } derived
+                        && !(point.Id.HasUuid && Guid.TryParse(point.Id.Uuid, out var id) && id == derived))
+                    {
+                        legacy.Add(point.Id);
+                    }
+                }
+
+                offset = page.NextPageOffset;
+            }
+            while (offset is not null);
+        }
+        catch (Grpc.Core.RpcException ex) when (ex.StatusCode == Grpc.Core.StatusCode.NotFound)
+        {
+            // No collection: the tail delete above found the same, and there is nothing to scan.
+            if (await Client.CollectionExistsAsync(CollectionName, cancellationToken).ConfigureAwait(false))
+                throw;
+            return;
+        }
+
+        if (legacy.Count > 0)
+        {
+            await Client.DeleteAsync(CollectionName, legacy, wait: true, cancellationToken: cancellationToken)
+                .ConfigureAwait(false);
+        }
+    }
+
+    private async Task DeleteAsync(Filter filter, CancellationToken cancellationToken)
     {
         using var activity = RagTelemetrySource.ActivitySource.StartActivity("ragnet.vectorstore.delete");
         activity?.SetTag("vector.store", GetType().Name);
@@ -129,11 +202,21 @@ public class QdrantVectorStore
         // collection that does not exist, and provisioning one to satisfy it would be pure waste —
         // on pgvector an inline HNSW build under a write-blocking lock, triggered by a delete (#353).
 
-
-        await Client.DeleteAsync(
-            collectionName: CollectionName,
-            filter: MatchKeyword("document_id", documentId),
-            cancellationToken: cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await Client.DeleteAsync(
+                collectionName: CollectionName,
+                filter: filter,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+        }
+        catch (Grpc.Core.RpcException ex) when (ex.StatusCode == Grpc.Core.StatusCode.NotFound)
+        {
+            // No collection yet: nothing has been stored, so there is nothing to delete (#1210).
+            // NotFound is checked against the collection rather than trusted, so a NotFound with
+            // another cause is not swallowed.
+            if (await Client.CollectionExistsAsync(CollectionName, cancellationToken).ConfigureAwait(false))
+                throw;
+        }
     }
 
     public async Task CreateCollectionAsync(

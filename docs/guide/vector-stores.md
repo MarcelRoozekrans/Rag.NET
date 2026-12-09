@@ -31,6 +31,8 @@ classDiagram
         +StoreAsync(chunks)
         +SearchAsync(queryEmbedding, options)
         +DeleteByDocumentIdAsync(documentId)
+        +SupportsDeleteFromChunkIndex
+        +DeleteByDocumentIdAsync(documentId, fromChunkIndex)
     }
     class IHybridSearchable {
         +HybridSearchAsync(textQuery, queryEmbedding, options)
@@ -103,6 +105,13 @@ public interface IVectorStore
         CancellationToken cancellationToken = default);
 
     Task DeleteByDocumentIdAsync(string documentId, CancellationToken cancellationToken = default);
+
+    // Optional. The defaults are false and NotSupportedException; every shipped store overrides both.
+    bool SupportsDeleteFromChunkIndex => false;
+
+    Task DeleteByDocumentIdAsync(
+        string documentId, int fromChunkIndex, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException();
 }
 ```
 
@@ -139,7 +148,8 @@ backend that has never been provisioned works without any startup step.
 
 `DeleteByDocumentIdAsync` deliberately does **not** initialise: a delete against a collection that
 does not exist has nothing to delete, so provisioning one to satisfy it would be waste — and on
-pgvector an inline HNSW build under a write-blocking lock, set off by a delete.
+pgvector an inline HNSW build under a write-blocking lock, set off by a delete. Both overloads
+delete nothing, without error, from a store that has never been written to.
 
 It runs **once per store instance**, behind a lock, and only a *successful* run is remembered: a
 transient failure at startup does not leave the store permanently broken, the next call tries again.
@@ -179,6 +189,29 @@ deletes nothing.
 > **Implementing `IVectorStore` yourself?** `InitializeAsync` has a default no-op body, so an
 > existing implementation keeps compiling and behaving exactly as before. Override it if your store
 > provisions a backend.
+
+## Replacing a document without a gap
+
+Every store upserts on `(DocumentId, ChunkIndex)`, so writing a shorter version of a document
+leaves the longer version's surplus chunks behind. Deleting the document first removes them, but
+if the write after the delete fails, the document is gone from search until a later write succeeds.
+
+`DeleteByDocumentIdAsync(documentId, fromChunkIndex)` closes that gap: write the new chunks
+`0..n-1` first, then delete the indices at `n` and above. A failure at either step leaves the
+document searchable, at worst with a stale tail. Every store in this library implements it and
+reports `SupportsDeleteFromChunkIndex` as `true`; the resilience and federation decorators forward
+both to the store they wrap. An `IVectorStore` written outside this library keeps the defaults,
+`false` and `NotSupportedException`, and callers fall back to deleting first.
+
+The library uses it for the corpus RAPTOR tree, which is rebuilt wholesale under
+`raptor://corpus-tree` and numbered from 0: both the ingest path and `RaptorTreeRebuilder` write the
+new tree first and trim the surplus after, when the store supports it. On a store that also
+implements `ISparseSearchable` they still delete first: a dense write does not replace a sparse
+vector on every store, so writing first would leave the previous tree's sparse vectors behind.
+
+Azure AI Search and Qdrant also remove, in the same call, the document's records still stored under
+a random key from an earlier version, at any index. A write never replaces those, so they would
+otherwise survive beside the new chunks.
 
 ## Collection management
 
@@ -882,7 +915,7 @@ var results = await pipeline.RetrieveAsync("query", new RetrievalOptions
 
 ### Delete by document
 
-Serverless indexes do not support delete-by-metadata-filter (the service answers "Serverless and Starter indexes do not support deleting with metadata filtering" — Pinecone Local included), so `DeleteByDocumentIdAsync` lists vector ids by the `{documentId}:` prefix and deletes by id, in batches. Ids whose remainder after the prefix is not purely digits are skipped — they belong to a longer document id that merely starts the same way (e.g. deleting `doc` never touches `doc:7`'s chunks).
+Serverless indexes do not support delete-by-metadata-filter (the service answers "Serverless and Starter indexes do not support deleting with metadata filtering" — Pinecone Local included), so `DeleteByDocumentIdAsync` lists vector ids by the `{documentId}:` prefix and deletes by id, in batches. Ids whose remainder after the prefix is not digits, after an optional minus sign for a negative chunk index, are skipped — they belong to a longer document id that merely starts the same way (e.g. deleting `doc` never touches `doc:7`'s chunks).
 
 ### Sparse vectors (SPLADE)
 

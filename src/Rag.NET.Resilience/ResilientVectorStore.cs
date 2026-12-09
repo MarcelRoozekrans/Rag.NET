@@ -249,4 +249,16 @@ public class ResilientVectorStore : IVectorStore, IScoreScaleAware, IChunkLookup
                 await state.Inner.DeleteByDocumentIdAsync(state.DocumentId, ct).ConfigureAwait(false),
             (Inner, DocumentId: documentId),
             cancellationToken).AsTask();
+
+    /// <summary>Whether the inner store supports deleting from a chunk index.</summary>
+    public bool SupportsDeleteFromChunkIndex => Inner.SupportsDeleteFromChunkIndex;
+
+    /// <summary>Forwards to the inner store through the resilience pipeline.</summary>
+    /// <inheritdoc cref="IVectorStore.DeleteByDocumentIdAsync(string, int, CancellationToken)"/>
+    public Task DeleteByDocumentIdAsync(string documentId, int fromChunkIndex, CancellationToken cancellationToken = default) =>
+        Pipeline.ExecuteAsync(
+            static async (state, ct) =>
+                await state.Inner.DeleteByDocumentIdAsync(state.DocumentId, state.FromChunkIndex, ct).ConfigureAwait(false),
+            (Inner, DocumentId: documentId, FromChunkIndex: fromChunkIndex),
+            cancellationToken).AsTask();
 }

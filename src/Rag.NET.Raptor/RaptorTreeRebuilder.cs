@@ -13,14 +13,17 @@ namespace Rag.NET.Raptor;
 /// it current now" — after a bulk load, before measuring, or on a schedule.
 /// </para>
 /// <para>
-/// <b>The old tree is deleted before the new one is stored.</b> Clustering is not stable across
-/// runs and may return fewer summaries than last time, so without the delete the surplus would
-/// remain as orphans that retrieval could still return. Deleting
-/// <see cref="RaptorCorpusDocumentId.Value"/> touches nothing else.
+/// <b>The old tree is replaced wholesale.</b> Clustering is not stable across runs and may return
+/// fewer summaries than last time, so the surplus has to go or it would remain as orphans that
+/// retrieval could still return. On a store that supports
+/// <see cref="IVectorStore.SupportsDeleteFromChunkIndex"/> the new tree is written first and the
+/// surplus trimmed after, so a failed write leaves the old tree searchable (#1211); on any other
+/// store the old tree is deleted first. Either touches only
+/// <see cref="RaptorCorpusDocumentId.Value"/>.
 /// </para>
 /// <para>
 /// Not safe to run concurrently with itself against one store: two rebuilds would interleave a
-/// delete with the other's store. Callers scheduling this should serialise it.
+/// delete with the other's write. Callers scheduling this should serialise it.
 /// </para>
 /// </remarks>
 /// <param name="behavior">The tree-building implementation, shared with the ingestion path.</param>
@@ -49,20 +52,16 @@ public sealed class RaptorTreeRebuilder(
             return 0;
         }
 
-        await vectorStore
-            .DeleteByDocumentIdAsync(RaptorCorpusDocumentId.Value, cancellationToken)
-            .ConfigureAwait(false);
-
-        await vectorStore
-            .StoreAsync(ctx.EmbeddedChunks, cancellationToken)
+        await DocumentReplacement
+            .StoreReplacingAsync(vectorStore, ctx.EmbeddedChunks, [RaptorCorpusDocumentId.Value], cancellationToken)
             .ConfigureAwait(false);
 
         // BM25 too, which this used to skip entirely (#487). Without it a rebuild left the two
         // stores disagreeing: the vector store held the new tree while BM25 held whatever the
         // ingest path last wrote, so the rebuilt summaries were invisible to keyword and hybrid
-        // search and the stale ones were still returned. Remove-then-add for the same reason the
-        // vector store is deleted first -- clustering is not stable across runs, so a shorter tree
-        // must not leave the surplus behind.
+        // search and the stale ones were still returned. Remove-then-add because clustering is not
+        // stable across runs, so a shorter tree must not leave the surplus behind. It runs only
+        // after the vector store accepted the new tree.
         bm25Index.Remove(RaptorCorpusDocumentId.Value);
         foreach (ref readonly var embedded in System.Runtime.InteropServices.CollectionsMarshal.AsSpan(ctx.EmbeddedChunks))
         {

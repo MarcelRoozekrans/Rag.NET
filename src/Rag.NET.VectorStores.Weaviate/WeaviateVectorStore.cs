@@ -176,15 +176,44 @@ public sealed class WeaviateVectorStore
         return results;
     }
 
-    public async Task DeleteByDocumentIdAsync(
+    public Task DeleteByDocumentIdAsync(
         string documentId,
         CancellationToken cancellationToken = default)
     {
-        ArgumentException.ThrowIfNullOrEmpty(documentId);        // Deliberately no first-use initialisation here: a delete has nothing to delete from a
+        ArgumentException.ThrowIfNullOrEmpty(documentId);
+        return DeleteAsync(documentId, DocumentFilter(documentId), cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public bool SupportsDeleteFromChunkIndex => true;
+
+    /// <inheritdoc />
+    public Task DeleteByDocumentIdAsync(
+        string documentId,
+        int fromChunkIndex,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(documentId);
+        var where = new WeaviateWhereFilter
+        {
+            Operator = "And",
+            Operands =
+            [
+                DocumentFilter(documentId),
+                new WeaviateWhereFilter { Path = ["chunk_index"], Operator = "GreaterThanEqual", ValueInt = fromChunkIndex },
+            ],
+        };
+        return DeleteAsync(documentId, where, cancellationToken);
+    }
+
+    private static WeaviateWhereFilter DocumentFilter(string documentId) =>
+        new() { Path = ["document_id"], Operator = "Equal", ValueText = documentId };
+
+    private async Task DeleteAsync(string documentId, WeaviateWhereFilter where, CancellationToken cancellationToken)
+    {
+        // Deliberately no first-use initialisation here: a delete has nothing to delete from a
         // collection that does not exist, and provisioning one to satisfy it would be pure waste —
         // on pgvector an inline HNSW build under a write-blocking lock, triggered by a delete (#353).
-
-
         using var activity = RagTelemetrySource.ActivitySource.StartActivity("ragnet.vectorstore.delete");
         activity?.SetTag("vector.store", GetType().Name);
         activity?.SetTag("vectorstore.collection", _options.ClassName);
@@ -194,12 +223,7 @@ public sealed class WeaviateVectorStore
             Match = new WeaviateBatchDeleteMatch
             {
                 Class = _options.ClassName,
-                Where = new WeaviateWhereFilter
-                {
-                    Path = ["document_id"],
-                    Operator = "Equal",
-                    ValueText = documentId,
-                },
+                Where = where,
             },
         };
 
@@ -211,6 +235,17 @@ public sealed class WeaviateVectorStore
         {
             var result = await _api.BatchDeleteAsync(request, _options.Tenant, cancellationToken)
                 .ConfigureAwait(false);
+
+            // No class yet: nothing has been stored, so there is nothing to delete (#1210).
+            // Weaviate answers 422 for a missing class, and for a malformed filter too, so the
+            // class is probed rather than the status trusted.
+            if (result.IsFailure
+                && result.Error.StatusCode == System.Net.HttpStatusCode.UnprocessableEntity
+                && !await CollectionExistsAsync(_options.ClassName, cancellationToken).ConfigureAwait(false))
+            {
+                return;
+            }
+
             var counters = Unwrap(result, "batch delete").Results;
             if (counters is null)
                 return; // no counters to verify — nothing more actionable

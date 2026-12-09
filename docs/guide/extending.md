@@ -152,8 +152,20 @@ public interface IVectorStore
         CancellationToken cancellationToken = default);
 
     Task DeleteByDocumentIdAsync(string documentId, CancellationToken cancellationToken = default);
+
+    // Optional. The defaults are false and NotSupportedException; every shipped store overrides both.
+    bool SupportsDeleteFromChunkIndex => false;
+
+    Task DeleteByDocumentIdAsync(
+        string documentId, int fromChunkIndex, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException();
 }
 ```
+
+`SupportsDeleteFromChunkIndex` and the second `DeleteByDocumentIdAsync` overload are optional.
+Implement them when your backend can delete a document's chunks at or above a chunk index: the
+corpus RAPTOR tree is then replaced by writing first and trimming after, so it is never absent
+from search. See [Vector stores](vector-stores.md#replacing-a-document-without-a-gap).
 
 `SearchOptions`:
 

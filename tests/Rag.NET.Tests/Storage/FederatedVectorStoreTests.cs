@@ -44,6 +44,18 @@ public class FederatedVectorStoreTests
             Deleted.Add(documentId);
             return Task.CompletedTask;
         }
+
+        public bool SupportsTailDelete { get; init; }
+
+        public List<(string DocumentId, int FromChunkIndex)> TailDeleted { get; } = [];
+
+        public bool SupportsDeleteFromChunkIndex => SupportsTailDelete;
+
+        public Task DeleteByDocumentIdAsync(string documentId, int fromChunkIndex, CancellationToken cancellationToken = default)
+        {
+            TailDeleted.Add((documentId, fromChunkIndex));
+            return Task.CompletedTask;
+        }
     }
 
     private static SearchResult MakeResult(string docId, int chunkIndex, double score, string text = "chunk text") =>
@@ -269,6 +281,31 @@ public class FederatedVectorStoreTests
         Assert.Empty(storeA.Deleted);
         Assert.Single(storeB.Stored);
         Assert.Equal(["doc1"], storeB.Deleted);
+    }
+
+    [Fact]
+    public async Task DeleteFromChunkIndex_GoesToPrimaryOnly()
+    {
+        var storeA = new FakeVectorStore { SupportsTailDelete = true };
+        var storeB = new FakeVectorStore { SupportsTailDelete = true };
+        IVectorStore federated = new FederatedVectorStore([storeA, storeB], new FederatedStoreOptions { PrimaryIndex = 1 });
+
+        await federated.DeleteByDocumentIdAsync("doc1", 3, TestContext.Current.CancellationToken);
+
+        Assert.Empty(storeA.TailDeleted);
+        Assert.Equal([("doc1", 3)], storeB.TailDeleted);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void SupportsDeleteFromChunkIndex_IsThePrimarysAnswer(bool primarySupports)
+    {
+        var storeA = new FakeVectorStore { SupportsTailDelete = !primarySupports };
+        var storeB = new FakeVectorStore { SupportsTailDelete = primarySupports };
+        IVectorStore federated = new FederatedVectorStore([storeA, storeB], new FederatedStoreOptions { PrimaryIndex = 1 });
+
+        Assert.Equal(primarySupports, federated.SupportsDeleteFromChunkIndex);
     }
 
     // ── 7. Constructor validation ────────────────────────────────────────────

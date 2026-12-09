@@ -18,9 +18,9 @@ public class RaptorTreeRebuilderTests
     private readonly RaptorTestContext _helpers = new();
 
     /// <remarks>
-    /// The assertion that matters: the delete must precede the store, because a rebuild producing
-    /// fewer summaries than last time would otherwise leave the surplus behind as orphans that
-    /// retrieval could still return.
+    /// The assertion that matters: on a store that cannot delete from a chunk index, the delete
+    /// must precede the store, because a rebuild producing fewer summaries than last time would
+    /// otherwise leave the surplus behind as orphans that retrieval could still return.
     /// </remarks>
     [Fact]
     public async Task Rebuild_DeletesThePreviousTreeBeforeStoringTheNewOne()
@@ -45,6 +45,65 @@ public class RaptorTreeRebuilderTests
             _ = vectorStore.DeleteByDocumentIdAsync(RaptorCorpusDocumentId.Value, Arg.Any<CancellationToken>());
             _ = vectorStore.StoreAsync(Arg.Any<IReadOnlyList<EmbeddedChunk>>(), Arg.Any<CancellationToken>());
         });
+    }
+
+    /// <remarks>
+    /// A store that can delete from a chunk index gets the new tree first and the surplus trimmed
+    /// after, from the new summary count: the standing tree is never absent from search (#1211).
+    /// </remarks>
+    [Fact]
+    public async Task Rebuild_WritesTheNewTreeFirst_ThenTrimsTheSurplus_WhenTheStoreCan()
+    {
+        _helpers.SetupChatClient("a summary");
+        _helpers.SetupEmbedder(dims: 8);
+
+        var vectorStore = Substitute.For<IVectorStore>();
+        vectorStore.SupportsDeleteFromChunkIndex.Returns(true);
+        await using var leafStore = new SqliteRaptorLeafStore(":memory:");
+        await leafStore.InitializeAsync(TestContext.Current.CancellationToken);
+        await leafStore.AddLeavesAsync(TwentyLeaves(), TestContext.Current.CancellationToken);
+
+        var options = new RaptorOptions { TreeScope = RaptorTreeScope.Corpus };
+        var behavior = new RaptorIngestionBehavior(_helpers.ChatClient, _helpers.Embedder, options, leafStore);
+        var rebuilder = new RaptorTreeRebuilder(behavior, vectorStore, new InMemoryBm25Index());
+
+        var count = await rebuilder.RebuildAsync(TestContext.Current.CancellationToken);
+
+        Assert.True(count > 0);
+        Received.InOrder(() =>
+        {
+            _ = vectorStore.StoreAsync(Arg.Any<IReadOnlyList<EmbeddedChunk>>(), Arg.Any<CancellationToken>());
+            _ = vectorStore.DeleteByDocumentIdAsync(RaptorCorpusDocumentId.Value, count, Arg.Any<CancellationToken>());
+        });
+        await vectorStore.DidNotReceive().DeleteByDocumentIdAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
+
+    /// <remarks>
+    /// When the write of the rebuilt tree fails, the standing tree stays in the store, and the
+    /// BM25 postings are left as they were rather than replaced by a tree that was never stored.
+    /// </remarks>
+    [Fact]
+    public async Task Rebuild_LeavesTheStandingTree_WhenTheWriteFails()
+    {
+        _helpers.SetupChatClient("a summary");
+        _helpers.SetupEmbedder(dims: 8);
+
+        var vectorStore = Substitute.For<IVectorStore>();
+        vectorStore.SupportsDeleteFromChunkIndex.Returns(true);
+        vectorStore.StoreAsync(Arg.Any<IReadOnlyList<EmbeddedChunk>>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException(new IOException("write failed")));
+        await using var leafStore = new SqliteRaptorLeafStore(":memory:");
+        await leafStore.InitializeAsync(TestContext.Current.CancellationToken);
+        await leafStore.AddLeavesAsync(TwentyLeaves(), TestContext.Current.CancellationToken);
+
+        var options = new RaptorOptions { TreeScope = RaptorTreeScope.Corpus };
+        var behavior = new RaptorIngestionBehavior(_helpers.ChatClient, _helpers.Embedder, options, leafStore);
+        var rebuilder = new RaptorTreeRebuilder(behavior, vectorStore, new InMemoryBm25Index());
+
+        await Assert.ThrowsAsync<IOException>(() => rebuilder.RebuildAsync(TestContext.Current.CancellationToken));
+
+        await vectorStore.DidNotReceive().DeleteByDocumentIdAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
+        await vectorStore.DidNotReceive().DeleteByDocumentIdAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<CancellationToken>());
     }
 
     /// <remarks>

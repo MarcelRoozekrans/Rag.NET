@@ -15,5 +15,5 @@ namespace Rag.NET.Raptor;
 public static class RaptorCorpusDocumentId
 {
     /// <summary>The reserved id value.</summary>
-    public const string Value = "raptor://corpus-tree";
+    public const string Value = Rag.NET.Abstractions.DocumentReplacement.RaptorCorpusTreeId;
 }
