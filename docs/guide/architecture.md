@@ -122,7 +122,8 @@ public interface IVectorStore
     bool SupportsDeleteFromChunkIndex => false;
 
     Task DeleteByDocumentIdAsync(
-        string documentId, int fromChunkIndex, CancellationToken cancellationToken = default);
+        string documentId, int fromChunkIndex, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException();
 }
 ```
 

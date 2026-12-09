@@ -102,6 +102,11 @@ public interface IVectorStore
     /// at worst with a stale tail, never with nothing (#1211).
     /// </para>
     /// <para>
+    /// A store that can hold a chunk under a superseded key, such as a random one from an earlier
+    /// version, may remove those records too, at any index: a write never replaces them, so once
+    /// the document is stored again they are stale copies.
+    /// </para>
+    /// <para>
     /// The default throws <see cref="NotSupportedException"/>. Check
     /// <see cref="SupportsDeleteFromChunkIndex"/> first.
     /// </para>

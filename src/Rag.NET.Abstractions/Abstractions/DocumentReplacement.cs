@@ -11,19 +11,34 @@ namespace Rag.NET.Abstractions;
 internal static class DocumentReplacement
 {
     /// <summary>
+    /// The corpus RAPTOR tree's document id, <c>RaptorCorpusDocumentId.Value</c> in
+    /// <c>Rag.NET.Raptor</c>, which takes its value from here.
+    /// </summary>
+    internal const string RaptorCorpusTreeId = "raptor://corpus-tree";
+
+    /// <summary>
     /// Stores <paramref name="chunks"/>, replacing every document in
     /// <paramref name="replacedDocumentIds"/> wholesale.
     /// </summary>
     /// <remarks>
     /// <para>
-    /// <b>Write, then trim,</b> when the store reports
-    /// <see cref="IVectorStore.SupportsDeleteFromChunkIndex"/> and each replaced document's new
-    /// chunks hold exactly the indices <c>0..n-1</c>. The upsert on <c>(DocumentId, ChunkIndex)</c>
+    /// <b>Write, then trim,</b> when every replaced document is the corpus RAPTOR tree, the store
+    /// reports <see cref="IVectorStore.SupportsDeleteFromChunkIndex"/> and is not
+    /// <see cref="ISparseSearchable"/>, and the new chunks hold exactly the indices <c>0..n-1</c>. The upsert on <c>(DocumentId, ChunkIndex)</c>
     /// replaces each of those, and the trim removes <c>n</c> and above, which only a longer previous
     /// version holds. A failed write deletes nothing; a failed trim leaves a stale tail, not a gap.
-    /// It assumes the previous version held no negative indices, which the trim does not reach.
-    /// That holds for the corpus RAPTOR tree, the only document replaced this way, which numbers
-    /// from 0. Graph chunks are negative and would need another bound (#1213).
+    /// </para>
+    /// <para>
+    /// <b>Why only the corpus tree.</b> The trim does not reach negative indices, so a previous
+    /// version that held one would keep it. The library numbers the corpus tree from 0, every
+    /// version of it; a document a custom behaviour adds to the purge ids carries no such promise,
+    /// and graph chunks are negative (#1213).
+    /// </para>
+    /// <para>
+    /// <b>Why not on a sparse-capable store.</b> A dense write does not replace a chunk's sparse
+    /// vector on every store: PgVector leaves the column alone by design, and the in-memory store
+    /// keeps sparse entries apart. Writing first would leave the previous tree's sparse vectors on
+    /// the rewritten indices, where deleting first removed them.
     /// </para>
     /// <para>
     /// <b>Otherwise delete, then write.</b> A gap or a duplicate index would let a previous chunk
@@ -48,7 +63,10 @@ internal static class DocumentReplacement
             return;
         }
 
-        if (store.SupportsDeleteFromChunkIndex && TryCountContiguous(chunks, replacedDocumentIds, out var counts))
+        if (store.SupportsDeleteFromChunkIndex
+            && store is not ISparseSearchable
+            && replacedDocumentIds.All(id => string.Equals(id, RaptorCorpusTreeId, StringComparison.Ordinal))
+            && TryCountContiguous(chunks, replacedDocumentIds, out var counts))
         {
             await store.StoreAsync(chunks, cancellationToken).ConfigureAwait(false);
             foreach (var documentId in replacedDocumentIds)

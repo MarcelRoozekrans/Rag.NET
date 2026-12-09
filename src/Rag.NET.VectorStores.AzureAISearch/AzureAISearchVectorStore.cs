@@ -525,9 +525,15 @@ public sealed class AzureAISearchVectorStore
 
     /// <inheritdoc />
     /// <remarks>
+    /// <para>
     /// <c>chunk_index</c> is not filterable in the index schema, so the document's chunks are
     /// selected by <c>document_id</c> and the bound is applied to the returned
     /// <c>chunk_index</c> values.
+    /// </para>
+    /// <para>
+    /// Records stored under a random key, before #517, go too, at any index. A write never
+    /// replaces them, so after the document is stored again they are stale copies.
+    /// </para>
     /// </remarks>
     public Task DeleteByDocumentIdAsync(
         string documentId,
@@ -569,8 +575,15 @@ public sealed class AzureAISearchVectorStore
         await foreach (var result in response.Value.GetResultsAsync()
             .WithCancellation(cancellationToken).ConfigureAwait(false))
         {
-            if ((result.Document.GetInt32("chunk_index") ?? 0) >= fromChunkIndex)
-                idsToDelete.Add(result.Document.GetString("id"));
+            // A record under a key other than the derived one predates #517. No write replaces it,
+            // so once the document has been stored again it is a stale copy, at any index.
+            var id = result.Document.GetString("id");
+            var chunkIndex = result.Document.GetInt32("chunk_index") ?? 0;
+            if (chunkIndex >= fromChunkIndex
+                || !string.Equals(id, DocumentKey(documentId, chunkIndex), StringComparison.Ordinal))
+            {
+                idsToDelete.Add(id);
+            }
         }
 
         foreach (var chunk in idsToDelete.Chunk(DeleteBatchSize))

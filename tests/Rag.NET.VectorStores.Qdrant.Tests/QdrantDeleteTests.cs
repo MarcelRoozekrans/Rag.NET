@@ -1,5 +1,7 @@
 using DotNet.Testcontainers.Builders;
 using DotNet.Testcontainers.Containers;
+using Qdrant.Client;
+using Qdrant.Client.Grpc;
 using Rag.NET.Abstractions;
 using Rag.NET.Models;
 using Rag.NET.Testing;
@@ -96,6 +98,39 @@ public class QdrantDeleteTests : IAsyncLifetime
         await _sut.DeleteByDocumentIdAsync("doc", ct);
 
         Assert.Empty(await StoredIndicesAsync("doc"));
+    }
+
+    /// <summary>
+    /// A collection written before point ids were derived, and not yet migrated, holds a point
+    /// under a random id for each chunk. Storing the document again adds a derived-id point beside
+    /// it. The tail delete removes the random-id copy too, at any index.
+    /// </summary>
+    [Fact]
+    public async Task DeletingFromAChunkIndex_AlsoRemovesPointsUnderARandomId()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await _sut.StoreAsync([Chunk("doc", 0), Chunk("doc", 1)], ct);
+        using var raw = new QdrantClient("localhost", _qdrant.GetMappedPublicPort(6334));
+        await raw.UpsertAsync("delete-collection",
+        [
+            new PointStruct
+            {
+                Id = Guid.NewGuid(),
+                Vectors = new[] { 1f, 0f, 0f },
+                Payload = { ["text"] = "legacy copy", ["document_id"] = "doc", ["chunk_index"] = 0, ["metadata"] = "{}" },
+            },
+        ], wait: true, cancellationToken: ct);
+
+        await _sut.DeleteByDocumentIdAsync("doc", 1, ct);
+
+        var points = await raw.ScrollAsync(
+            "delete-collection",
+            filter: Conditions.MatchKeyword("document_id", "doc"),
+            limit: 10,
+            payloadSelector: true,
+            cancellationToken: ct);
+        var point = Assert.Single(points.Result);
+        Assert.Equal("doc-0", point.Payload["text"].StringValue);
     }
 
     [Fact]

@@ -16,8 +16,13 @@ delete-then-write for it. All eight shipped stores implement both, and `Resilien
 `FederatedVectorStore` forward them. An internal `DocumentReplacement.StoreReplacingAsync` in
 `Rag.NET.Abstractions` serves `StorageBehavior` and `RaptorTreeRebuilder`: write first, then trim at
 the new count, when the store supports it and the replaced document's chunks hold exactly
-`0..n-1`; otherwise the old delete-then-write. The corpus tree is numbered from 0, so it takes the
-write-first path. #1210 turned out wider than PgVector: Qdrant and Weaviate threw on a missing
+`0..n-1`; otherwise the old delete-then-write. CodeRabbit round 1, operator's choices on
+2026-12-09: write-first applies only to `raptor://corpus-tree`, whose numbering from 0 the library
+guarantees, never to another purge id; and the Azure AI Search and Qdrant tail deletes also remove
+the document's records under a legacy random key. Write-first also skips sparse-capable stores,
+because PgVector's dense upsert leaves the sparse column alone by design and the in-memory store
+keeps sparse entries apart, so the old tree's sparse vectors would survive. Redis now retries a page
+that deleted nothing, at most three times, instead of returning success. #1210 turned out wider than PgVector: Qdrant and Weaviate threw on a missing
 collection too, and Pinecone on a missing index; each now treats it as nothing to delete, after
 probing that the collection is really absent where the error is ambiguous. Chroma did not throw but
 created its collection on delete, against #353; it now probes first. Redis's delete read one page of

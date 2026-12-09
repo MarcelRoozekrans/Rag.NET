@@ -754,6 +754,7 @@ public sealed class RedisVectorStore
             .Dialect(2);
         query.Limit(0, DeletePageSize);
 
+        var emptyPasses = 0;
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -777,14 +778,27 @@ public sealed class RedisVectorStore
                 keys[i] = response.Documents[i].Id;
             }
 
-            // A page that deletes nothing would come back unchanged, so stop rather than loop.
-            if (await Database.KeyDeleteAsync(keys).ConfigureAwait(false) == 0)
-                return;
+            // A page that deletes nothing was removed by a concurrent delete between the search and
+            // this call; search again rather than report success with later pages still indexed.
+            // A page that keeps coming back undeleted would loop for ever, so that throws.
+            if (await Database.KeyDeleteAsync(keys).ConfigureAwait(false) > 0)
+            {
+                emptyPasses = 0;
+            }
+            else if (++emptyPasses >= MaxEmptyDeletePasses)
+            {
+                throw new InvalidOperationException(
+                    $"Redis index '{_indexName}' kept returning {keys.Length} key(s) of document '{documentId}' " +
+                    $"that could not be deleted, {MaxEmptyDeletePasses} times in a row.");
+            }
         }
     }
 
     /// <summary>How many keys one delete removes at a time.</summary>
     private const int DeletePageSize = 1_000;
+
+    /// <summary>How many searches in a row may return keys that no longer exist before a delete gives up.</summary>
+    private const int MaxEmptyDeletePasses = 3;
 
     /// <summary>Cosine distance as the similarity every threshold in this library assumes.</summary>
     /// <param name="distance">RediSearch's <c>vector_score</c>, a cosine distance in [0, 2].</param>

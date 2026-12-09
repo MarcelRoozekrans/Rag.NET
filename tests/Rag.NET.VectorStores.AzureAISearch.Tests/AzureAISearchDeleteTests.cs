@@ -1,5 +1,7 @@
 using Azure;
 using Azure.Core.Pipeline;
+using Azure.Search.Documents.Models;
+using AzureSearchClient = Azure.Search.Documents.SearchClient;
 using AzureSearchClientOptions = Azure.Search.Documents.SearchClientOptions;
 using DotNet.Testcontainers.Containers;
 using Rag.NET.Abstractions;
@@ -23,6 +25,7 @@ public sealed class AzureAISearchDeleteTests : IAsyncLifetime
     private readonly IContainer _simulator = SimulatorStart.Build();
     private readonly string _indexName = $"ragnet-del-{Guid.CreateVersion7():N}"[..24];
     private AzureAISearchVectorStore _sut = null!;
+    private AzureSearchClient _raw = null!;
 
     public async ValueTask InitializeAsync()
     {
@@ -35,12 +38,11 @@ public sealed class AzureAISearchDeleteTests : IAsyncLifetime
 #pragma warning restore MA0039
         };
 
-        _sut = new AzureAISearchVectorStore(
-            new Uri($"https://localhost:{_simulator.GetMappedPublicPort(SimulatorStart.HttpsPort)}"),
-            _indexName,
-            new AzureKeyCredential("admin-key-12345"),
-            vectorDimensions: 3,
-            clientOptions: new AzureSearchClientOptions { Transport = new HttpClientTransport(httpHandler) });
+        var endpoint = new Uri($"https://localhost:{_simulator.GetMappedPublicPort(SimulatorStart.HttpsPort)}");
+        var credential = new AzureKeyCredential("admin-key-12345");
+        var clientOptions = new AzureSearchClientOptions { Transport = new HttpClientTransport(httpHandler) };
+        _sut = new AzureAISearchVectorStore(endpoint, _indexName, credential, vectorDimensions: 3, clientOptions: clientOptions);
+        _raw = new AzureSearchClient(endpoint, _indexName, credential, clientOptions);
     }
 
     public async ValueTask DisposeAsync()
@@ -107,6 +109,40 @@ public sealed class AzureAISearchDeleteTests : IAsyncLifetime
         await _sut.DeleteByDocumentIdAsync("doc", ct);
 
         Assert.Empty(await StoredIndicesAsync("doc"));
+    }
+
+    /// <summary>
+    /// Before #517 every record had a random key, so a document written then and stored again
+    /// holds a stale copy of each chunk beside the new one. The tail delete removes it too, at any
+    /// index, and keeps the chunks below the bound stored under their derived key.
+    /// </summary>
+    [Fact]
+    public async Task DeletingFromAChunkIndex_AlsoRemovesRecordsUnderALegacyKey()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await _sut.StoreAsync([Chunk("doc", 0), Chunk("doc", 1)], ct);
+        var legacy = new SearchDocument(new Dictionary<string, object>(StringComparer.Ordinal)
+        {
+            ["id"] = Guid.NewGuid().ToString("N"),
+            ["document_id"] = "doc",
+            ["chunk_index"] = 0,
+            ["text"] = "legacy copy",
+            ["embedding"] = new float[] { 1f, 0f, 0f },
+        });
+        await _raw.IndexDocumentsAsync(IndexDocumentsBatch.Upload([legacy]), cancellationToken: ct);
+        await Task.Delay(TimeSpan.FromSeconds(2), ct);
+
+        await _sut.DeleteByDocumentIdAsync("doc", 1, ct);
+        await Task.Delay(TimeSpan.FromSeconds(2), ct);
+
+        var kept = await StoredIndicesAsync("doc");
+        Assert.Equal(new[] { 0 }, kept);
+        var remaining = await _raw.SearchAsync<SearchDocument>(
+            new Azure.Search.Documents.SearchOptions { Filter = "document_id eq 'doc'", Size = 10 }, ct);
+        var texts = new List<string>();
+        await foreach (var result in remaining.Value.GetResultsAsync().WithCancellation(ct))
+            texts.Add(result.Document.GetString("text"));
+        Assert.Equal(["doc-0"], texts);
     }
 
     [Fact]

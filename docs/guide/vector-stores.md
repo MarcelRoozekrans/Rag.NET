@@ -110,7 +110,8 @@ public interface IVectorStore
     bool SupportsDeleteFromChunkIndex => false;
 
     Task DeleteByDocumentIdAsync(
-        string documentId, int fromChunkIndex, CancellationToken cancellationToken = default);
+        string documentId, int fromChunkIndex, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException();
 }
 ```
 
@@ -203,8 +204,14 @@ both to the store they wrap. An `IVectorStore` written outside this library keep
 `false` and `NotSupportedException`, and callers fall back to deleting first.
 
 The library uses it for the corpus RAPTOR tree, which is rebuilt wholesale under
-`raptor://corpus-tree`: both the ingest path and `RaptorTreeRebuilder` write the new tree first and
-trim the surplus after, when the store supports it.
+`raptor://corpus-tree` and numbered from 0: both the ingest path and `RaptorTreeRebuilder` write the
+new tree first and trim the surplus after, when the store supports it. On a store that also
+implements `ISparseSearchable` they still delete first: a dense write does not replace a sparse
+vector on every store, so writing first would leave the previous tree's sparse vectors behind.
+
+Azure AI Search and Qdrant also remove, in the same call, the document's records still stored under
+a random key from an earlier version, at any index. A write never replaces those, so they would
+otherwise survive beside the new chunks.
 
 ## Collection management
 

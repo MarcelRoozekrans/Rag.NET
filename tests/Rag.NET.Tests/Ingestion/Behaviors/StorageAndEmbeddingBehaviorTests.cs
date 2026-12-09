@@ -187,9 +187,9 @@ public class StorageAndEmbeddingBehaviorTests
         Assert.Equal(["store doc-1", "delete raptor://corpus-tree", "store raptor://corpus-tree"], calls);
     }
 
-    private static IVectorStore RecordingTailDeleteStore(List<string> calls)
+    private static IVectorStore RecordingTailDeleteStore(List<string> calls, bool sparse = false)
     {
-        var vectorStore = Substitute.For<IVectorStore>();
+        var vectorStore = sparse ? Substitute.For<IVectorStore, ISparseSearchable>() : Substitute.For<IVectorStore>();
         vectorStore.SupportsDeleteFromChunkIndex.Returns(true);
         vectorStore.DeleteByDocumentIdAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
             .Returns(call => { calls.Add($"delete {call.ArgAt<string>(0)}"); return Task.CompletedTask; });
@@ -277,6 +277,48 @@ public class StorageAndEmbeddingBehaviorTests
                 "store " + string.Join(",", indices.Select(i => $"raptor://corpus-tree#{i}")),
             ],
             calls);
+    }
+
+    /// <summary>
+    /// Only the corpus tree is known to number every version from 0. Any other id could have held
+    /// negative indices the trim does not reach, so it keeps delete-then-write.
+    /// </summary>
+    [Fact]
+    public async Task Storage_DeletesFirst_ForAReplacedDocumentOtherThanTheCorpusTree()
+    {
+        var calls = new List<string>();
+        var sut = new StorageBehavior { VectorStore = RecordingTailDeleteStore(calls), Bm25Index = Substitute.For<IBm25Index>() };
+        var ctx = MakeContext();
+        ctx.AdditionalAppendOnlyPurgeIds.Add("custom://set");
+        ctx.EmbeddedChunks.Add(Embedded("doc-1", 0));
+        ctx.EmbeddedChunks.Add(Embedded("custom://set", 0));
+
+        _ = await sut.HandleAsync(ctx, TestContext.Current.CancellationToken, NeverCalledNext);
+
+        Assert.Equal(["store doc-1#0", "delete custom://set", "store custom://set#0"], calls);
+    }
+
+    /// <summary>
+    /// A dense write does not replace a sparse vector on every store, so writing first would leave
+    /// the previous tree's sparse vectors on the rewritten indices. Sparse stores delete first.
+    /// </summary>
+    [Fact]
+    public async Task Storage_DeletesFirst_OnASparseCapableStore()
+    {
+        var calls = new List<string>();
+        var sut = new StorageBehavior
+        {
+            VectorStore = RecordingTailDeleteStore(calls, sparse: true),
+            Bm25Index = Substitute.For<IBm25Index>(),
+        };
+        var ctx = MakeContext();
+        ctx.AdditionalAppendOnlyPurgeIds.Add("raptor://corpus-tree");
+        ctx.EmbeddedChunks.Add(Embedded("doc-1", 0));
+        ctx.EmbeddedChunks.Add(Embedded("raptor://corpus-tree", 0));
+
+        _ = await sut.HandleAsync(ctx, TestContext.Current.CancellationToken, NeverCalledNext);
+
+        Assert.Equal(["store doc-1#0", "delete raptor://corpus-tree", "store raptor://corpus-tree#0"], calls);
     }
 
     /// <summary>
