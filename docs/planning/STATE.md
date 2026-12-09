@@ -1,13 +1,15 @@
-**Last updated:** 2026-12-09. **Next:** merge #1209, which closes #1103, once CI and CodeRabbit are
-green, then record the merge here and confirm the `feat` reaches the release-please PR. Release PR
-#1198, 3.7.0, carries #1195 and #1200 and is the operator's to merge. Open: #1207, remove the
-simulator's store-certificate override once dotnet/aspnetcore#70027 ships, blocked upstream. #1197,
-the GraphRAG re-index cannot detect lost graph chunks of a document whose entities were all merged
-into another document's; it needs a per-document contribution query on `IGraphStore`, a design
-decision. The other feature requests are #1104 to #1108; #1106, #1107 and #1108 reuse #1103's
-`ModelFailureHandling`.
+**Last updated:** 2026-12-09. **Next:** #1211, replacing a document in the vector store without a
+window where it is absent: write first, then delete indices at or above the new count through a new
+`IVectorStore.DeleteByDocumentIdAsync` overload, in every store. It is new public API, so put the
+shape to the operator first. #1210, PgVector's delete failing before `rag_chunks` exists, touches the
+same method and can go in the same pass. Release PR #1198, 3.7.0, carries #1195, #1200 and #1209 and
+is the operator's to merge. Open: #1207, remove the simulator's store-certificate override once
+dotnet/aspnetcore#70027 ships, blocked upstream. #1197, the GraphRAG re-index cannot detect lost
+graph chunks of a document whose entities were all merged into another document's; it needs a
+per-document contribution query on `IGraphStore`, a design decision. The other feature requests are
+#1104 to #1108; #1106, #1107 and #1108 reuse #1103's `ModelFailureHandling`.
 
-**#1209, open**, closes #1103, on `fix/raptor-skip-failed-summaries`. The operator chose on
+**#1209, merged** as ee231c5a on 2026-12-09, closes #1103. The operator chose on
 2026-12-09: a shared public enum `ModelFailureHandling { Throw, Skip }` in `Rag.NET.Abstractions`,
 exposed as `OnModelFailure` on each options class; default `Throw`; `Skip` catches only
 `ModelCallException`, while cancellation, `CallRefusedException` and other exceptions propagate. All
@@ -28,7 +30,9 @@ The `raptorcorpus` benchmark arm wrote leaves directly and rebuilt once, so its 
 fixed: `StorageBehavior` writes the ingesting document's chunks before deleting the replaced ids,
 because PgVector's delete fails on a fresh database, #1210; and RAPTOR hands its build claim back
 when storage throws. Filed: #1210, and #1211, replacing a document in the vector store without the
-window where it is absent, a new `IVectorStore` API.
+window where it is absent, a new `IVectorStore` API. CodeRabbit kept CHANGES_REQUESTED on that
+window; the operator chose to merge with `--admin` past it and do #1211 next. Every required check,
+`codecov/project` included, passed. The `feat` is in release PR #1198.
 
 **#1206, merged** as f95815ce on 2026-12-09, closes #1128. The Azure AI Search simulator stalled
 because Kestrel deadlocks at bind when it watches a certificate loaded from a file,
