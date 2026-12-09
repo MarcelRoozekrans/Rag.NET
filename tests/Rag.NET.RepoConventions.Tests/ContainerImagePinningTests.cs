@@ -9,8 +9,8 @@ namespace Rag.NET.RepoConventions.Tests;
 
 /// <summary>
 /// Asserts that every container image a test starts is pinned to a tag plus digest in
-/// <c>Directory.Packages.props</c>, that Renovate can bump each pin, and that the Docker tier in
-/// <c>ci.yml</c> cannot hang for the whole job.
+/// <c>Directory.Packages.props</c> and that Renovate can bump each pin. <see cref="HangBoundTests"/>
+/// pins the hang dump.
 /// </summary>
 /// <remarks>
 /// #1110: on PR #1109 one Docker-tier suite printed nothing for 32 minutes until the 45-minute job
@@ -26,12 +26,6 @@ public sealed partial class ContainerImagePinningTests
     /// the pins would pass vacuously.
     /// </summary>
     private const int FewestPlausiblePins = 10;
-
-    /// <summary>
-    /// The Docker tier ran in 9 minutes on main, and one suite takes about 1.5 minutes per target
-    /// framework. The timeout must leave room for the rest of the 45-minute job after a dump.
-    /// </summary>
-    private const int LongestAcceptableHangTimeoutMinutes = 15;
 
     /// <summary>
     /// Images whose publisher has no version tag, so <c>latest</c> plus a digest is the only pin
@@ -205,48 +199,6 @@ public sealed partial class ContainerImagePinningTests
             "raise their updates:\n" + string.Join('\n', offenders));
     }
 
-    [Fact]
-    public void TheDockerTierDumpsAndStopsAHungSuite()
-    {
-        var arguments = DockerTierTestArguments();
-
-        Assert.Contains("--hangdump ", arguments + " ", StringComparison.Ordinal);
-        var timeout = HangTimeoutPattern().Match(arguments);
-        Assert.True(timeout.Success, $"The Docker tier's test arguments set no --hangdump-timeout in minutes: '{arguments}'.");
-        var minutes = int.Parse(timeout.Groups["minutes"].Value, CultureInfo.InvariantCulture);
-        Assert.InRange(minutes, 1, LongestAcceptableHangTimeoutMinutes);
-
-        var testProps = XDocument.Load(Path.Combine(TestProject.FindRepositoryRoot(), "tests", "Directory.Build.props"));
-        Assert.Contains(
-            testProps.Descendants("PackageReference"),
-            static reference => string.Equals(reference.Attribute("Include")?.Value, "Microsoft.Testing.Extensions.HangDump", StringComparison.Ordinal));
-    }
-
-    /// <summary>
-    /// Reads the <c>TestingPlatformCommandLineArguments</c> of the Docker-tier step in <c>ci.yml</c>.
-    /// </summary>
-    private static string DockerTierTestArguments()
-    {
-        var inStep = false;
-        foreach (var line in File.ReadLines(TestProject.WorkflowPath("ci.yml")))
-        {
-            var trimmed = line.Trim();
-            if (trimmed.StartsWith("- name:", StringComparison.Ordinal))
-            {
-                inStep = string.Equals(trimmed, "- name: Test (Docker tier)", StringComparison.Ordinal);
-                continue;
-            }
-
-            const string Key = "TestingPlatformCommandLineArguments:";
-            if (inStep && trimmed.StartsWith(Key, StringComparison.Ordinal))
-            {
-                return trimmed[Key.Length..].Trim();
-            }
-        }
-
-        throw new InvalidOperationException("ci.yml has no 'Test (Docker tier)' step that sets TestingPlatformCommandLineArguments.");
-    }
-
     private static List<(string Repository, string Tag, string Digest)> LoadPins()
     {
         var document = XDocument.Load(Path.Combine(TestProject.FindRepositoryRoot(), CentralVersionsFileName));
@@ -268,7 +220,4 @@ public sealed partial class ContainerImagePinningTests
 
     [GeneratedRegex("""ContainerImages\.For\("(?<repository>[^"]+)"\)""", RegexOptions.None, 1000)]
     private static partial Regex LookupPattern();
-
-    [GeneratedRegex(@"--hangdump-timeout (?<minutes>\d+)m(\s|$)", RegexOptions.ExplicitCapture, 1000)]
-    private static partial Regex HangTimeoutPattern();
 }
