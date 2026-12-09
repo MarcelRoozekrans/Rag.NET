@@ -170,7 +170,7 @@
   -->
   <ItemGroup>
     <ContainerImage Include="chromadb/chroma" Version="1.5.9" Digest="sha256:1e0b73a187a28757c572acba508c46f48c9e8b0acaf5c20e6d95cdedce1acdf6" />
-    <ContainerImage Include="cr.weaviate.io/semitechnologies/weaviate" Version="1.41.0" Digest="sha256:5a9445b1ff5c9ad33866cab623cf5b3301b23db828864d3922048174a5a0521d" />
+    <ContainerImage Include="cr.weaviate.io/semitechnologies/weaviate" Version="1.41.2" Digest="sha256:36badcd1c48d5da6057aa50d73100e5380f6857eb104e13158e237457a33fb5c" />
     <ContainerImage Include="ghcr.io/ellerbach/azure-ai-search-simulator" Version="latest" Digest="sha256:90b8fa2537871fa5736d046a0acc0e9d6aec43c912ea873ec21a74bf8dedcda8" />
     <ContainerImage Include="ghcr.io/pinecone-io/pinecone-local" Version="v1.0.0.rc0" Digest="sha256:0f944585830a30c37260ac6534c7c206280490947e1ddbb716474166b517b6c7" />
     <ContainerImage Include="mcr.microsoft.com/azure-messaging/servicebus-emulator" Version="2.0.1" Digest="sha256:5a96d893b245031740f7d46e0fe5ff282d24b78c4b7d761dd57590f3f010a9b3" />
