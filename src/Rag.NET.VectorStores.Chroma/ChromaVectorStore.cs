@@ -143,23 +143,58 @@ public sealed class ChromaVectorStore
         return results;
     }
 
-    public async Task DeleteByDocumentIdAsync(
+    public Task DeleteByDocumentIdAsync(
         string documentId,
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(documentId);
+        return DeleteAsync(
+            documentId,
+            new Dictionary<string, object?>(StringComparer.Ordinal) { ["document_id"] = EqualityClause(documentId) },
+            cancellationToken);
+    }
 
+    /// <inheritdoc />
+    public bool SupportsDeleteFromChunkIndex => true;
+
+    /// <inheritdoc />
+    public Task DeleteByDocumentIdAsync(
+        string documentId,
+        int fromChunkIndex,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(documentId);
+        var where = new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["$and"] = new object[]
+            {
+                new Dictionary<string, object?>(StringComparer.Ordinal) { ["document_id"] = EqualityClause(documentId) },
+                new Dictionary<string, object?>(StringComparer.Ordinal)
+                {
+                    ["chunk_index"] = new Dictionary<string, object?>(StringComparer.Ordinal) { ["$gte"] = fromChunkIndex },
+                },
+            },
+        };
+        return DeleteAsync(documentId, where, cancellationToken);
+    }
+
+    private async Task DeleteAsync(
+        string documentId, Dictionary<string, object?> where, CancellationToken cancellationToken)
+    {
         using var activity = RagTelemetrySource.ActivitySource.StartActivity("ragnet.vectorstore.delete");
         activity?.SetTag("vector.store", GetType().Name);
         activity?.SetTag("vectorstore.collection", _options.CollectionName);
 
-        var request = new ChromaDeleteRecordsRequest
+        // No first-use initialisation on delete, like every other store (#353): the collection is
+        // resolved with get-or-create, so a delete before the first write would otherwise create
+        // it. With no collection nothing has been stored, so there is nothing to delete (#1210).
+        if (Volatile.Read(ref _collectionId) is null
+            && !await CollectionExistsAsync(_options.CollectionName, cancellationToken).ConfigureAwait(false))
         {
-            Where = new Dictionary<string, object?>(StringComparer.Ordinal)
-            {
-                ["document_id"] = EqualityClause(documentId),
-            },
-        };
+            return;
+        }
+
+        var request = new ChromaDeleteRecordsRequest { Where = where };
         await ExecuteOnCollectionAsync(
             $"delete records of document '{documentId}'",
             collectionId => _api.DeleteRecordsAsync(

@@ -17,7 +17,10 @@ namespace Rag.NET.AzureAISearch;
 public sealed class AzureAISearchVectorStore
     : IVectorStore, IHybridSearchable, ICollectionManageable, IChunkLookup, IChunkMetadataCountable, IDisposable
 {
-    private const int SearchPageSize = 1000; // Azure AI Search maximum
+    // Above the service's 1,000-result page, so it truncates by server-side paging and returns a
+    // continuation that GetResultsAsync follows. A size of exactly 1,000 returned one page and
+    // stopped, so a delete left the rest of a longer document behind.
+    private const int DeleteSearchSize = 100_000;
     private const int DeleteBatchSize = 1000; // Azure AI Search maximum
 
     /// <summary>
@@ -512,9 +515,29 @@ public sealed class AzureAISearchVectorStore
         return results;
     }
 
-    public async Task DeleteByDocumentIdAsync(
+    public Task DeleteByDocumentIdAsync(
         string documentId,
-        CancellationToken cancellationToken = default) 
+        CancellationToken cancellationToken = default) =>
+        DeleteAsync(documentId, fromChunkIndex: int.MinValue, cancellationToken);
+
+    /// <inheritdoc />
+    public bool SupportsDeleteFromChunkIndex => true;
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// <c>chunk_index</c> is not filterable in the index schema, so the document's chunks are
+    /// selected by <c>document_id</c> and the bound is applied to the returned
+    /// <c>chunk_index</c> values.
+    /// </remarks>
+    public Task DeleteByDocumentIdAsync(
+        string documentId,
+        int fromChunkIndex,
+        CancellationToken cancellationToken = default)
+    {
+        return DeleteAsync(documentId, fromChunkIndex, cancellationToken);
+    }
+
+    private async Task DeleteAsync(string documentId, int fromChunkIndex, CancellationToken cancellationToken)
     {
         using var activity = RagTelemetrySource.ActivitySource.StartActivity("ragnet.vectorstore.delete");
         activity?.SetTag("vector.store", GetType().Name);
@@ -527,17 +550,27 @@ public sealed class AzureAISearchVectorStore
         var searchOptions = new SearchOptions
         {
             Filter = $"document_id eq '{EscapeODataString(documentId)}'",
-            Select = { "id" },
-            Size = SearchPageSize,
+            Select = { "id", "chunk_index" },
+            Size = DeleteSearchSize,
         };
 
-        var response = await _searchClient.SearchAsync<SearchDocument>(
-            searchOptions, cancellationToken).ConfigureAwait(false);
+        Response<SearchResults<SearchDocument>> response;
+        try
+        {
+            response = await _searchClient.SearchAsync<SearchDocument>(
+                searchOptions, cancellationToken).ConfigureAwait(false);
+        }
+        catch (RequestFailedException ex) when (ex.Status == 404)
+        {
+            // No index yet: nothing has been stored, so there is nothing to delete (#1210).
+            return;
+        }
 
         await foreach (var result in response.Value.GetResultsAsync()
             .WithCancellation(cancellationToken).ConfigureAwait(false))
         {
-            idsToDelete.Add(result.Document.GetString("id"));
+            if ((result.Document.GetInt32("chunk_index") ?? 0) >= fromChunkIndex)
+                idsToDelete.Add(result.Document.GetString("id"));
         }
 
         foreach (var chunk in idsToDelete.Chunk(DeleteBatchSize))

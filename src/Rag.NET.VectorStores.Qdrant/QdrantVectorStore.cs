@@ -118,9 +118,27 @@ public class QdrantVectorStore
         return mapped;
     }
 
-    public async Task DeleteByDocumentIdAsync(
+    public Task DeleteByDocumentIdAsync(
         string documentId,
+        CancellationToken cancellationToken = default) =>
+        DeleteAsync(MatchKeyword("document_id", documentId), cancellationToken);
+
+    /// <inheritdoc />
+    public bool SupportsDeleteFromChunkIndex => true;
+
+    /// <inheritdoc />
+    public Task DeleteByDocumentIdAsync(
+        string documentId,
+        int fromChunkIndex,
         CancellationToken cancellationToken = default)
+    {
+        var filter = new Filter();
+        filter.Must.Add(MatchKeyword("document_id", documentId));
+        filter.Must.Add(Range("chunk_index", new global::Qdrant.Client.Grpc.Range { Gte = fromChunkIndex }));
+        return DeleteAsync(filter, cancellationToken);
+    }
+
+    private async Task DeleteAsync(Filter filter, CancellationToken cancellationToken)
     {
         using var activity = RagTelemetrySource.ActivitySource.StartActivity("ragnet.vectorstore.delete");
         activity?.SetTag("vector.store", GetType().Name);
@@ -129,11 +147,21 @@ public class QdrantVectorStore
         // collection that does not exist, and provisioning one to satisfy it would be pure waste —
         // on pgvector an inline HNSW build under a write-blocking lock, triggered by a delete (#353).
 
-
-        await Client.DeleteAsync(
-            collectionName: CollectionName,
-            filter: MatchKeyword("document_id", documentId),
-            cancellationToken: cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await Client.DeleteAsync(
+                collectionName: CollectionName,
+                filter: filter,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+        }
+        catch (Grpc.Core.RpcException ex) when (ex.StatusCode == Grpc.Core.StatusCode.NotFound)
+        {
+            // No collection yet: nothing has been stored, so there is nothing to delete (#1210).
+            // NotFound is checked against the collection rather than trusted, so a NotFound with
+            // another cause is not swallowed.
+            if (await Client.CollectionExistsAsync(CollectionName, cancellationToken).ConfigureAwait(false))
+                throw;
+        }
     }
 
     public async Task CreateCollectionAsync(

@@ -1,13 +1,32 @@
-**Last updated:** 2026-12-09. **Next:** #1211, replacing a document in the vector store without a
-window where it is absent: write first, then delete indices at or above the new count through a new
-`IVectorStore.DeleteByDocumentIdAsync` overload, in every store. It is new public API, so put the
-shape to the operator first. #1210, PgVector's delete failing before `rag_chunks` exists, touches the
-same method and can go in the same pass. Release PR #1198, 3.7.0, carries #1195, #1200 and #1209 and
-is the operator's to merge. Open: #1207, remove the simulator's store-certificate override once
-dotnet/aspnetcore#70027 ships, blocked upstream. #1197, the GraphRAG re-index cannot detect lost
-graph chunks of a document whose entities were all merged into another document's; it needs a
-per-document contribution query on `IGraphStore`, a design decision. The other feature requests are
-#1104 to #1108; #1106, #1107 and #1108 reuse #1103's `ModelFailureHandling`.
+**Last updated:** 2026-12-09. **Next:** merge the PR on `feat/vector-store-delete-from-index`,
+which closes #1211 and #1210, once CI and CodeRabbit are green, then record the merge here and confirm
+the `feat` reaches the release-please PR. Then #1213, the same gap in GraphRAG. Release PR #1198,
+3.7.0, carries #1195, #1200 and #1209 and is the operator's to merge. Open: #1207, remove the
+simulator's store-certificate override once dotnet/aspnetcore#70027 ships, blocked upstream. #1197,
+the GraphRAG re-index cannot detect lost graph chunks of a document whose entities were all merged
+into another document's; it needs a per-document contribution query on `IGraphStore`, a design
+decision. The other feature requests are #1104 to #1108; #1106, #1107 and #1108 reuse #1103's
+`ModelFailureHandling`.
+
+**#1211 and #1210, open PR** on `feat/vector-store-delete-from-index`. The operator chose on
+2026-12-09: `IVectorStore` gains `bool SupportsDeleteFromChunkIndex` and an overload
+`DeleteByDocumentIdAsync(documentId, fromChunkIndex, ct)`, both default interface members, `false`
+and `NotSupportedException`, so an external store keeps compiling and callers fall back to
+delete-then-write for it. All eight shipped stores implement both, and `ResilientVectorStore` and
+`FederatedVectorStore` forward them. An internal `DocumentReplacement.StoreReplacingAsync` in
+`Rag.NET.Abstractions` serves `StorageBehavior` and `RaptorTreeRebuilder`: write first, then trim at
+the new count, when the store supports it and the replaced document's chunks hold exactly
+`0..n-1`; otherwise the old delete-then-write. The corpus tree is numbered from 0, so it takes the
+write-first path. #1210 turned out wider than PgVector: Qdrant and Weaviate threw on a missing
+collection too, and Pinecone on a missing index; each now treats it as nothing to delete, after
+probing that the collection is really absent where the error is ambiguous. Chroma did not throw but
+created its collection on delete, against #353; it now probes first. Redis's delete read one page of
+10,000 keys and stopped; it now pages until none are left. Each store suite has a `*DeleteTests`
+class of the same shape, all run green locally against their containers.
+
+**Filed:** #1213, GraphRAG still replaces graph chunks delete-then-write, in
+`GraphChunkRoutingBehavior` and `GraphChunkReembedder`. It is a different area from this PR, and it
+needs a check that graph chunks are numbered from 0 without gaps before they can use the helper.
 
 **#1209, merged** as ee231c5a on 2026-12-09, closes #1103. The operator chose on
 2026-12-09: a shared public enum `ModelFailureHandling { Throw, Skip }` in `Rag.NET.Abstractions`,

@@ -120,8 +120,8 @@ public sealed class StorageBehavior : IIngestionBehavior
     /// version's tail chunks stranded — a recorded limitation, because making delete-before-insert
     /// unconditional would change what <c>Overwrite</c> means for every existing caller. The ids in
     /// <see cref="IngestionContext.AdditionalAppendOnlyPurgeIds"/> are different: a behaviour adds
-    /// one only when it replaces that document wholesale, so <see cref="StoreVectorsAsync"/> deletes
-    /// them from the vector store before writing their chunks.
+    /// one only when it replaces that document wholesale, so <see cref="StoreVectorsAsync"/> removes
+    /// every previous chunk of theirs from the vector store.
     /// See <c>docs/plans/2026-07-27-service-bus-ingestion-design.md</c> §1.
     /// </para>
     /// </summary>
@@ -154,38 +154,18 @@ public sealed class StorageBehavior : IIngestionBehavior
     /// <remarks>
     /// <para>
     /// The vector store upserts on <c>(documentId, chunkIndex)</c>, so a rebuilt corpus RAPTOR tree
-    /// with fewer summaries than the last left the surplus searchable (#1103). Such a document is
-    /// deleted before its chunks are written; after, the delete would take the new chunks with it.
+    /// with fewer summaries than the last left the surplus searchable (#1103). A store that
+    /// supports <see cref="IVectorStore.SupportsDeleteFromChunkIndex"/> gets the new tree written
+    /// first and the surplus trimmed after, so the tree is never absent from search (#1211).
+    /// Any other store gets the tree deleted before it is written.
     /// </para>
     /// <para>
-    /// <b>The ingesting document's own chunks are written first.</b> Several stores do not
-    /// initialise on delete, and PgVector's delete fails against a table that does not exist yet,
-    /// so deleting first would fail the very first corpus build on a fresh store. The write
-    /// initialises the store before anything is deleted from it.
+    /// <b>The ingesting document's own chunks are written before anything is deleted.</b> A
+    /// store that does not initialise on delete is initialised by the write.
     /// </para>
     /// </remarks>
-    private async Task StoreVectorsAsync(IngestionContext ctx, CancellationToken ct)
-    {
-        if (ctx.AdditionalAppendOnlyPurgeIds.Count == 0)
-        {
-            await VectorStore.StoreAsync(ctx.EmbeddedChunks, ct).ConfigureAwait(false);
-            return;
-        }
-
-        var own = new List<EmbeddedChunk>(ctx.EmbeddedChunks.Count);
-        var replaced = new List<EmbeddedChunk>();
-        foreach (ref readonly var chunk in CollectionsMarshal.AsSpan(ctx.EmbeddedChunks))
-        {
-            (ctx.AdditionalAppendOnlyPurgeIds.Contains(chunk.Chunk.DocumentId.Value) ? replaced : own).Add(chunk);
-        }
-
-        await VectorStore.StoreAsync(own, ct).ConfigureAwait(false);
-
-        foreach (var documentId in ctx.AdditionalAppendOnlyPurgeIds)
-            await VectorStore.DeleteByDocumentIdAsync(documentId, ct).ConfigureAwait(false);
-
-        await VectorStore.StoreAsync(replaced, ct).ConfigureAwait(false);
-    }
+    private Task StoreVectorsAsync(IngestionContext ctx, CancellationToken ct) =>
+        DocumentReplacement.StoreReplacingAsync(VectorStore, ctx.EmbeddedChunks, ctx.AdditionalAppendOnlyPurgeIds, ct);
 
     /// <summary>
     /// Persists the sparse vectors computed by <see cref="SparseEmbeddingBehavior"/>, when

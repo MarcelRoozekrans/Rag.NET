@@ -127,10 +127,12 @@ public class StorageAndEmbeddingBehaviorTests
     /// duplication this method exists to prevent (#336).
     /// </para>
     /// <para>
-    /// The vector store is purged for these ids too, before the new chunks are stored (#1103). It
-    /// upserts on <c>(DocumentId, ChunkIndex)</c>, so it never doubled, but a rebuilt tree with
-    /// fewer summaries than the last one left the surplus searchable. The ingesting document's own
-    /// id is still not deleted from the vector store: see <c>StorageBehavior.StoreVectorsAsync</c>.
+    /// The vector store is purged for these ids too (#1103). It upserts on
+    /// <c>(DocumentId, ChunkIndex)</c>, so it never doubled, but a rebuilt tree with fewer
+    /// summaries than the last one left the surplus searchable. The ingesting document's own id is
+    /// still not deleted from the vector store: see <c>StorageBehavior.StoreVectorsAsync</c>. This
+    /// test pins the fallback for a store without
+    /// <see cref="IVectorStore.SupportsDeleteFromChunkIndex"/>: delete, then write.
     /// </para>
     /// </remarks>
     [Fact]
@@ -183,6 +185,139 @@ public class StorageAndEmbeddingBehaviorTests
         // initialise on delete. The extra id is deleted before its own chunks are written, or the
         // delete would take the rebuilt tree with it.
         Assert.Equal(["store doc-1", "delete raptor://corpus-tree", "store raptor://corpus-tree"], calls);
+    }
+
+    private static IVectorStore RecordingTailDeleteStore(List<string> calls)
+    {
+        var vectorStore = Substitute.For<IVectorStore>();
+        vectorStore.SupportsDeleteFromChunkIndex.Returns(true);
+        vectorStore.DeleteByDocumentIdAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(call => { calls.Add($"delete {call.ArgAt<string>(0)}"); return Task.CompletedTask; });
+        vectorStore.DeleteByDocumentIdAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(call => { calls.Add($"delete {call.ArgAt<string>(0)} from {call.ArgAt<int>(1)}"); return Task.CompletedTask; });
+        vectorStore.StoreAsync(Arg.Any<IReadOnlyList<EmbeddedChunk>>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                calls.Add("store " + string.Join(",", call.ArgAt<IReadOnlyList<EmbeddedChunk>>(0)
+                    .Select(c => $"{c.Chunk.DocumentId.Value}#{c.Chunk.ChunkIndex}")));
+                return Task.CompletedTask;
+            });
+        return vectorStore;
+    }
+
+    private static EmbeddedChunk Embedded(string documentId, int chunkIndex) => new()
+    {
+        Chunk = new TextChunk { Text = $"{documentId}#{chunkIndex}", DocumentId = new DocumentId(documentId), ChunkIndex = chunkIndex },
+        Embedding = new float[] { 0.5f },
+    };
+
+    /// <summary>
+    /// A store that can delete from a chunk index gets the replaced document written first and its
+    /// surplus trimmed after, so a failure at any step leaves the document searchable (#1211).
+    /// </summary>
+    [Fact]
+    public async Task Storage_WritesAReplacedDocumentFirst_ThenTrimsItsTail()
+    {
+        var calls = new List<string>();
+        var sut = new StorageBehavior { VectorStore = RecordingTailDeleteStore(calls), Bm25Index = Substitute.For<IBm25Index>() };
+        var ctx = MakeContext();
+        ctx.AdditionalAppendOnlyPurgeIds.Add("raptor://corpus-tree");
+        ctx.EmbeddedChunks.Add(Embedded("doc-1", 0));
+        ctx.EmbeddedChunks.Add(Embedded("raptor://corpus-tree", 1));
+        ctx.EmbeddedChunks.Add(Embedded("raptor://corpus-tree", 0));
+
+        _ = await sut.HandleAsync(ctx, TestContext.Current.CancellationToken, NeverCalledNext);
+
+        Assert.Equal(
+            ["store doc-1#0,raptor://corpus-tree#1,raptor://corpus-tree#0", "delete raptor://corpus-tree from 2"],
+            calls);
+    }
+
+    /// <summary>
+    /// A replaced document with nothing to write this time is trimmed from zero: all of it goes.
+    /// </summary>
+    [Fact]
+    public async Task Storage_TrimsAReplacedDocumentWithNoNewChunks_FromZero()
+    {
+        var calls = new List<string>();
+        var sut = new StorageBehavior { VectorStore = RecordingTailDeleteStore(calls), Bm25Index = Substitute.For<IBm25Index>() };
+        var ctx = MakeContext();
+        ctx.AdditionalAppendOnlyPurgeIds.Add("raptor://corpus-tree");
+        ctx.EmbeddedChunks.Add(Embedded("doc-1", 0));
+
+        _ = await sut.HandleAsync(ctx, TestContext.Current.CancellationToken, NeverCalledNext);
+
+        Assert.Equal(["store doc-1#0", "delete raptor://corpus-tree from 0"], calls);
+    }
+
+    /// <summary>
+    /// Write-then-trim is only sound when the new chunks cover every index below the bound: the
+    /// upsert must have replaced each of them. A gap or a duplicate falls back to delete-then-write.
+    /// </summary>
+    [Theory]
+    [InlineData(new[] { 1, 2 })]
+    [InlineData(new[] { 0, 2 })]
+    [InlineData(new[] { 0, 0 })]
+    public async Task Storage_FallsBackToDeleteThenWrite_WhenTheNewIndicesDoNotStartAtZeroWithoutGaps(int[] indices)
+    {
+        var calls = new List<string>();
+        var sut = new StorageBehavior { VectorStore = RecordingTailDeleteStore(calls), Bm25Index = Substitute.For<IBm25Index>() };
+        var ctx = MakeContext();
+        ctx.AdditionalAppendOnlyPurgeIds.Add("raptor://corpus-tree");
+        ctx.EmbeddedChunks.Add(Embedded("doc-1", 0));
+        foreach (var index in indices)
+            ctx.EmbeddedChunks.Add(Embedded("raptor://corpus-tree", index));
+
+        _ = await sut.HandleAsync(ctx, TestContext.Current.CancellationToken, NeverCalledNext);
+
+        Assert.Equal(
+            [
+                "store doc-1#0",
+                "delete raptor://corpus-tree",
+                "store " + string.Join(",", indices.Select(i => $"raptor://corpus-tree#{i}")),
+            ],
+            calls);
+    }
+
+    /// <summary>
+    /// The point of #1211, end to end: when the write of a rebuilt tree fails, the standing tree
+    /// is still searchable, because nothing was deleted before the write.
+    /// </summary>
+    [Fact]
+    public async Task Storage_KeepsTheStandingTree_WhenWritingItsReplacementFails()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var inner = new Rag.NET.Storage.InMemoryVectorStore();
+        await inner.StoreAsync([Embedded("raptor://corpus-tree", 0), Embedded("raptor://corpus-tree", 1)], ct);
+        var sut = new StorageBehavior { VectorStore = new FailingWriteStore(inner), Bm25Index = Substitute.For<IBm25Index>() };
+        var ctx = MakeContext();
+        ctx.AdditionalAppendOnlyPurgeIds.Add("raptor://corpus-tree");
+        ctx.EmbeddedChunks.Add(Embedded("doc-1", 0));
+        ctx.EmbeddedChunks.Add(Embedded("raptor://corpus-tree", 0));
+
+        await Assert.ThrowsAsync<IOException>(async () => await sut.HandleAsync(ctx, ct, NeverCalledNext));
+
+        var standing = await inner.GetChunksAsync(
+            [new ChunkKey("raptor://corpus-tree", 0), new ChunkKey("raptor://corpus-tree", 1)], ct);
+        Assert.Equal(2, standing.Count);
+    }
+
+    private sealed class FailingWriteStore(Rag.NET.Storage.InMemoryVectorStore inner) : IVectorStore
+    {
+        public Task StoreAsync(IReadOnlyList<EmbeddedChunk> chunks, CancellationToken cancellationToken = default) =>
+            throw new IOException("write failed");
+
+        public Task<IReadOnlyList<SearchResult>> SearchAsync(
+            ReadOnlyMemory<float> queryEmbedding, SearchOptions options, CancellationToken cancellationToken = default) =>
+            inner.SearchAsync(queryEmbedding, options, cancellationToken);
+
+        public Task DeleteByDocumentIdAsync(string documentId, CancellationToken cancellationToken = default) =>
+            inner.DeleteByDocumentIdAsync(documentId, cancellationToken);
+
+        public bool SupportsDeleteFromChunkIndex => true;
+
+        public Task DeleteByDocumentIdAsync(string documentId, int fromChunkIndex, CancellationToken cancellationToken = default) =>
+            inner.DeleteByDocumentIdAsync(documentId, fromChunkIndex, cancellationToken);
     }
 
     [Fact]

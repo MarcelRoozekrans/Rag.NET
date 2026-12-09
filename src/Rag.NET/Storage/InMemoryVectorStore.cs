@@ -106,17 +106,33 @@ public sealed class InMemoryVectorStore : IVectorStore, ISparseSearchable, IChun
     public Task DeleteByDocumentIdAsync(string documentId, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(documentId);
+        return DeleteFromAsync(documentId, int.MinValue, cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public bool SupportsDeleteFromChunkIndex => true;
+
+    /// <inheritdoc />
+    public Task DeleteByDocumentIdAsync(
+        string documentId, int fromChunkIndex, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(documentId);
+        return DeleteFromAsync(documentId, fromChunkIndex, cancellationToken);
+    }
+
+    private Task DeleteFromAsync(string documentId, int fromChunkIndex, CancellationToken cancellationToken)
+    {
         cancellationToken.ThrowIfCancellationRequested();
 
         _lock.EnterWriteLock();
         try
         {
-            RemoveKeysForDocument(_dense, documentId);
+            RemoveKeysForDocument(_dense, documentId, fromChunkIndex);
 
             var sparseKeys = new List<(string DocId, int ChunkIndex)>();
             foreach (var key in _sparseSlots.Keys)
             {
-                if (string.Equals(key.DocId, documentId, StringComparison.Ordinal))
+                if (IsInRange(key, documentId, fromChunkIndex))
                     sparseKeys.Add(key);
             }
 
@@ -135,6 +151,9 @@ public sealed class InMemoryVectorStore : IVectorStore, ISparseSearchable, IChun
 
         return Task.CompletedTask;
     }
+
+    private static bool IsInRange((string DocId, int ChunkIndex) key, string documentId, int fromChunkIndex) =>
+        key.ChunkIndex >= fromChunkIndex && string.Equals(key.DocId, documentId, StringComparison.Ordinal);
 
     /// <inheritdoc />
     /// <remarks>
@@ -457,12 +476,12 @@ public sealed class InMemoryVectorStore : IVectorStore, ISparseSearchable, IChun
     }
 
     private static void RemoveKeysForDocument(
-        Dictionary<(string DocId, int ChunkIndex), DenseEntry> map, string documentId)
+        Dictionary<(string DocId, int ChunkIndex), DenseEntry> map, string documentId, int fromChunkIndex)
     {
         var toRemove = new List<(string DocId, int ChunkIndex)>();
         foreach (var key in map.Keys)
         {
-            if (string.Equals(key.DocId, documentId, StringComparison.Ordinal))
+            if (IsInRange(key, documentId, fromChunkIndex))
                 toRemove.Add(key);
         }
 

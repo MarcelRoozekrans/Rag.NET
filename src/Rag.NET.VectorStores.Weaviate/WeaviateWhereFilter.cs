@@ -16,6 +16,10 @@ public sealed class WeaviateWhereFilter
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? ValueText { get; init; }
 
+    [JsonPropertyName("valueInt")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? ValueInt { get; init; }
+
     [JsonPropertyName("operands")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<WeaviateWhereFilter>? Operands { get; init; }

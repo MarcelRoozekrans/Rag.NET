@@ -154,6 +154,19 @@ public class ConfigureResilienceTests
             DeleteAttempts++;
             return DeleteAttempts <= failures ? throw failure() : Task.CompletedTask;
         }
+
+        public int TailDeleteAttempts { get; private set; }
+
+        public int? LastFromChunkIndex { get; private set; }
+
+        public bool SupportsDeleteFromChunkIndex { get; init; } = true;
+
+        public Task DeleteByDocumentIdAsync(string documentId, int fromChunkIndex, CancellationToken cancellationToken = default)
+        {
+            TailDeleteAttempts++;
+            LastFromChunkIndex = fromChunkIndex;
+            return TailDeleteAttempts <= failures ? throw failure() : Task.CompletedTask;
+        }
     }
 
     private sealed class SparseCountingVectorStore : CountingVectorStore, ISparseSearchable
@@ -456,6 +469,28 @@ public class ConfigureResilienceTests
 
         Assert.Equal(3, inner.DeleteAttempts);
         Assert.Equal(0, inner.StoreAttempts);
+    }
+
+    [Fact]
+    public async Task VectorStore_DeleteFromChunkIndex_TransientFailure_IsRetried()
+    {
+        var inner = new CountingVectorStore(2, Transient);
+
+        await ResilientStoreOver(inner).DeleteByDocumentIdAsync("doc1", 4, TestContext.Current.CancellationToken);
+
+        Assert.Equal(3, inner.TailDeleteAttempts);
+        Assert.Equal(4, inner.LastFromChunkIndex);
+        Assert.Equal(0, inner.DeleteAttempts);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void VectorStore_SupportsDeleteFromChunkIndex_IsTheInnerStoresAnswer(bool innerSupports)
+    {
+        var inner = new CountingVectorStore(0, Transient) { SupportsDeleteFromChunkIndex = innerSupports };
+
+        Assert.Equal(innerSupports, ((IVectorStore)ResilientStoreOver(inner)).SupportsDeleteFromChunkIndex);
     }
 
     // ── 2b. Sparse-variant retry ─────────────────────────────────────────────

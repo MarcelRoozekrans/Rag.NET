@@ -92,6 +92,14 @@ public sealed class FederatedVectorStore : IVectorStore, IScoreScaleAware, IChun
     public Task DeleteByDocumentIdAsync(string documentId, CancellationToken cancellationToken = default) =>
         _stores[_options.PrimaryIndex].DeleteByDocumentIdAsync(documentId, cancellationToken);
 
+    /// <summary>Whether the primary store, which receives every write and delete, supports it.</summary>
+    public bool SupportsDeleteFromChunkIndex => _stores[_options.PrimaryIndex].SupportsDeleteFromChunkIndex;
+
+    /// <summary>Deletes the document's tail from the primary store, like every other delete.</summary>
+    /// <inheritdoc cref="IVectorStore.DeleteByDocumentIdAsync(string, int, CancellationToken)"/>
+    public Task DeleteByDocumentIdAsync(string documentId, int fromChunkIndex, CancellationToken cancellationToken = default) =>
+        _stores[_options.PrimaryIndex].DeleteByDocumentIdAsync(documentId, fromChunkIndex, cancellationToken);
+
     /// <summary>Whether any federated store can serve chunk lookups.</summary>
     /// <remarks>
     /// Any, not all: a federation whose second store cannot do keyed reads still answers from its

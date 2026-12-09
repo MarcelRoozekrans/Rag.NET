@@ -717,34 +717,74 @@ public sealed class RedisVectorStore
             $"{MetadataField} field");
 
     /// <inheritdoc />
-    public async Task DeleteByDocumentIdAsync(
+    public Task DeleteByDocumentIdAsync(
         string documentId, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(documentId);
+        return DeleteAsync(documentId, fromChunkIndex: null, cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public bool SupportsDeleteFromChunkIndex => true;
+
+    /// <inheritdoc />
+    public Task DeleteByDocumentIdAsync(
+        string documentId, int fromChunkIndex, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(documentId);
+        return DeleteAsync(documentId, fromChunkIndex, cancellationToken);
+    }
+
+    private async Task DeleteAsync(string documentId, int? fromChunkIndex, CancellationToken cancellationToken)
+    {
         cancellationToken.ThrowIfCancellationRequested();
         // Deliberately no first-use initialisation here: a delete has nothing to delete from a
         // collection that does not exist, and provisioning one to satisfy it would be pure waste —
         // on pgvector an inline HNSW build under a write-blocking lock, triggered by a delete (#353).
 
-        // Every chunk of one document, found through the tag index rather than by scanning keys:
-        // KEYS blocks the server, and SCAN over a shared Redis walks keys this store did not write.
-        var query = new Query($"@{DocumentIdField}:{{{EscapeTag(documentId)}}}")
+        // The document's chunks, found through the tag and numeric indexes rather than by scanning
+        // keys: KEYS blocks the server, and SCAN over a shared Redis walks keys this store did not
+        // write. A page at a time: deleting a key drops it from the index, so each search returns
+        // the next page from the start, until none is left.
+        var bound = fromChunkIndex is { } from
+            ? string.Create(CultureInfo.InvariantCulture, $" @{ChunkIndexField}:[{from} +inf]")
+            : string.Empty;
+        var query = new Query($"@{DocumentIdField}:{{{EscapeTag(documentId)}}}{bound}")
             .ReturnFields(DocumentIdField)
             .Dialect(2);
-        query.Limit(0, 10_000);
+        query.Limit(0, DeletePageSize);
 
-        var response = await Database.FT().SearchAsync(_indexName, query).ConfigureAwait(false);
-        var keys = new RedisKey[response.Documents.Count];
-        for (var i = 0; i < response.Documents.Count; i++)
+        while (true)
         {
-            keys[i] = response.Documents[i].Id;
-        }
+            cancellationToken.ThrowIfCancellationRequested();
+            NRedisStack.Search.SearchResult response;
+            try
+            {
+                response = await Database.FT().SearchAsync(_indexName, query).ConfigureAwait(false);
+            }
+            catch (RedisServerException exception) when (IsUnknownIndex(exception))
+            {
+                // No index yet: nothing has been stored, so there is nothing to delete (#1210).
+                return;
+            }
 
-        if (keys.Length > 0)
-        {
-            _ = await Database.KeyDeleteAsync(keys).ConfigureAwait(false);
+            if (response.Documents.Count == 0)
+                return;
+
+            var keys = new RedisKey[response.Documents.Count];
+            for (var i = 0; i < response.Documents.Count; i++)
+            {
+                keys[i] = response.Documents[i].Id;
+            }
+
+            // A page that deletes nothing would come back unchanged, so stop rather than loop.
+            if (await Database.KeyDeleteAsync(keys).ConfigureAwait(false) == 0)
+                return;
         }
     }
+
+    /// <summary>How many keys one delete removes at a time.</summary>
+    private const int DeletePageSize = 1_000;
 
     /// <summary>Cosine distance as the similarity every threshold in this library assumes.</summary>
     /// <param name="distance">RediSearch's <c>vector_score</c>, a cosine distance in [0, 2].</param>
