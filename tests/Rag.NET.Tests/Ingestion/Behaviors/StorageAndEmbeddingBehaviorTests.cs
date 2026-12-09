@@ -300,9 +300,9 @@ public class StorageAndEmbeddingBehaviorTests
         Assert.Equal(["store doc-1#0", "delete custom://set", "store custom://set#0"], calls);
     }
 
-    private static IVectorStore RecordingRangeDeleteStore(List<string> calls)
+    private static IVectorStore RecordingRangeDeleteStore(List<string> calls, bool sparse = false)
     {
-        var vectorStore = RecordingTailDeleteStore(calls);
+        var vectorStore = RecordingTailDeleteStore(calls, sparse);
         vectorStore.SupportsDeleteChunkIndexRange.Returns(true);
         vectorStore.DeleteByDocumentIdAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
             .Returns(call =>
@@ -400,6 +400,34 @@ public class StorageAndEmbeddingBehaviorTests
                 "delete custom://set",
                 "store " + string.Join(",", indices.Select(i => string.Create(CultureInfo.InvariantCulture, $"custom://set#{i}"))),
             ],
+            calls);
+    }
+
+    /// <summary>
+    /// A federation is not sparse-searchable itself, but its primary, which takes every write, can
+    /// hold sparse vectors; writing first would leave them on the rewritten indices, so it deletes
+    /// first like the primary would.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Storage_DeletesFirst_OnAFederationWhosePrimaryIsSparseCapable(bool sparsePrimary)
+    {
+        var calls = new List<string>();
+        var federation = new Rag.NET.Storage.FederatedVectorStore(
+            [RecordingRangeDeleteStore(calls, sparsePrimary), Substitute.For<IVectorStore>()], new FederatedStoreOptions());
+        var sut = new StorageBehavior { VectorStore = federation, Bm25Index = Substitute.For<IBm25Index>() };
+        var ctx = MakeContext();
+        ctx.AdditionalAppendOnlyPurgeIds.Add("custom://set");
+        ctx.EmbeddedChunks.Add(Embedded("doc-1", 0));
+        ctx.EmbeddedChunks.Add(Embedded("custom://set", 0));
+
+        _ = await sut.HandleAsync(ctx, TestContext.Current.CancellationToken, NeverCalledNext);
+
+        Assert.Equal(
+            sparsePrimary
+                ? ["store doc-1#0", "delete custom://set", "store custom://set#0"]
+                : ["store doc-1#0,custom://set#0", "delete custom://set min..-1", "delete custom://set 1..max"],
             calls);
     }
 

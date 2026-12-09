@@ -37,10 +37,12 @@ namespace Rag.NET.GraphRag;
 /// <para>
 /// <b>It replaces rather than adds (#1112).</b> The document's earlier graph chunks go, and a batch
 /// holding community reports replaces the whole report set, stored under
-/// <see cref="GraphProjectionRebuilder.ReportDocumentId"/>. On a store that can delete a range of
-/// chunk indices the new chunks are written first and the old surplus trimmed after, so a failed
-/// write leaves the previous version searchable (#1213); on any other store the old chunks are
-/// deleted before the new ones are written.
+/// <see cref="GraphProjectionRebuilder.ReportDocumentId"/>. Through
+/// <c>DocumentReplacement.StoreReplacingAsync</c>: on a store that can delete a range of chunk
+/// indices and holds no sparse vectors, with new chunks numbered without gaps, as extraction and
+/// detection number them, the new chunks are written first and the old surplus trimmed after, so a
+/// failed write leaves no graph chunk absent, only some not yet replaced (#1213). Otherwise the old
+/// chunks are deleted before the new ones are written.
 /// </para>
 /// <para>
 /// <b>Report chunks are published in generation order (#1129).</b> Given the graph store, the router

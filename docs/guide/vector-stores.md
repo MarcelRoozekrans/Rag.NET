@@ -215,7 +215,9 @@ Graph chunks are numbered down from -1, so a shorter version of them leaves its 
 new run, where the tail delete does not reach. `DeleteByDocumentIdAsync(documentId, fromChunkIndex,
 toChunkIndex)` takes both bounds, inclusive, and is reported by `SupportsDeleteChunkIndexRange`. With
 it, a replaced document's new chunks only have to hold a contiguous run, `0..n-1` or `-n..-1`: they
-are written first, and everything below and above the run is trimmed after. Every store in this
+are written first, and everything below and above the run is trimmed after. A failed write skips
+the trim, so nothing goes missing, though a store that writes in batches may already have replaced
+part of the document. Every store in this
 library implements it too, and the decorators forward it.
 
 The library replaces documents this way wherever it replaces one wholesale: the corpus RAPTOR tree,
@@ -224,8 +226,8 @@ in the ingest path and in `RaptorTreeRebuilder`; any other id a behaviour adds t
 sets, on ingest and on re-index. On a store with only the tail delete, only the corpus tree is
 replaced write-first, because the library numbers it from 0 in every version. A new run with a gap
 or a duplicate index falls back to deleting first. So does a store that also implements
-`ISparseSearchable`: a dense write does not replace a sparse vector on every store, so writing first
-would leave the previous version's sparse vectors behind.
+`ISparseSearchable`, or a federation whose primary does: a dense write does not replace a sparse
+vector on every store, so writing first would leave the previous version's sparse vectors behind.
 
 Azure AI Search and Qdrant also remove, in either trim, the document's records still stored under
 a random key from an earlier version, at any index. A write never replaces those, so they would

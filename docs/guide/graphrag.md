@@ -302,9 +302,11 @@ What a document contributed to the graph leaves with it (#1112):
 
 - **Re-ingest replaces.** Graph extraction first removes what an earlier ingest of the document
   wrote, with or without `IngestionOptions.Overwrite`, and the document's graph chunks are replaced.
-  On a store that reports `SupportsDeleteChunkIndexRange` and is not sparse-capable, the new graph
-  chunks are written before the old surplus is trimmed, so a failed write leaves the previous ones
-  searchable; any other store deletes them first. See
+  On a store that reports `SupportsDeleteChunkIndexRange` and holds no sparse vectors, the new graph
+  chunks, numbered `-1..-n` without gaps, are written before the old surplus is trimmed. A failed
+  write skips the trim, so no graph chunk goes missing; a store that writes in batches or one chunk
+  at a time may have replaced some of them already, leaving a mix of old and new. Any other store,
+  the default in-memory one included, deletes them first. See
   [Vector stores](vector-stores.md#replacing-a-document-without-a-gap).
   A re-ingest used to append: each one added another copy of the description and stored every edge
   again.
@@ -368,8 +370,9 @@ registers `GraphChunkReembedder` as an `IReindexParticipant`.
 The chunks are read back by key, so the graph chunk store must implement `IChunkLookup` and be able
 to read back every chunk it holds: its `SupportsLookupOfEveryChunk` must be true, as it is for every
 bundled vector store. Each write replaces everything under the document's or the set's id: on a
-store that can delete a range of chunk indices it writes first and trims around the re-embedded run,
-otherwise it deletes first, so a store that does not replace a chunk stored again under its key
+store that can delete a range of chunk indices and holds no sparse vectors, when the re-embedded
+chunks form a run without gaps, it writes first and trims around the run; otherwise it deletes
+first, so a store that does not replace a chunk stored again under its key
 keeps one copy. Either way, a lookup that missed some chunks would let the delete or the trim lose
 them. The exception is `ReembedAllAsync` on a graph
 chunk store shared with the documents, described below. With a store that cannot read back every chunk,

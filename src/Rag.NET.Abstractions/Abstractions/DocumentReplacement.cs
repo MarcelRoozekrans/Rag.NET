@@ -23,8 +23,8 @@ internal static class DocumentReplacement
     /// <remarks>
     /// <para>
     /// <b>Write, then trim both sides,</b> when the store reports
-    /// <see cref="IVectorStore.SupportsDeleteChunkIndexRange"/> and is not
-    /// <see cref="ISparseSearchable"/>, and each replaced document's new chunks hold a contiguous
+    /// <see cref="IVectorStore.SupportsDeleteChunkIndexRange"/> and holds no sparse vectors, being
+    /// neither <see cref="ISparseSearchable"/> nor a federation over one, and each replaced document's new chunks hold a contiguous
     /// run of indices <c>lo..hi</c>: <c>0..n-1</c> for document chunks and the corpus RAPTOR tree,
     /// <c>-n..-1</c> for graph chunks (#1213). The upsert on <c>(DocumentId, ChunkIndex)</c>
     /// replaces each of those, and the trims remove every index below <c>lo</c> and above
@@ -69,7 +69,7 @@ internal static class DocumentReplacement
             return;
         }
 
-        if (store is not ISparseSearchable && TryFindRuns(chunks, replacedDocumentIds, out var runs))
+        if (!HoldsSparseVectors(store) && TryFindRuns(chunks, replacedDocumentIds, out var runs))
         {
             if (store.SupportsDeleteChunkIndexRange)
             {
@@ -111,6 +111,12 @@ internal static class DocumentReplacement
 
         await store.StoreAsync(replaced, cancellationToken).ConfigureAwait(false);
     }
+
+    /// <summary>
+    /// Whether <paramref name="store"/>, or the store its writes reach, can hold sparse vectors.
+    /// </summary>
+    internal static bool HoldsSparseVectors(IVectorStore store) =>
+        store is ISparseSearchable or ISparseVectorHolder { HoldsSparseVectors: true };
 
     /// <summary>
     /// Removes the document's chunks outside its new run, or all of them when it has no new chunks.
