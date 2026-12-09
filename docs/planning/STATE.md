@@ -1,14 +1,22 @@
-**Last updated:** 2026-12-09. **Next:** #1103, picked by the operator on 2026-12-09, on branch
-`fix/raptor-skip-failed-summaries`. `Rag.NET.Raptor`'s `RaptorIngestionBehavior` lets a
-`ModelCallException` from `SummarizeAsync` or `EmbedSummaryAsync` fail the whole document; the
-issue proposes an `OnModelFailure` convention, Skip or Fail, that #1106, #1107 and #1108 reuse.
-Start by reading #1103 and checking each claim against the current source, not 2.0.1, then put
-the convention's shape and default to the operator before writing it, since it is new public API.
-Release PR #1198, 3.7.0, carries #1195 and #1200 and is the operator's to merge. Open: #1207,
-remove the simulator's store-certificate override once dotnet/aspnetcore#70027 ships, blocked
-upstream. #1197, the GraphRAG re-index cannot detect lost graph chunks of a document whose
-entities were all merged into another document's; it needs a per-document contribution query on
-`IGraphStore`, a design decision. The other feature requests are #1104 to #1108.
+**Last updated:** 2026-12-09. **Next:** merge #1209, which closes #1103, once CI and CodeRabbit are
+green, then record the merge here and confirm the `feat` reaches the release-please PR. Release PR
+#1198, 3.7.0, carries #1195 and #1200 and is the operator's to merge. Open: #1207, remove the
+simulator's store-certificate override once dotnet/aspnetcore#70027 ships, blocked upstream. #1197,
+the GraphRAG re-index cannot detect lost graph chunks of a document whose entities were all merged
+into another document's; it needs a per-document contribution query on `IGraphStore`, a design
+decision. The other feature requests are #1104 to #1108; #1106, #1107 and #1108 reuse #1103's
+`ModelFailureHandling`.
+
+**#1209, open**, closes #1103, on `fix/raptor-skip-failed-summaries`. The operator chose on
+2026-12-09: a shared public enum `ModelFailureHandling { Throw, Skip }` in `Rag.NET.Abstractions`,
+exposed as `OnModelFailure` on each options class; default `Throw`; `Skip` catches only
+`ModelCallException`, while cancellation, `CallRefusedException` and other exceptions propagate. All
+four related fixes are in the PR: summaries are numbered from the highest leaf index + 1; summaries
+pass through the registered `IChunkSanitiser`s, rewrite only, since the contract cannot reject; a
+failed or skipped corpus build hands its growth-baseline claim back, so the next ingest retries;
+and `StorageBehavior` deletes `AdditionalAppendOnlyPurgeIds` from the vector store before writing,
+so a shrinking corpus tree leaves no orphans. `RaptorTreeRebuilder` always propagates a model
+failure. A `feat` commit, so it releases a minor.
 
 **#1206, merged** as f95815ce on 2026-12-09, closes #1128. The Azure AI Search simulator stalled
 because Kestrel deadlocks at bind when it watches a certificate loaded from a file,
