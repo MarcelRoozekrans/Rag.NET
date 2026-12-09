@@ -523,7 +523,9 @@ ingest-triggered path did not, so surplus summaries from a shrinking tree surviv
 retrieval could still return. `StorageBehavior` now also deletes every id in
 `AdditionalAppendOnlyPurgeIds` from the vector store before it writes the ingest's chunks. Between
 that delete and the write the corpus tree is briefly absent from vector search, as it is during
-`RebuildAsync`. A store built before the fix keeps its orphans until the next build or rebuild.
+`RebuildAsync`. If that write fails, the tree stays absent until the next ingest rebuilds it:
+RAPTOR treats a build whose storage failed as not built. #1211 tracks replacing the tree without
+that window. A store built before the fix keeps its orphans until the next build or rebuild.
 
 **Fixed in Phase 6.2.17 — `RebuildAsync` now writes BM25 ([#487]).** It used to write the rebuilt
 tree through `IVectorStore` directly with no corresponding BM25 update, so after a rebuild the two

@@ -18,6 +18,18 @@ and `StorageBehavior` deletes `AdditionalAppendOnlyPurgeIds` from the vector sto
 so a shrinking corpus tree leaves no orphans. `RaptorTreeRebuilder` always propagates a model
 failure. A `feat` commit, so it releases a minor.
 
+CodeRabbit round 1 found a pre-existing defect: `StorageBehavior` called `RemoveDocumentAsync` on
+every `IDocumentScopedStore` after RAPTOR had written that document's leaves, so through the full
+pipeline the corpus leaf store never held more than the document being ingested. The operator chose
+on 2026-12-09 that the writer replaces: RAPTOR removes the document's previous leaves before adding,
+and `StorageBehavior` no longer clears document-scoped stores on a plain re-ingest; `Overwrite` and
+`DeleteAsync` still do. `StorageBehavior.DocumentScopedStores` stays, unread, until the next major.
+The `raptorcorpus` benchmark arm wrote leaves directly and rebuilt once, so its numbers stand. Also
+fixed: `StorageBehavior` writes the ingesting document's chunks before deleting the replaced ids,
+because PgVector's delete fails on a fresh database, #1210; and RAPTOR hands its build claim back
+when storage throws. Filed: #1210, and #1211, replacing a document in the vector store without the
+window where it is absent, a new `IVectorStore` API.
+
 **#1206, merged** as f95815ce on 2026-12-09, closes #1128. The Azure AI Search simulator stalled
 because Kestrel deadlocks at bind when it watches a certificate loaded from a file,
 dotnet/aspnetcore#70027, open upstream, and the image configures its certificate by path. A
