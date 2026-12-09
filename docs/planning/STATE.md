@@ -1,9 +1,14 @@
-**Last updated:** 2026-12-09. **Next:** pick the next item with the operator. Release PR #1198,
-3.7.0, carries #1195 and #1200 and is the operator's to merge. Open: #1207, remove the simulator's
-store-certificate override once dotnet/aspnetcore#70027 ships, blocked upstream. #1197, the GraphRAG
-re-index cannot detect lost graph chunks of a document whose entities were all merged into another
-document's; it needs a per-document contribution query on `IGraphStore`, a design decision. The
-feature requests #1103 to #1108.
+**Last updated:** 2026-12-09. **Next:** #1103, picked by the operator on 2026-12-09, on branch
+`fix/raptor-skip-failed-summaries`. `Rag.NET.Raptor`'s `RaptorIngestionBehavior` lets a
+`ModelCallException` from `SummarizeAsync` or `EmbedSummaryAsync` fail the whole document; the
+issue proposes an `OnModelFailure` convention, Skip or Fail, that #1106, #1107 and #1108 reuse.
+Start by reading #1103 and checking each claim against the current source, not 2.0.1, then put
+the convention's shape and default to the operator before writing it, since it is new public API.
+Release PR #1198, 3.7.0, carries #1195 and #1200 and is the operator's to merge. Open: #1207,
+remove the simulator's store-certificate override once dotnet/aspnetcore#70027 ships, blocked
+upstream. #1197, the GraphRAG re-index cannot detect lost graph chunks of a document whose
+entities were all merged into another document's; it needs a per-document contribution query on
+`IGraphStore`, a design decision. The other feature requests are #1104 to #1108.
 
 **#1206, merged** as f95815ce on 2026-12-09, closes #1128. The Azure AI Search simulator stalled
 because Kestrel deadlocks at bind when it watches a certificate loaded from a file,
