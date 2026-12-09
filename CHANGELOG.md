@@ -1,5 +1,20 @@
 # Changelog
 
+## [3.7.0](https://github.com/MarcelRoozekrans/Rag.NET/compare/v3.6.0...v3.7.0) (2026-12-09)
+
+
+### Features
+
+* **raptor:** skip summaries on a model failure with OnModelFailure ([#1209](https://github.com/MarcelRoozekrans/Rag.NET/issues/1209)) ([ee231c5](https://github.com/MarcelRoozekrans/Rag.NET/commit/ee231c5a6204e4e61bb9a8825fbd677b178af34d)), closes [#1103](https://github.com/MarcelRoozekrans/Rag.NET/issues/1103) [#1103](https://github.com/MarcelRoozekrans/Rag.NET/issues/1103)
+* **reindex:** re-embed GraphRAG's chunk store with the documents ([70a523b](https://github.com/MarcelRoozekrans/Rag.NET/commit/70a523bded83cd4e707fca02b48472732812b2c4)), closes [#1189](https://github.com/MarcelRoozekrans/Rag.NET/issues/1189)
+* **vectorstores:** replace a document without a window where it is absent ([5822562](https://github.com/MarcelRoozekrans/Rag.NET/commit/582256221ac1442bf5f60b157c98b76e31f4d472))
+
+
+### Bug Fixes
+
+* **deps:** update dependency langchain-core to v1.9.1 ([#1194](https://github.com/MarcelRoozekrans/Rag.NET/issues/1194)) ([4d570a4](https://github.com/MarcelRoozekrans/Rag.NET/commit/4d570a40ba5d9f6ff169136de28c1bf5c2ea485b))
+* **qdrant:** derive dense point ids from the chunk key ([b633590](https://github.com/MarcelRoozekrans/Rag.NET/commit/b633590cedafe141ea6f0c16ca2c1454d5bbbb5a)), closes [#1196](https://github.com/MarcelRoozekrans/Rag.NET/issues/1196)
+
 ## [3.6.0](https://github.com/MarcelRoozekrans/Rag.NET/compare/v3.5.1...v3.6.0) (2026-12-08)
 
 
