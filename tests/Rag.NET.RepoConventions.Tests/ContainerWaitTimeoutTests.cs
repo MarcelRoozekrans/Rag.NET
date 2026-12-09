@@ -3,8 +3,8 @@ using Xunit;
 namespace Rag.NET.RepoConventions.Tests;
 
 /// <summary>
-/// Pins a bounded container wait, and a readable hang dump, onto every workflow step that starts
-/// Testcontainers suites.
+/// Pins a bounded container wait onto every workflow step that starts Testcontainers suites.
+/// <see cref="HangBoundTests"/> pins the hang dump, a heap dump for the reason below.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -41,15 +41,5 @@ public sealed class ContainerWaitTimeoutTests
             $"{workflow} has no step named '{stepName}', so this guard is asserting nothing. " +
             "Either the step was renamed or this test is stale.");
         Assert.Contains("TESTCONTAINERS_WAIT_STRATEGY_TIMEOUT: \"00:03:00\"", step, StringComparison.Ordinal);
-    }
-
-    /// <summary>The hang dump must hold the heap, so a hung await can be found in it.</summary>
-    [Fact]
-    public void TheDockerTierHangDumpHoldsTheHeap()
-    {
-        var step = TestProject.ReadWorkflowStep(TestProject.WorkflowPath("ci.yml"), "Test (Docker tier)");
-
-        Assert.Contains("--hangdump-type Heap", step, StringComparison.Ordinal);
-        Assert.DoesNotContain("--hangdump-type Mini", step, StringComparison.Ordinal);
     }
 }

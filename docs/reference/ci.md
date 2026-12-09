@@ -831,11 +831,14 @@ handed to a builder, a pin without a digest, a lookup with no pin, and a pin not
 project that starts containers without declaring `RequiresDocker`, such as `tests/Rag.NET.Testing`,
 sets `<RagNetUsesContainerImages>true</RagNetUsesContainerImages>` to get the lookup.
 
-**A hung suite fails after 10 minutes.** The Docker tier runs with
+**A hung suite fails after 10 minutes.** Both tiers run with
 `--hangdump --hangdump-timeout 10m --hangdump-type Heap`. When a test app shows no activity for 10
 minutes, Microsoft.Testing.Platform prints the tests still running, writes a heap dump, kills the
-app and fails the step. The dumps are uploaded as the `hang-dumps` artifact. Before #1110 one stalled
-suite used up the job's 45 minutes and named no test. A heap dump, not a mini dump, because a mini
+app and fails the step. Each leg uploads its dumps as the `hang-dumps-<os>` artifact. Before #1110
+one stalled Docker-tier suite used up the job's 45 minutes and named no test, and before #1216 a
+fast-tier suite did the same. Each tier step also has its own timeout, 20 minutes for the fast tier
+and 25 for the Docker tier, and the job's 60 minutes outlast both, so a hang in either tier still
+leaves time for the upload. `HangBoundTests` pins these bounds. A heap dump, not a mini dump, because a mini
 dump holds no managed heap: the one from #1128 showed every thread idle and could not show which
 await never finished.
 

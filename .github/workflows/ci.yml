@@ -79,7 +79,10 @@ jobs:
         os: [ubuntu-latest, windows-latest]
     # Generous for a run measured in minutes, and far below the 360-minute default. A Testcontainers
     # image pull that hangs otherwise burns six hours of runner time before anyone is told.
-    timeout-minutes: 45
+    # It must outlast setup, both tier step timeouts and the hang dump upload, or a hang in each tier
+    # lets this limit cancel the leg first, and a cancelled job runs no failure() step: about 5
+    # minutes of setup, 20 and 25 for the tiers, and 5 to report. HangBoundTests checks the sum.
+    timeout-minutes: 60
     permissions:
       contents: read
       id-token: write   # Codecov upload via OIDC, no token secret
@@ -173,11 +176,19 @@ jobs:
       # and was rejected: it pays a rebuild per project across 64 of them, and it repairs the
       # symptom by making the missing build happen silently instead of reporting it.
       - name: Test (fast tier)
+        # Ends the step before the job limit, so the Docker tier still runs and the hang dump upload
+        # below still has time. The tier takes 5 to 8 minutes on main; a hang in its last suite
+        # fires the dump about 10 minutes later.
+        timeout-minutes: 20
         # MSBuild reads the variable as the TestingPlatformCommandLineArguments property, which
         # dotnet test hands to every test app: one Cobertura file per project lands next to its
         # failure log under bin/Release, and Codecov merges them.
+        #
+        # The hang dump bounds each test app as it does in the Docker tier, #1216. The net11.0 run
+        # of Rag.NET.GraphRag.Tests once printed nothing for 37 minutes until the job limit
+        # cancelled the leg, with no test named. See the Docker tier for what the arguments do.
         env:
-          TestingPlatformCommandLineArguments: --coverage --coverage-output-format cobertura --coverage-settings ${{ github.workspace }}/coverage.config.xml
+          TestingPlatformCommandLineArguments: --coverage --coverage-output-format cobertura --coverage-settings ${{ github.workspace }}/coverage.config.xml --hangdump --hangdump-timeout 10m --hangdump-type Heap
         shell: bash
         run: |
           projects=$(grep -l 'Microsoft.NET.Test.Sdk' tests/*/*.csproj \
@@ -226,8 +237,8 @@ jobs:
       - name: Test (Docker tier)
         # Linux-only: Testcontainers uses Linux images. See the job-level comment.
         if: matrix.os == 'ubuntu-latest'
-        # Ends the step before the 45-minute job limit, so a hang that starts late, or several in a
-        # row, still leaves time for the hang dump upload below. A cancelled job runs no failure()
+        # Ends the step before the job limit, so a hang that starts late, or several in a row, still
+        # leaves time for the hang dump upload below. A cancelled job runs no failure()
         # step. The tier takes about 9 minutes on main.
         timeout-minutes: 25
         # MSBuild reads the variable as the TestingPlatformCommandLineArguments property, which
@@ -291,13 +302,15 @@ jobs:
             exit 1
           fi
 
-      # The dumps the hang timeout above writes, for a debugger. A heap dump holds the managed heap,
-      # so it is larger than the 20 MB of a mini dump; it is uploaded only when a step fails.
+      # The dumps the hang timeouts above write, for a debugger. A heap dump holds the managed heap,
+      # so it is larger than the 20 MB of a mini dump; it is uploaded only when a step fails. Both
+      # legs run the fast tier, so both upload, each under its own name: upload-artifact refuses a
+      # second artifact of the same name in one run. The path holds both tiers' results directories.
       - name: Upload hang dumps
-        if: failure() && matrix.os == 'ubuntu-latest'
+        if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: hang-dumps
+          name: hang-dumps-${{ matrix.os }}
           path: tests/*/bin/Release/**/TestResults/*_hang.dmp
           if-no-files-found: ignore
           retention-days: 7

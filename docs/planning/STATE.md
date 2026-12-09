@@ -1,12 +1,19 @@
-**Last updated:** 2026-12-09. **Next:** #1216, give CI's fast tier the hang dump and step timeout
-the Docker tier has, then #1213, the same gap in GraphRAG, and #1215, the same gap on
-sparse-capable stores. Release PR #1198,
-3.7.0, carries #1195, #1200, #1209 and #1214 and is the operator's to merge. Open: #1207, remove the
+**Last updated:** 2026-12-09. **Next:** merge the PR on `ci/fast-tier-hangdump`, which closes
+#1216, once CI and CodeRabbit are green, then record the merge here. Then #1213, the write-first gap
+in GraphRAG, and #1215, the same gap on sparse-capable stores. Release PR #1198 merged and v3.7.0,
+carrying #1195, #1200, #1209 and #1214, was published on 2026-12-09. Open: #1207, remove the
 simulator's store-certificate override once dotnet/aspnetcore#70027 ships, blocked upstream. #1197,
 the GraphRAG re-index cannot detect lost graph chunks of a document whose entities were all merged
 into another document's; it needs a per-document contribution query on `IGraphStore`, a design
 decision. The other feature requests are #1104 to #1108; #1106, #1107 and #1108 reuse #1103's
 `ModelFailureHandling`.
+
+**#1216, open PR** on `ci/fast-tier-hangdump`. The fast tier now runs with
+`--hangdump --hangdump-timeout 10m --hangdump-type Heap` and `timeout-minutes: 20`: it takes 5 to 8
+minutes on main, plus 10 for a hang in its last suite. The job limit rose from 45 to 60 minutes,
+because 5 of setup, 20 and 25 for the tiers and 5 for reporting do not fit in 45. Both legs now
+upload hang dumps, as `hang-dumps-<os>`. The new `HangBoundTests` pins all of it, and the
+Docker-only hang checks moved there from `ContainerImagePinningTests` and `ContainerWaitTimeoutTests`.
 
 **#1211 and #1210, merged** as #1214, `58225622`, on 2026-12-09. The operator chose on
 2026-12-09: `IVectorStore` gains `bool SupportsDeleteFromChunkIndex` and an overload
