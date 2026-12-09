@@ -893,7 +893,7 @@ services.AddRagNet(rag => rag
 
 ### Index lifecycle
 
-`CreateCollectionAsync(name, dimensions)` creates a serverless index (cloud/region from the options; cosine metric — dotproduct when sparse vectors are enabled) and polls `describe` until the index reports ready, bounded by `PineconeOptions.IndexReadyTimeout` (default 2 minutes; serverless creation typically takes under a minute, Pinecone Local is ready instantly). Deleting a missing index is a no-op; storing or searching against a missing index fails fast with an exception naming `CreateCollectionAsync` as the fix.
+`CreateCollectionAsync(name, dimensions)` creates a serverless index (cloud/region from the options; cosine metric — dotproduct when sparse vectors are enabled) polls `describe` until the index reports ready, then polls the index's data-plane host until it answers, bounded together by `PineconeOptions.IndexReadyTimeout` (default 2 minutes; serverless creation typically takes under a minute). The second wait is there because Pinecone Local reports an index ready before its port accepts connections. Deleting a missing index is a no-op; storing or searching creates a missing index on first use.
 
 ### Local development (Pinecone Local)
 

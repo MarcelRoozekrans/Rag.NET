@@ -313,8 +313,9 @@ public class PineconeVectorStore
 
     /// <summary>
     /// Creates a serverless index (cloud/region from <see cref="PineconeOptions"/>;
-    /// metric per <see cref="IndexMetric"/>) and polls describe until it reports ready,
-    /// bounded by <see cref="PineconeOptions.IndexReadyTimeout"/>.
+    /// metric per <see cref="IndexMetric"/>), polls describe until it reports ready, then its
+    /// data-plane host until that answers too, bounded together by
+    /// <see cref="PineconeOptions.IndexReadyTimeout"/>.
     /// </summary>
     public async Task CreateCollectionAsync(
         string name,
@@ -818,6 +819,33 @@ public class PineconeVectorStore
             await Task.Delay(ReadyPollInterval, cancellationToken).ConfigureAwait(false);
             model = await _client.DescribeIndexAsync(name, cancellationToken: cancellationToken)
                 .ConfigureAwait(false);
+        }
+
+        // Ready on the control plane does not mean the index host answers yet. Pinecone Local
+        // reports a new index ready before its data-plane port accepts connections, and the first
+        // upsert then failed with gRPC Unavailable (#1224). Probe the host until it answers,
+        // within the same timeout.
+        var index = _client.Index(name: name, host: model.Host);
+        while (true)
+        {
+            try
+            {
+                _ = await index.DescribeIndexStatsAsync(new DescribeIndexStatsRequest(), cancellationToken: cancellationToken)
+                    .ConfigureAwait(false);
+                return;
+            }
+            catch (PineconeApiException exception)
+            {
+                if (Stopwatch.GetElapsedTime(start) >= _options.IndexReadyTimeout)
+                {
+                    throw new InvalidOperationException(
+                        $"Pinecone index '{name}' was reported ready, but its host '{model.Host}' did not answer within "
+                        + $"{_options.IndexReadyTimeout}.",
+                        exception);
+                }
+
+                await Task.Delay(ReadyPollInterval, cancellationToken).ConfigureAwait(false);
+            }
         }
     }
 
