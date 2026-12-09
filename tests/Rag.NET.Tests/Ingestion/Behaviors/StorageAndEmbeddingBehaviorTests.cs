@@ -127,18 +127,24 @@ public class StorageAndEmbeddingBehaviorTests
     /// duplication this method exists to prevent (#336).
     /// </para>
     /// <para>
-    /// The vector store is not purged for these ids and must not be: it upserts on
-    /// <c>(DocumentId, ChunkIndex)</c>, so it was never the half that accumulated, and deleting
-    /// there would reintroduce the shrinking-tree strand this does not address.
+    /// The vector store is purged for these ids too, before the new chunks are stored (#1103). It
+    /// upserts on <c>(DocumentId, ChunkIndex)</c>, so it never doubled, but a rebuilt tree with
+    /// fewer summaries than the last one left the surplus searchable. The ingesting document's own
+    /// id is still not deleted from the vector store: see <c>RemovePreviousAppendOnlyEntriesAsync</c>.
     /// </para>
     /// </remarks>
     [Fact]
-    public async Task Storage_PurgesAppendOnlyEntries_ForAdditionalDocumentIds()
+    public async Task Storage_PurgesAdditionalDocumentIds_FromEveryStore()
     {
         var ct = TestContext.Current.CancellationToken;
         var vectorStore = Substitute.For<IVectorStore>();
         var bm25 = Substitute.For<IBm25Index>();
         var dataManager = Substitute.For<IRagDataManager>();
+        var calls = new List<string>();
+        vectorStore.DeleteByDocumentIdAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(call => { calls.Add($"delete {call.ArgAt<string>(0)}"); return Task.CompletedTask; });
+        vectorStore.StoreAsync(Arg.Any<IReadOnlyList<EmbeddedChunk>>(), Arg.Any<CancellationToken>())
+            .Returns(_ => { calls.Add("store"); return Task.CompletedTask; });
 
         var sut = new StorageBehavior
         {
@@ -160,10 +166,13 @@ public class StorageAndEmbeddingBehaviorTests
         bm25.Received(1).Remove("raptor://corpus-tree");
         dataManager.Received(1).Remove("raptor://corpus-tree");
 
-        // The ingesting document is still purged, and the vector store is still not.
+        // The ingesting document is still purged from BM25, and not from the vector store.
         bm25.Received(1).Remove(ctx.Metadata.DocumentId);
-        await vectorStore.DidNotReceive().DeleteByDocumentIdAsync(
-            "raptor://corpus-tree", Arg.Any<CancellationToken>());
+        await vectorStore.DidNotReceive().DeleteByDocumentIdAsync("doc-1", Arg.Any<CancellationToken>());
+
+        // The extra id is deleted from the vector store before the new chunks are written, or the
+        // delete would take the rebuilt tree with it.
+        Assert.Equal(["delete raptor://corpus-tree", "store"], calls);
     }
 
     [Fact]

@@ -1,5 +1,6 @@
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Rag.NET.Abstractions;
 using Rag.NET.Models.Options;
 using Rag.NET.DependencyInjection;
@@ -78,13 +79,7 @@ public static class RagBuilderExtensions
                 sp => sp.GetRequiredService<IRaptorLeafStore>());
         }
 
-        builder.Services.AddSingleton<RaptorIngestionBehavior>(sp =>
-            new RaptorIngestionBehavior(
-                options.SummaryChatClient ?? sp.GetRequiredService<IChatClient>(),
-                options.SummaryEmbedder ?? sp.GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>(),
-                sp.GetService<EmbeddingPurposeOptions>(),
-                options,
-                sp.GetService<IRaptorLeafStore>()));
+        builder.Services.AddSingleton<RaptorIngestionBehavior>(sp => CreateIngestionBehavior(sp, options));
 
         if (leafStorePath is not null)
         {
@@ -110,6 +105,20 @@ public static class RagBuilderExtensions
 
         return builder;
     }
+
+    /// <summary>Builds the ingestion behaviour from the container and the configured options.</summary>
+    /// <param name="sp">The container.</param>
+    /// <param name="options">The configured ingestion options.</param>
+    /// <returns>The behaviour, with the registered sanitisers its summaries pass through (#1103).</returns>
+    private static RaptorIngestionBehavior CreateIngestionBehavior(IServiceProvider sp, RaptorOptions options) =>
+        new(
+            options.SummaryChatClient ?? sp.GetRequiredService<IChatClient>(),
+            options.SummaryEmbedder ?? sp.GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>(),
+            sp.GetService<EmbeddingPurposeOptions>(),
+            options,
+            sp.GetService<IRaptorLeafStore>(),
+            sp.GetServices<IChunkSanitiser>(),
+            sp.GetService<ILogger<RaptorIngestionBehavior>>());
 
     /// <summary>
     /// Rejects two <see cref="RaptorTreeScope.Corpus"/> misconfigurations that would otherwise fail

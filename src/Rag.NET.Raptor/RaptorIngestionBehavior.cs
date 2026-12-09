@@ -1,5 +1,8 @@
 using System.Runtime.InteropServices;
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Rag.NET.Abstractions;
 using Rag.NET.Ingestion;
 using Rag.NET.Models;
 using Rag.NET.Models.Options;
@@ -13,7 +16,7 @@ namespace Rag.NET.Raptor;
 /// Ingestion behavior that builds a RAPTOR tree of recursive summaries.
 /// Position: after EmbeddingBehavior, before StorageBehavior.
 /// </summary>
-public sealed class RaptorIngestionBehavior(
+public sealed partial class RaptorIngestionBehavior(
     IChatClient chatClient,
     IEmbeddingGenerator<string, Embedding<float>> embedder,
     RaptorOptions options,
@@ -34,6 +37,8 @@ public sealed class RaptorIngestionBehavior(
     private readonly Lock _buildGate = new();
     private int _leavesAtLastBuild = -1;
     private readonly EmbeddingPurposeOptions? _embeddingPurpose;
+    private readonly IChunkSanitiser[] _sanitisers = [];
+    private readonly ILogger _logger = NullLogger.Instance;
 
     /// <summary>
     /// Creates the behaviour with the embedding purpose hook (#888). Cluster summaries are stored
@@ -57,6 +62,33 @@ public sealed class RaptorIngestionBehavior(
         _embeddingPurpose = embeddingPurpose;
     }
 
+    /// <summary>
+    /// Creates the behaviour with the sanitisers its summaries pass through and a logger for
+    /// skipped trees (#1103). Summaries are model-written text added after
+    /// <c>ChunkSanitiserBehavior</c> has run, so nothing else sanitises them.
+    /// </summary>
+    /// <param name="chatClient">Writes the cluster summaries.</param>
+    /// <param name="embedder">Embeds the summaries unless <see cref="RaptorOptions.SummaryEmbedder"/> is set.</param>
+    /// <param name="embeddingPurpose">The purpose hook; <see langword="null"/> passes no options.</param>
+    /// <param name="options">The RAPTOR settings.</param>
+    /// <param name="leafStore">Holds the leaves of a corpus-scope tree, if any.</param>
+    /// <param name="sanitisers">Run over each summary, in order, before it is embedded.</param>
+    /// <param name="logger">Receives the warning for a tree skipped under <see cref="ModelFailureHandling.Skip"/>.</param>
+    public RaptorIngestionBehavior(
+        IChatClient chatClient,
+        IEmbeddingGenerator<string, Embedding<float>> embedder,
+        EmbeddingPurposeOptions? embeddingPurpose,
+        RaptorOptions options,
+        IRaptorLeafStore? leafStore,
+        IEnumerable<IChunkSanitiser> sanitisers,
+        ILogger<RaptorIngestionBehavior>? logger)
+        : this(chatClient, embedder, embeddingPurpose, options, leafStore)
+    {
+        ArgumentNullException.ThrowIfNull(sanitisers);
+        _sanitisers = [.. sanitisers];
+        _logger = (ILogger?)logger ?? NullLogger.Instance;
+    }
+
     public async ValueTask<IngestionResult> HandleAsync(
         IngestionContext ctx, CancellationToken ct,
         Func<IngestionContext, CancellationToken, ValueTask<IngestionResult>> next)
@@ -76,13 +108,18 @@ public sealed class RaptorIngestionBehavior(
         using var activity = RagTelemetrySource.ActivitySource.StartActivity("ragnet.raptor.build");
         activity?.SetTag("document.id", ctx.Metadata.DocumentId.Value);
 
-        var summaryCount = await BuildTreeAsync(
+        var summaryCount = await BuildTreeOrSkipAsync(
             ctx,
             new List<EmbeddedChunk>(ctx.EmbeddedChunks),
             ctx.Metadata.DocumentId,
-            firstChunkIndex: ctx.EmbeddedChunks.Count,
+            firstChunkIndex: NextChunkIndexAfter(ctx.EmbeddedChunks),
             activity,
             ct).ConfigureAwait(false);
+
+        // A skipped tree leaves the leaves as the document's only chunks, so they are stored
+        // whatever StoreLeafChunks says: dropping them too would store nothing at all.
+        if (summaryCount is null)
+            return await next(ctx, ct).ConfigureAwait(false);
 
         activity?.SetTag("raptor.summary.count", summaryCount);
 
@@ -107,12 +144,20 @@ public sealed class RaptorIngestionBehavior(
     /// Always true for the first build and whenever the threshold is zero or lower, so a rebuild on
     /// every ingest is available by configuration rather than only by forking.
     /// </remarks>
+    /// <para>
+    /// A true result claims the build: the baseline moves to <paramref name="leafCount"/> at once,
+    /// so a concurrent ingest does not start a second build of the same corpus. A build that then
+    /// fails or is skipped hands the claim back with <see cref="ReleaseBuildClaim"/>, so the next
+    /// ingest tries again instead of waiting for the corpus to grow past the threshold (#1103).
+    /// </para>
     /// <param name="leafCount">Leaves currently in the leaf store.</param>
+    /// <param name="previousBaseline">The baseline before this claim, for <see cref="ReleaseBuildClaim"/>.</param>
     /// <returns>Whether to build the corpus tree for this ingest.</returns>
-    private bool ShouldBuild(int leafCount)
+    private bool TryClaimBuild(int leafCount, out int previousBaseline)
     {
         lock (_buildGate)
         {
+            previousBaseline = _leavesAtLastBuild;
             if (_leavesAtLastBuild < 0 || options.CorpusGrowthThreshold <= 0)
             {
                 _leavesAtLastBuild = leafCount;
@@ -125,6 +170,21 @@ public sealed class RaptorIngestionBehavior(
 
             _leavesAtLastBuild = leafCount;
             return true;
+        }
+    }
+
+    /// <summary>Hands back a claim from <see cref="TryClaimBuild"/> whose build did not complete.</summary>
+    /// <remarks>
+    /// Only when the baseline is still this claim's: a later build that completed meanwhile owns it.
+    /// </remarks>
+    /// <param name="claimedLeafCount">The leaf count the claim moved the baseline to.</param>
+    /// <param name="previousBaseline">The baseline to restore.</param>
+    private void ReleaseBuildClaim(int claimedLeafCount, int previousBaseline)
+    {
+        lock (_buildGate)
+        {
+            if (_leavesAtLastBuild == claimedLeafCount)
+                _leavesAtLastBuild = previousBaseline;
         }
     }
 
@@ -149,18 +209,65 @@ public sealed class RaptorIngestionBehavior(
         if (leaves.Count < 2)
             return 0;
 
-        lock (_buildGate)
-        {
-            _leavesAtLastBuild = leaves.Count;
-        }
-
-        return await BuildTreeAsync(
+        // Always propagates, whatever OnModelFailure says: the caller asked for this tree. The
+        // baseline moves only once the build has succeeded, so a failed rebuild leaves ingestion
+        // debouncing from the last tree that was actually built.
+        var count = await BuildTreeAsync(
             ctx,
             ToEmbeddedChunks(leaves),
             new DocumentId(RaptorCorpusDocumentId.Value),
             firstChunkIndex: 0,
             activity: null,
             ct).ConfigureAwait(false);
+
+        lock (_buildGate)
+        {
+            _leavesAtLastBuild = leaves.Count;
+        }
+
+        return count;
+    }
+
+    /// <summary>
+    /// Runs <see cref="BuildTreeAsync"/>, and under <see cref="ModelFailureHandling.Skip"/> turns a
+    /// <see cref="ModelCallException"/> into a logged, skipped tree.
+    /// </summary>
+    /// <remarks>
+    /// Nothing needs undoing on a skip: <see cref="BuildTreeAsync"/> appends its summaries to
+    /// <paramref name="ctx"/> only after the whole tree is built, so a failure part-way through
+    /// leaves the context as it was.
+    /// </remarks>
+    /// <returns>How many summaries were appended, or <see langword="null"/> when the tree was skipped.</returns>
+    private async Task<int?> BuildTreeOrSkipAsync(
+        IngestionContext ctx, List<EmbeddedChunk> seed, DocumentId summaryDocumentId,
+        int firstChunkIndex, System.Diagnostics.Activity? activity, CancellationToken ct)
+    {
+        try
+        {
+            return await BuildTreeAsync(ctx, seed, summaryDocumentId, firstChunkIndex, activity, ct).ConfigureAwait(false);
+        }
+        catch (ModelCallException ex) when (options.OnModelFailure == ModelFailureHandling.Skip)
+        {
+            activity?.SetTag("raptor.skipped", true);
+            LogTreeSkipped(_logger, summaryDocumentId.Value, ctx.Metadata.DocumentId.Value, ex);
+            return null;
+        }
+    }
+
+    /// <summary>The first chunk index above every chunk in <paramref name="chunks"/>.</summary>
+    /// <remarks>
+    /// Not <c>chunks.Count</c>: that assumed the leaves are numbered exactly 0..n-1, and a chunker
+    /// whose indices start higher or have gaps gave a summary a leaf's
+    /// <c>(DocumentId, ChunkIndex)</c>, so a store keyed that way overwrote the leaf (#1103).
+    /// </remarks>
+    /// <param name="chunks">The document's leaf chunks.</param>
+    /// <returns>One past the highest chunk index, or 0 when there are no chunks.</returns>
+    private static int NextChunkIndexAfter(List<EmbeddedChunk> chunks)
+    {
+        var next = 0;
+        foreach (ref readonly var chunk in CollectionsMarshal.AsSpan(chunks))
+            next = System.Math.Max(next, chunk.Chunk.ChunkIndex + 1);
+        return next;
     }
 
     /// <summary>
@@ -222,13 +329,6 @@ public sealed class RaptorIngestionBehavior(
         return allSummaries.Count;
     }
 
-    /// <summary>Maps stored leaves back to the embedded-chunk shape clustering runs on.</summary>
-    /// <remarks>
-    /// Keeps each leaf's own document id and chunk index — clustering only reads the vectors, and a
-    /// leaf's identity should not be rewritten just because it is being read back from the store.
-    /// </remarks>
-    /// <param name="leaves">The leaves to convert.</param>
-    /// <returns>One <see cref="EmbeddedChunk"/> per leaf.</returns>
     /// <summary>
     /// The corpus-scope path: persist this document's leaves, and rebuild the whole tree when the
     /// corpus has grown enough to be worth it.
@@ -243,7 +343,11 @@ public sealed class RaptorIngestionBehavior(
             await PersistLeavesAsync(ctx, ct).ConfigureAwait(false);
 
             var leafCount = await leafStore!.CountAsync(ct).ConfigureAwait(false);
-            if (ShouldBuild(leafCount))
+            if (!TryClaimBuild(leafCount, out var previousBaseline))
+                return;
+
+            var built = false;
+            try
             {
                 var leaves = await leafStore.GetAllLeavesAsync(ct).ConfigureAwait(false);
                 if (leaves.Count > 1)
@@ -251,13 +355,18 @@ public sealed class RaptorIngestionBehavior(
                     using var corpusActivity = RagTelemetrySource.ActivitySource.StartActivity("ragnet.raptor.build");
                     corpusActivity?.SetTag("document.id", RaptorCorpusDocumentId.Value);
 
-                    var corpusSummaryCount = await BuildTreeAsync(
+                    var corpusSummaryCount = await BuildTreeOrSkipAsync(
                         ctx,
                         ToEmbeddedChunks(leaves),
                         new DocumentId(RaptorCorpusDocumentId.Value),
                         firstChunkIndex: 0,
                         corpusActivity,
                         ct).ConfigureAwait(false);
+
+                    // Skipped: the document is stored without a tree, the standing tree stays, and
+                    // the finally below hands the claim back so the next ingest retries.
+                    if (corpusSummaryCount is null)
+                        return;
 
                     // The tree just appended to ctx.EmbeddedChunks belongs to the corpus id, not to
                     // the article being ingested, so StorageBehavior would never purge the PREVIOUS
@@ -270,9 +379,23 @@ public sealed class RaptorIngestionBehavior(
 
                     corpusActivity?.SetTag("raptor.summary.count", corpusSummaryCount);
                 }
+
+                built = true;
+            }
+            finally
+            {
+                if (!built)
+                    ReleaseBuildClaim(leafCount, previousBaseline);
             }
     }
 
+    /// <summary>Maps stored leaves back to the embedded-chunk shape clustering runs on.</summary>
+    /// <remarks>
+    /// Keeps each leaf's own document id and chunk index — clustering only reads the vectors, and a
+    /// leaf's identity should not be rewritten just because it is being read back from the store.
+    /// </remarks>
+    /// <param name="leaves">The leaves to convert.</param>
+    /// <returns>One <see cref="EmbeddedChunk"/> per leaf.</returns>
     private static List<EmbeddedChunk> ToEmbeddedChunks(IReadOnlyList<RaptorLeaf> leaves)
     {
         var result = new List<EmbeddedChunk>(leaves.Count);
@@ -578,10 +701,17 @@ public sealed class RaptorIngestionBehavior(
         var concatenated = ConcatenateChunkTexts(childChunks);
         var prompt = options.SummaryPrompt.Replace("{chunks}", concatenated, StringComparison.Ordinal);
 
+        var metadata = new Dictionary<string, MetadataValue>(StringComparer.Ordinal)
+        {
+            ["raptor_level"] = level.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            ["raptor_cluster_id"] = clusterId.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            ["raptor_child_ids"] = BuildChildIds(childChunks),
+        };
+
         var summaryText = await SummarizeAsync(client, prompt, clusterId, level, ct).ConfigureAwait(false);
+        summaryText = Sanitise(summaryText, metadata);
         var summaryEmbeddings = await EmbedSummaryAsync(emb, summaryText, clusterId, level, ct).ConfigureAwait(false);
 
-        var childIds = BuildChildIds(childChunks);
         return new EmbeddedChunk
         {
             Chunk = new TextChunk
@@ -589,16 +719,33 @@ public sealed class RaptorIngestionBehavior(
                 Text = summaryText,
                 DocumentId = summaryDocumentId,
                 ChunkIndex = chunkIndex,
-                Metadata = new Dictionary<string, MetadataValue>(StringComparer.Ordinal)
-                {
-                    ["raptor_level"] = level.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                    ["raptor_cluster_id"] = clusterId.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                    ["raptor_child_ids"] = childIds,
-                },
+                Metadata = metadata,
             },
             Embedding = summaryEmbeddings[0].Vector,
         };
     }
+
+    /// <summary>
+    /// Runs a summary through every sanitiser, with the metadata its chunk will carry, before it
+    /// is embedded so the vector matches the stored text.
+    /// </summary>
+    /// <remarks>
+    /// The same shape as <c>CommunityDetectionBehavior.SanitiseReport</c>. A sanitiser rewrites; it
+    /// has no way to reject a chunk, so a summary is never dropped here (#1103).
+    /// </remarks>
+    private string Sanitise(string summary, IReadOnlyDictionary<string, MetadataValue> metadata)
+    {
+        foreach (var sanitiser in _sanitisers)
+            summary = sanitiser.Sanitise(summary, metadata);
+        return summary;
+    }
+
+    [LoggerMessage(
+        EventName = "raptor_tree_skipped",
+        Level = LogLevel.Warning,
+        Message = "A model call failed while building the RAPTOR tree '{SummaryDocumentId}' during the ingest of " +
+                  "'{DocumentId}'; OnModelFailure is Skip, so the tree is skipped and the document is stored without it")]
+    private static partial void LogTreeSkipped(ILogger logger, string summaryDocumentId, string documentId, Exception exception);
 
     private static string ConcatenateChunkTexts(List<EmbeddedChunk> chunks)
     {

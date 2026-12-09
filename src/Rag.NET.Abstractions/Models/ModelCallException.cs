@@ -37,7 +37,10 @@ namespace Rag.NET.Models;
 /// <c>VisionDescriptionException</c> subclass), <c>EmbeddingBehavior</c>,
 /// <c>SemanticChunkingStrategy</c>, <c>RaptorIngestionBehavior</c>,
 /// <c>CommunityDetectionBehavior</c>, and <c>GraphEntityExtractionBehavior</c>'s entity and
-/// relationship embedding — the ingestion-path model calls whose failures propagate. The rest —
+/// relationship embedding — the ingestion-path model calls whose failures propagate.
+/// <c>RaptorIngestionBehavior</c> propagates by default; with <c>RaptorOptions.OnModelFailure</c>
+/// set to <see cref="ModelFailureHandling.Skip"/> it catches this, logs it and stores the
+/// document without summaries (#1103). The rest —
 /// proposition, resume and late chunking, graph entity extraction's chat call, mind-map
 /// extraction, both LLM sanitisers, core's own metadata extraction, tag ingestion and sparse
 /// embedding — catch locally and degrade, so their failures never reach <c>PipelineIngestor</c>.

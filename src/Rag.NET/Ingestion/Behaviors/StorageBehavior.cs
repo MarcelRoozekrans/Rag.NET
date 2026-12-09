@@ -40,6 +40,13 @@ public sealed class StorageBehavior : IIngestionBehavior
         activity?.SetTag("chunk.count", ctx.EmbeddedChunks.Count);
         activity?.SetTag("vector.store", VectorStore.GetType().Name);
 
+        // A document whose chunks this ingest replaces wholesale, such as the corpus RAPTOR tree,
+        // is deleted before the write: the store upserts on (documentId, chunkIndex), so a rebuilt
+        // tree with fewer summaries than the last left the surplus searchable (#1103). Before the
+        // write, because after it the delete would take the new chunks with it.
+        foreach (var documentId in ctx.AdditionalAppendOnlyPurgeIds)
+            await VectorStore.DeleteByDocumentIdAsync(documentId, ct).ConfigureAwait(false);
+
         await VectorStore.StoreAsync(ctx.EmbeddedChunks, ct).ConfigureAwait(false);
         await StoreSparseVectorsAsync(ctx, ct).ConfigureAwait(false);
 
@@ -106,10 +113,13 @@ public sealed class StorageBehavior : IIngestionBehavior
     /// <c>docs/plans/2026-07-27-service-bus-ingestion-design.md</c> §1 and §2.
     /// </para>
     /// <para>
-    /// The vector store is deliberately <em>not</em> deleted here. It upserts on
-    /// <c>(documentId, chunkIndex)</c>, so a shorter replacement leaves the previous version's
-    /// tail chunks stranded — a recorded limitation, because making delete-before-insert
-    /// unconditional would change what <c>Overwrite</c> means for every existing caller.
+    /// The ingesting document is deliberately <em>not</em> deleted from the vector store here. It
+    /// upserts on <c>(documentId, chunkIndex)</c>, so a shorter replacement leaves the previous
+    /// version's tail chunks stranded — a recorded limitation, because making delete-before-insert
+    /// unconditional would change what <c>Overwrite</c> means for every existing caller. The ids in
+    /// <see cref="IngestionContext.AdditionalAppendOnlyPurgeIds"/> are different: a behaviour adds
+    /// one only when it replaces that document wholesale, so <see cref="HandleAsync"/> deletes them
+    /// from the vector store before its write.
     /// See <c>docs/plans/2026-07-27-service-bus-ingestion-design.md</c> §1.
     /// </para>
     /// </summary>
@@ -121,8 +131,8 @@ public sealed class StorageBehavior : IIngestionBehavior
         // One ingest can carry chunks belonging to another document -- the corpus RAPTOR tree is
         // appended to whichever article triggered the rebuild, under raptor://corpus-tree. Purging
         // only Metadata.DocumentId left those postings to accumulate on every rebuild, without
-        // bound, which is exactly what this method exists to prevent (#336). The vector store was
-        // spared only because it upserts on (DocumentId, ChunkIndex); BM25 appends.
+        // bound, which is exactly what this method exists to prevent (#336). HandleAsync deletes
+        // the same ids from the vector store before its write (#1103).
         foreach (var documentId in ctx.AdditionalAppendOnlyPurgeIds)
         {
             Bm25Index.Remove(documentId);

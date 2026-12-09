@@ -1,4 +1,5 @@
 using Microsoft.Extensions.AI;
+using Rag.NET.Models;
 using ZeroAlloc.Validation;
 
 namespace Rag.NET.Raptor;
@@ -172,6 +173,33 @@ public sealed class RaptorOptions
     [Must(nameof(CorpusGrowthThresholdIsFinite), Message =
         "CorpusGrowthThreshold must be a finite number (not NaN or infinity).")]
     public double CorpusGrowthThreshold { get; set; } = 0.10;
+
+    /// <summary>
+    /// What happens when writing or embedding a summary fails with a <see cref="ModelCallException"/>.
+    /// Default: <see cref="ModelFailureHandling.Throw"/>, which fails the ingest.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// With <see cref="ModelFailureHandling.Skip"/> the failure is logged as a warning, the
+    /// summaries built so far in that tree are discarded, and ingestion continues without them.
+    /// Under <see cref="RaptorTreeScope.PerDocument"/> the document is stored with its leaf chunks
+    /// only, also when <see cref="StoreLeafChunks"/> is false: the leaves are all there is. Under
+    /// <see cref="RaptorTreeScope.Corpus"/> the document that triggered the build is stored as
+    /// usual, the standing corpus tree is left in place, and the next ingest tries the build again.
+    /// </para>
+    /// <para>
+    /// The caller's cancellation and a <see cref="CallRefusedException"/>, such as a spent cost
+    /// budget, propagate with either value, and so does any other exception. An explicit
+    /// <c>RaptorTreeRebuilder.RebuildAsync</c> always propagates: its caller asked for the tree.
+    /// </para>
+    /// </remarks>
+    [Must(nameof(OnModelFailureIsDefined), Message = "OnModelFailure must be a defined ModelFailureHandling value.")]
+    public ModelFailureHandling OnModelFailure { get; set; } = ModelFailureHandling.Throw;
+
+    /// <summary>Reports whether <see cref="OnModelFailure"/> is a defined value.</summary>
+    /// <param name="value">The <see cref="OnModelFailure"/> under validation.</param>
+    /// <returns>Whether <paramref name="value"/> names a <see cref="ModelFailureHandling"/> member.</returns>
+    internal bool OnModelFailureIsDefined(ModelFailureHandling value) => Enum.IsDefined(value);
 
     /// <summary>Reports whether <see cref="CorpusGrowthThreshold"/> is a finite number.</summary>
     /// <param name="value">The <see cref="CorpusGrowthThreshold"/> under validation.</param>
