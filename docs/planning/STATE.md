@@ -1,6 +1,7 @@
 **Last updated:** 2026-12-09. **Next:** merge the PR on `feat/vector-store-delete-from-index`,
 which closes #1211 and #1210, once CI and CodeRabbit are green, then record the merge here and confirm
-the `feat` reaches the release-please PR. Then #1213, the same gap in GraphRAG. Release PR #1198,
+the `feat` reaches the release-please PR. Then #1213, the same gap in GraphRAG, and #1215, the
+same gap on sparse-capable stores. Release PR #1198,
 3.7.0, carries #1195, #1200 and #1209 and is the operator's to merge. Open: #1207, remove the
 simulator's store-certificate override once dotnet/aspnetcore#70027 ships, blocked upstream. #1197,
 the GraphRAG re-index cannot detect lost graph chunks of a document whose entities were all merged
@@ -21,7 +22,7 @@ the new count, when the store supports it and the replaced document's chunks hol
 guarantees, never to another purge id; and the Azure AI Search and Qdrant tail deletes also remove
 the document's records under a legacy random key. Write-first also skips sparse-capable stores,
 because PgVector's dense upsert leaves the sparse column alone by design and the in-memory store
-keeps sparse entries apart, so the old tree's sparse vectors would survive. Redis now retries a page
+keeps sparse entries apart, so the old tree's sparse vectors would survive; filed as #1215. Redis now retries a page
 that deleted nothing, at most three times, instead of returning success. #1210 turned out wider than PgVector: Qdrant and Weaviate threw on a missing
 collection too, and Pinecone on a missing index; each now treats it as nothing to delete, after
 probing that the collection is really absent where the error is ambiguous. Chroma did not throw but
