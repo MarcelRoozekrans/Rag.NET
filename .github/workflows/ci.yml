@@ -176,8 +176,8 @@ jobs:
       # and was rejected: it pays a rebuild per project across 64 of them, and it repairs the
       # symptom by making the missing build happen silently instead of reporting it.
       - name: Test (fast tier)
-        # Ends the step before the job limit, so the Docker tier still runs and the hang dump upload
-        # below still has time. The tier takes 5 to 8 minutes on main; a hang in its last suite
+        # Ends the step before the job limit, so the Docker tier, which runs after a failed fast
+        # tier too, and the hang dump upload below still have time. The tier takes 5 to 8 minutes on main; a hang in its last suite
         # fires the dump about 10 minutes later.
         timeout-minutes: 20
         # MSBuild reads the variable as the TestingPlatformCommandLineArguments property, which
@@ -236,7 +236,9 @@ jobs:
       # entire point of these tiers is that they gate.
       - name: Test (Docker tier)
         # Linux-only: Testcontainers uses Linux images. See the job-level comment.
-        if: matrix.os == 'ubuntu-latest'
+        # !cancelled() lets it run after a failed or timed-out fast tier, which an implicit
+        # success() would skip: before #1216 a fast-tier hang cost the Docker tier's results too.
+        if: ${{ !cancelled() && matrix.os == 'ubuntu-latest' }}
         # Ends the step before the job limit, so a hang that starts late, or several in a row, still
         # leaves time for the hang dump upload below. A cancelled job runs no failure()
         # step. The tier takes about 9 minutes on main.

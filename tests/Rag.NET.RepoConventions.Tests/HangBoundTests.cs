@@ -116,6 +116,20 @@ public sealed partial class HangBoundTests
     }
 
     /// <summary>
+    /// A failed or timed-out fast tier must not keep the Docker tier from running. A step without an
+    /// <c>if:</c> status function gets an implicit <c>success()</c>, so before #1216 a fast-tier hang
+    /// also skipped every Docker suite. A cancelled run still skips it.
+    /// </summary>
+    [Fact]
+    public void TheDockerTierRunsAfterAFailedFastTier()
+    {
+        var condition = Step(DockerTier).Split(Environment.NewLine).Single(static line => line.StartsWith("if:", StringComparison.Ordinal));
+
+        Assert.Contains("!cancelled()", condition, StringComparison.Ordinal);
+        Assert.Contains("matrix.os == 'ubuntu-latest'", condition, StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// The fast tier runs on both legs, so both legs upload their dumps, each under its own name,
     /// from a path that holds the results directory of both tiers.
     /// </summary>

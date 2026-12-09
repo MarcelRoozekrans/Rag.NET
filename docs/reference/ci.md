@@ -838,7 +838,8 @@ app and fails the step. Each leg uploads its dumps as the `hang-dumps-<os>` arti
 one stalled Docker-tier suite used up the job's 45 minutes and named no test, and before #1216 a
 fast-tier suite did the same. Each tier step also has its own timeout, 20 minutes for the fast tier
 and 25 for the Docker tier, and the job's 60 minutes outlast both, so a hang in either tier still
-leaves time for the upload. `HangBoundTests` pins these bounds. A heap dump, not a mini dump, because a mini
+leaves time for the upload. The Docker tier runs after a failed fast tier too, unless the run was
+cancelled. `HangBoundTests` pins these bounds. A heap dump, not a mini dump, because a mini
 dump holds no managed heap: the one from #1128 showed every thread idle and could not show which
 await never finished.
 

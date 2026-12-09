@@ -12,7 +12,8 @@ decision. The other feature requests are #1104 to #1108; #1106, #1107 and #1108 
 `--hangdump --hangdump-timeout 10m --hangdump-type Heap` and `timeout-minutes: 20`: it takes 5 to 8
 minutes on main, plus 10 for a hang in its last suite. The job limit rose from 45 to 60 minutes,
 because 5 of setup, 20 and 25 for the tiers and 5 for reporting do not fit in 45. Both legs now
-upload hang dumps, as `hang-dumps-<os>`. The new `HangBoundTests` pins all of it, and the
+upload hang dumps, as `hang-dumps-<os>`. CodeRabbit round 1: the Docker tier now runs after a
+failed fast tier, `!cancelled()`, where an implicit `success()` used to skip it. The new `HangBoundTests` pins all of it, and the
 Docker-only hang checks moved there from `ContainerImagePinningTests` and `ContainerWaitTimeoutTests`.
 
 **#1211 and #1210, merged** as #1214, `58225622`, on 2026-12-09. The operator chose on
