@@ -53,9 +53,9 @@ public sealed class OverwriteBehavior : IIngestionBehavior
 
             // Purged here for the same reason BM25 is: Overwrite promises the document is gone up
             // front WHATEVER HAPPENS NEXT, and StorageBehavior never runs when the replacement
-            // fails to parse. StorageBehavior purges these unconditionally too -- both are needed,
-            // and Ingest_OverwriteThenUnparseableContent_LeavesNothingInBm25 pins the reasoning
-            // for the BM25 half. #338.
+            // fails to parse. Ingest_OverwriteThenUnparseableContent_LeavesNothingInBm25 pins the
+            // reasoning for the BM25 half. #338. Without Overwrite a store's writer replaces its
+            // own entries during the ingest; StorageBehavior no longer clears them (#1103).
             foreach (var store in DocumentScopedStores)
                 await store.RemoveDocumentAsync(ctx.Metadata.DocumentId, ct).ConfigureAwait(false);
         }

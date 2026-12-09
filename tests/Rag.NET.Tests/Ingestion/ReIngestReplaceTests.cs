@@ -236,31 +236,25 @@ public class ReIngestReplaceTests
     }
 
     /// <summary>
-    /// A document-scoped store is purged on re-ingest, unlike the vector store's orphan tail.
+    /// A plain re-ingest does not clear document-scoped stores: the behaviour that writes such a
+    /// store replaces the document's entries itself (#1103).
     /// </summary>
     /// <remarks>
     /// <para>
-    /// <b>Document-scoped stores join the group BM25 is already in, rather than the stranded
-    /// one.</b> <c>StorageBehavior.RemovePreviousAppendOnlyEntriesAsync</c> clears BM25 and the
-    /// data manager on EVERY ingest, while the vector store and parent chunks are deliberately
-    /// left stranded — see <see cref="Ingest_ShorterDocument_LeavesOrphanTailChunks"/>. Leaves are
-    /// append-only per <c>(documentId, chunkIndex)</c> exactly as BM25 postings are, so they
-    /// belong with BM25; #336 is the same accumulation arriving at BM25 from the other direction.
+    /// <b>Why storage must not clear them.</b> <c>StorageBehavior</c> used to call
+    /// <c>RemoveDocumentAsync</c> on every document-scoped store after storing, to keep a shorter
+    /// version from stranding its predecessor's RAPTOR leaves (#338). But RAPTOR writes those
+    /// leaves earlier in the same pipeline, so the purge deleted what that ingest had just written
+    /// and the corpus leaf store never held more than the document being ingested.
+    /// <c>RaptorPipelineLeafTests</c> pins the leaf half end to end, including the shorter version.
     /// </para>
     /// <para>
-    /// <b>Why it is not left stranded like the vector store.</b> A stranded vector chunk is stale
-    /// content still attributed to its document, and a later <c>DeleteAsync</c> removes it. A
-    /// stranded RAPTOR leaf is read back on the next corpus build and stored as a summary under
-    /// <c>raptor://corpus-tree</c> with <b>no document id</b> — nothing can attribute it, no
-    /// deletion can reach it, and it is searchable (#338).
-    /// </para>
-    /// <para>
-    /// <b>Overwrite is not required</b>, and this test deliberately does not set it: the purge is
-    /// unconditional, so a plain re-ingest — the common path — is covered too.
+    /// <c>Overwrite</c> and <c>DeleteAsync</c> still clear these stores; this pins only the plain
+    /// re-ingest.
     /// </para>
     /// </remarks>
     [Fact]
-    public async Task Ingest_SameDocumentTwice_PurgesDocumentScopedStores()
+    public async Task Ingest_SameDocumentTwice_LeavesDocumentScopedStoresToTheirWriters()
     {
         var ct = TestContext.Current.CancellationToken;
         var scoped = Substitute.For<IDocumentScopedStore>();
@@ -277,10 +271,7 @@ public class ReIngestReplaceTests
         _ = await IngestAsync(ingestor, "doc-1", MakeParagraph(0), ct);
         _ = await IngestAsync(ingestor, "doc-1", MakeParagraph(1), ct);
 
-        // Once per ingest: Overwrite purges up front, so the second run clears the first's leaves
-        // before writing its own. The first run purges a store that holds nothing, which the
-        // interface requires to be a no-op rather than an error.
-        await scoped.Received(2).RemoveDocumentAsync("doc-1", Arg.Any<CancellationToken>());
+        await scoped.DidNotReceive().RemoveDocumentAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
     }
 
     /// <summary>

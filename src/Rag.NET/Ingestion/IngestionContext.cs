@@ -35,8 +35,8 @@ public sealed class IngestionContext
     //    assigns unique BM25 doc IDs across concurrent ingest calls ─────────
 
     /// <summary>
-    /// Document ids <b>other than</b> <see cref="Metadata"/>'s whose previous append-only entries
-    /// must be purged before this ingest's chunks are indexed.
+    /// Document ids <b>other than</b> <see cref="Metadata"/>'s whose previous entries must be purged
+    /// before this ingest's chunks are stored and indexed.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -46,8 +46,13 @@ public sealed class IngestionContext
     /// <c>raptor://corpus-tree</c> as its document id. <c>StorageBehavior</c> purged only
     /// <see cref="Metadata"/>'s id — never the corpus id — so every rebuild appended another full
     /// copy of the tree's postings to the BM25 index and the term statistics grew without bound
-    /// (issue #336). The vector store was spared because it upserts on
-    /// <c>(DocumentId, ChunkIndex)</c>; BM25 appends.
+    /// (issue #336).
+    /// </para>
+    /// <para>
+    /// <b>The vector store is purged too, before the write.</b> It upserts on
+    /// <c>(DocumentId, ChunkIndex)</c>, so it never doubled, but a rebuilt tree with fewer
+    /// summaries than the last left the surplus searchable (#1103). The name predates that and
+    /// still says only append-only stores.
     /// </para>
     /// <para>
     /// <b>A behaviour adds an id here only when it is about to overwrite that document's chunks

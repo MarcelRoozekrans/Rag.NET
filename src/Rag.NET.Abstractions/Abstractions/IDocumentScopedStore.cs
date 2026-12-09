@@ -21,6 +21,15 @@ namespace Rag.NET.Abstractions;
 /// registering one needs no coordination with core.
 /// </para>
 /// <para>
+/// <b>A store written during ingestion replaces its own entries.</b> Core calls
+/// <see cref="RemoveDocumentAsync"/> when a document is deleted and, under
+/// <c>IngestionOptions.Overwrite</c>, before the replacement is parsed. It does not call it on a
+/// plain re-ingest: the behaviour that writes the store runs before storage, so a purge at
+/// storage deleted what that same ingest had just written, and the RAPTOR leaf store never held
+/// more than the document being ingested (#1103). The writer removes the document's previous
+/// entries before adding the new ones, also when the new version adds none.
+/// </para>
+/// <para>
 /// <b>Removal must be idempotent.</b> It is called on the delete path and on the overwrite path,
 /// and a document that was never stored is not an error — the same contract
 /// <c>IParentChunkStore.Remove</c> and <c>IEmbeddingVersionStore.RemoveAsync</c> already keep.

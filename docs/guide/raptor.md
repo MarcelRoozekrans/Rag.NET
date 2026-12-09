@@ -208,6 +208,7 @@ rag.UseRaptor(
         options.SummaryEmbedder = fastEmbedder;  // Optional: separate embedder
         options.TreeScope = RaptorTreeScope.Corpus;  // Corpus (default) or PerDocument — see Tree Scope
         options.CorpusGrowthThreshold = 0.10;    // Corpus scope only: rebuild once the corpus is this much larger than at the last build
+        options.OnModelFailure = ModelFailureHandling.Throw; // Or Skip: store the document without summaries when a model call fails
     },
     leafStorePath: "raptor-leaves.db");          // Required under Corpus scope — see Tree Scope
 ```
@@ -244,6 +245,34 @@ Two constraints bound how ambitious the prompt can be. The whole cluster's text 
 the length is governed by [`TargetClusterSize`](#cluster-size) and not by anything written here;
 and the prompt runs once per cluster per level, so a longer instruction is a cost multiplied by
 the node count in [the ingestion figures below](#ingestion-cost).
+
+#### `OnModelFailure`
+
+A summary is a chat call and an embedding call. When either fails with a `ModelCallException`, such
+as a provider outage, a rate limit or a timeout, the default `ModelFailureHandling.Throw` fails the
+ingest. `ModelFailureHandling.Skip` logs a warning, discards the summaries built so far in that
+tree, and lets ingestion continue without them:
+
+- Under `PerDocument` scope the document is stored with its leaf chunks only, also when
+  `StoreLeafChunks` is false.
+- Under `Corpus` scope the document that triggered the build is stored as usual and the standing
+  corpus tree stays in place. The next ingest tries the build again, whether the failure was
+  skipped or thrown: the growth threshold's baseline moves only when a build completes.
+
+Cancellation and a `CallRefusedException`, such as a spent cost budget, propagate with either value,
+and so does any other exception. `RaptorTreeRebuilder.RebuildAsync` always propagates: its caller
+asked for the tree. `ModelFailureHandling` lives in `Rag.NET.Abstractions` so other ingest-time
+model steps can offer the same choice.
+
+#### Summaries pass through the chunk sanitisers
+
+Summaries are model-written text derived from the document, and they are added after
+`ChunkSanitiserBehavior` has run. RAPTOR therefore runs each summary through every registered
+`IChunkSanitiser` itself, before it is embedded, with the summary's `raptor_*` metadata. A sanitiser
+rewrites text; it cannot reject a chunk, so no summary is dropped.
+
+Summary chunk indices start one above the document's highest leaf index, so a chunker whose
+indices do not run from 0 cannot give a summary a leaf's `(DocumentId, ChunkIndex)`.
 
 ### Retrieval Options
 
@@ -450,16 +479,23 @@ options.TargetClusterSize = 100; // Floor on cluster count — must be greater t
 
 These apply under `Corpus` scope. **Most of what this section once listed is now fixed.** The
 entries are kept rather than deleted, each with what its fix could *not* do, because a store built
-before a fix can still carry the consequences. One facet remains genuinely open and is marked so.
+before a fix can still carry the consequences.
 
 ### Deletion reaches the leaves (#338, fixed)
 
 **Resolved in Phase 6.2.14.** `IRaptorLeafStore` extends `IDocumentScopedStore`
-(`Rag.NET.Abstractions`), and both `PipelineIngestor.DeleteAsync` and
-`StorageBehavior` clear every registered document-scoped store — so deleting a document removes its
-leaves, and re-ingesting a shorter one strands none. The purge on re-ingest is unconditional rather
-than gated on `Overwrite`, which places leaves alongside the BM25 index rather than alongside the
-vector store's deliberately-stranded tail.
+(`Rag.NET.Abstractions`), and `PipelineIngestor.DeleteAsync` clears every registered
+document-scoped store, so deleting a document removes its leaves. Re-ingesting a shorter version
+strands none either: `RaptorIngestionBehavior` removes the document's previous leaves before it
+adds the new ones, unconditionally rather than gated on `Overwrite`.
+
+**Until #1103, corpus scope did not accumulate a corpus through the full pipeline.** The 6.2.14 fix
+put the re-ingest purge in `StorageBehavior`, which runs after RAPTOR has persisted the ingesting
+document's leaves, so it deleted them again on every ingest. Each corpus build saw only the
+document being ingested, and the leaf store ended every ingest holding nothing for that document.
+Calling `RaptorIngestionBehavior` directly, as the unit tests did, never ran `StorageBehavior`, and
+`RaptorPipelineLeafTests` now ingests through the whole pipeline. A leaf store used before the fix
+holds no leaves from those ingests, so re-ingest the corpus to populate it.
 
 **One thing the fix cannot do: clean up retroactively.** Summaries already written under
 `raptor://corpus-tree` from documents deleted *before* this landed carry no document id, so nothing
@@ -467,11 +503,10 @@ can identify which of them came from deleted material. A store built before the 
 rebuilt — `RaptorTreeRebuilder.RebuildAsync` after the deleted documents are gone from the leaf
 store — for those summaries to disappear.
 
-### The corpus tree and its two stores (#336 and #487 fixed; one facet open)
+### The corpus tree and its two stores (#336, #487 and #1103 fixed)
 
 Corpus summaries are filed under the single reserved id `raptor://corpus-tree`, which is not the id
-of any document being ingested. Three consequences followed from that; **two are fixed and one is
-not.**
+of any document being ingested. Three consequences followed from that, and **all three are fixed.**
 
 **Fixed in Phase 6.2.15 — BM25 postings no longer accumulate.**
 `StorageBehavior` used to purge previous append-only entries for `ctx.Metadata.DocumentId` only, so
@@ -481,13 +516,16 @@ leaves triggers roughly 48 builds — up to 48 duplicate copies, each inflating 
 summaries contain. `IngestionContext.AdditionalAppendOnlyPurgeIds` now lets the RAPTOR behaviour
 name the corpus id, and it does so only when a build actually produced a tree.
 
-**Still open — vector-store orphans on the ingest path.** Clustering is not stable across runs, so a
-later build can produce fewer summaries than an earlier one. `RaptorTreeRebuilder.RebuildAsync`
-deletes the previous corpus tree before storing the new one for exactly this reason; the
-ingest-triggered path does not, so surplus summaries from a shrinking tree survive as orphans that
-retrieval can still return. The 6.2.15 fix deliberately did **not** touch the vector store — it
-upserts on `(DocumentId, ChunkIndex)` and was never the half that accumulated without bound — so
-this facet is unchanged.
+**Fixed by #1103 — no vector-store orphans on the ingest path.** Clustering is not stable across
+runs, so a later build can produce fewer summaries than an earlier one. `RaptorTreeRebuilder.RebuildAsync`
+deleted the previous corpus tree before storing the new one for exactly this reason, but the
+ingest-triggered path did not, so surplus summaries from a shrinking tree survived as orphans that
+retrieval could still return. `StorageBehavior` now also deletes every id in
+`AdditionalAppendOnlyPurgeIds` from the vector store before it writes the ingest's chunks. Between
+that delete and the write the corpus tree is briefly absent from vector search, as it is during
+`RebuildAsync`. If that write fails, the tree stays absent until the next ingest rebuilds it:
+RAPTOR treats a build whose storage failed as not built. #1211 tracks replacing the tree without
+that window. A store built before the fix keeps its orphans until the next build or rebuild.
 
 **Fixed in Phase 6.2.17 — `RebuildAsync` now writes BM25 ([#487]).** It used to write the rebuilt
 tree through `IVectorStore` directly with no corresponding BM25 update, so after a rebuild the two
