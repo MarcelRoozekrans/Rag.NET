@@ -55,6 +55,20 @@ public class DeleteSparseVectorsTests
         Assert.False(((ISparseSearchable)store).DenseWriteReplacesSparseVectors);
     }
 
+    /// <summary>
+    /// The replacement helper asks a store that holds sparse vectors, but a decorator forwards the
+    /// question to whatever it wraps: a dense-only store has no sparse vector for a write to replace.
+    /// </summary>
+    [Fact]
+    public void ADenseOnlyStoreHasNoSparseVectorForAWriteToReplace()
+    {
+        var federation = new FederatedVectorStore(
+            [new DenseOnlyStore(), new DenseOnlyStore()], new FederatedStoreOptions());
+
+        Assert.False(DocumentReplacement.DenseWriteReplacesSparseVectors(new DenseOnlyStore()));
+        Assert.False(DocumentReplacement.DenseWriteReplacesSparseVectors(federation));
+    }
+
     [Fact]
     public async Task AStoreThatPredatesTheMemberThrowsNotSupported()
     {
@@ -124,6 +138,19 @@ public class DeleteSparseVectorsTests
 
         await Assert.ThrowsAsync<ArgumentOutOfRangeException>(
             () => store.DeleteSparseVectorsAsync("doc", 1, 0, TestContext.Current.CancellationToken));
+    }
+
+    private sealed class DenseOnlyStore : IVectorStore
+    {
+        public Task StoreAsync(IReadOnlyList<EmbeddedChunk> chunks, CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+
+        public Task<IReadOnlyList<SearchResult>> SearchAsync(
+            ReadOnlyMemory<float> queryEmbedding, SearchOptions options, CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<SearchResult>>([]);
+
+        public Task DeleteByDocumentIdAsync(string documentId, CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
     }
 
     private sealed class PlainSparseStore : ISparseSearchable
