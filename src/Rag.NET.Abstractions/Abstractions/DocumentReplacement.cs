@@ -49,7 +49,10 @@ internal static class DocumentReplacement
     /// <see cref="ISparseSearchable.DeleteSparseVectorsAsync(string, int, int, CancellationToken)"/>,
     /// and the caller writes the new ones after. A store that holds sparse vectors, being
     /// <see cref="ISparseSearchable"/> or a federation or decorator over one, and cannot clear
-    /// them deletes first (#1215). A failed clear leaves stale sparse vectors, not a gap.
+    /// them deletes first (#1215). A failed clear leaves stale sparse vectors, not a gap. A store
+    /// whose dense write replaces the whole chunk, as Pinecone and Qdrant do, reports
+    /// <see cref="ISparseSearchable.DenseWriteReplacesSparseVectors"/>: the write has already
+    /// dropped the previous sparse vectors, so it writes first with no clear (#1230).
     /// </para>
     /// <para>
     /// <b>Otherwise delete, then write.</b> A gap or a duplicate index would let a previous chunk
@@ -74,13 +77,15 @@ internal static class DocumentReplacement
             return;
         }
 
-        var holdsSparse = HoldsSparseVectors(store);
-        if ((!holdsSparse || SupportsDeleteSparseVectors(store)) && TryFindRuns(chunks, replacedDocumentIds, out var runs))
+        // A dense write leaves the previous sparse vectors on the rewritten indices unless it
+        // replaces the whole chunk; only then is there something to clear after writing first.
+        var clearsSparse = HoldsSparseVectors(store) && !DenseWriteReplacesSparseVectors(store);
+        if ((!clearsSparse || SupportsDeleteSparseVectors(store)) && TryFindRuns(chunks, replacedDocumentIds, out var runs))
         {
             if (store.SupportsDeleteChunkIndexRange)
             {
                 await store.StoreAsync(chunks, cancellationToken).ConfigureAwait(false);
-                if (holdsSparse)
+                if (clearsSparse)
                     await ClearSparseRunsAsync(store, runs, cancellationToken).ConfigureAwait(false);
 
                 foreach (var documentId in replacedDocumentIds)
@@ -94,7 +99,7 @@ internal static class DocumentReplacement
                 && runs.Values.All(run => run.Lowest == 0))
             {
                 await store.StoreAsync(chunks, cancellationToken).ConfigureAwait(false);
-                if (holdsSparse)
+                if (clearsSparse)
                     await ClearSparseRunsAsync(store, runs, cancellationToken).ConfigureAwait(false);
 
                 foreach (var documentId in replacedDocumentIds)
@@ -129,6 +134,15 @@ internal static class DocumentReplacement
     /// </summary>
     internal static bool HoldsSparseVectors(IVectorStore store) =>
         store is ISparseSearchable or ISparseVectorHolder { HoldsSparseVectors: true };
+
+    /// <summary>
+    /// Whether a dense write to <paramref name="store"/>, or to the store its writes reach,
+    /// replaces the whole chunk, sparse vector included.
+    /// </summary>
+    internal static bool DenseWriteReplacesSparseVectors(IVectorStore store) =>
+        store is ISparseSearchable sparse
+            ? sparse.DenseWriteReplacesSparseVectors
+            : store is ISparseVectorHolder { DenseWriteReplacesSparseVectors: true };
 
     /// <summary>
     /// Whether <paramref name="store"/>, or the store its writes reach, can clear a range of

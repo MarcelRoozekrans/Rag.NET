@@ -73,6 +73,25 @@ public class QdrantSparseClearTests : IAsyncLifetime
         Assert.Equal(6UL, await _raw.CountAsync(CollectionName, exact: true, cancellationToken: ct));
     }
 
+    /// <summary>
+    /// Pins what <see cref="QdrantSparseVectorStore.DenseWriteReplacesSparseVectors"/> claims: a
+    /// dense upsert replaces the whole point, so the point's "splade" vector is gone after it.
+    /// </summary>
+    [Fact]
+    public async Task ADenseWriteDropsThePointsSparseVector()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await _sut.InitializeAsync(ct);
+        var chunk = Chunk("rewritten", 0, "old");
+        await _sut.StoreAsync([chunk], ct);
+        await _sut.StoreSparseAsync([(chunk, Sparse())], ct);
+
+        await _sut.StoreAsync([Chunk("rewritten", 0, "new")], ct);
+
+        Assert.Empty(await _sut.SearchSparseAsync(Sparse(), new SearchOptions { TopK = 20 }, ct));
+        Assert.Single(await _sut.SearchAsync(new[] { 1f, 0f, 0f }, new SearchOptions { TopK = 20 }, ct));
+    }
+
     [Fact]
     public async Task ReversedBounds_Throw() =>
         await Assert.ThrowsAsync<ArgumentOutOfRangeException>(

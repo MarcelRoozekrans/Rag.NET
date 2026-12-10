@@ -235,10 +235,15 @@ with `ISparseSearchable.DeleteSparseVectorsAsync(documentId, fromChunkIndex, toC
 the dense write and before the trims. Ingestion writes the new sparse vectors after that. The
 in-memory store, `PgVectorSparseVectorStore` and `QdrantSparseVectorStore` implement it and report
 `SupportsDeleteSparseVectors` as `true`, and the decorators forward both. Qdrant removes the
-`splade` named vector from the range's points and keeps their dense vectors; its dense upsert
-already replaces the whole point, so there the clear only lets the replacement write first. A
-sparse-capable store without it, `PineconeSparseVectorStore` today, keeps deleting first. A failed
-clear leaves stale sparse vectors, not a gap.
+`splade` named vector from the range's points and keeps their dense vectors. A failed clear leaves
+stale sparse vectors, not a gap.
+
+On some stores a dense write replaces the whole record, sparse vector included: a Pinecone upsert
+replaces the record, and a Qdrant upsert replaces the point. Such a store reports
+`ISparseSearchable.DenseWriteReplacesSparseVectors` as `true`, `PineconeSparseVectorStore` and
+`QdrantSparseVectorStore` among the shipped ones, and the decorators forward it. The dense write
+has already dropped the previous sparse vectors there, so the library writes first without the
+clear. A sparse-capable store that reports neither keeps deleting first.
 
 Azure AI Search and Qdrant also remove, in either trim, the document's records still stored under
 a random key from an earlier version, at any index. A write never replaces those, so they would

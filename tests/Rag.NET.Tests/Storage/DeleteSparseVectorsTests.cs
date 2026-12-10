@@ -39,6 +39,23 @@ public class DeleteSparseVectorsTests
     }
 
     [Fact]
+    public void AStoreThatPredatesTheMemberDoesNotClaimItsDenseWriteReplacesSparseVectors()
+    {
+        ISparseSearchable store = new PlainSparseStore();
+
+        Assert.False(store.DenseWriteReplacesSparseVectors);
+    }
+
+    /// <summary>The in-memory store keeps sparse entries apart from dense ones.</summary>
+    [Fact]
+    public void TheInMemoryStoresDenseWriteKeepsSparseVectors()
+    {
+        using var store = new InMemoryVectorStore();
+
+        Assert.False(((ISparseSearchable)store).DenseWriteReplacesSparseVectors);
+    }
+
+    [Fact]
     public async Task AStoreThatPredatesTheMemberThrowsNotSupported()
     {
         ISparseSearchable store = new PlainSparseStore();

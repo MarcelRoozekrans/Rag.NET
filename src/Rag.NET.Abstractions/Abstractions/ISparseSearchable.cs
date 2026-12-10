@@ -32,6 +32,25 @@ public interface ISparseSearchable
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Whether a dense <see cref="IVectorStore.StoreAsync"/> replaces the whole stored chunk,
+    /// so a chunk written again has no sparse vector until <see cref="StoreSparseAsync"/> writes
+    /// one.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A document replaced by writing its new chunks first must not keep its previous version's
+    /// sparse vectors on the rewritten indices. On a store where this is <see langword="true"/>
+    /// the dense write has already dropped them, so the replacement writes first without
+    /// <see cref="DeleteSparseVectorsAsync(string, int, int, CancellationToken)"/> (#1230).
+    /// </para>
+    /// <para>
+    /// <see langword="false"/> by default: claim it only when every dense write replaces the
+    /// record, sparse vector included. A decorator forwards its inner store's answer.
+    /// </para>
+    /// </remarks>
+    bool DenseWriteReplacesSparseVectors => false;
+
+    /// <summary>
     /// Whether the store implements
     /// <see cref="DeleteSparseVectorsAsync(string, int, int, CancellationToken)"/>.
     /// </summary>

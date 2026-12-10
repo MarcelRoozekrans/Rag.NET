@@ -265,6 +265,12 @@ public class ResilientVectorStore : IVectorStore, IScoreScaleAware, IChunkLookup
     /// <summary>Whether the wrapped store, or a federation's primary inside it, holds sparse vectors.</summary>
     bool ISparseVectorHolder.HoldsSparseVectors => DocumentReplacement.HoldsSparseVectors(Inner);
 
+    /// <summary>
+    /// Whether a dense write to the wrapped store, or to a federation's primary inside it, replaces
+    /// its sparse vectors too.
+    /// </summary>
+    bool ISparseVectorHolder.DenseWriteReplacesSparseVectors => DocumentReplacement.DenseWriteReplacesSparseVectors(Inner);
+
     /// <summary>Whether the wrapped store, or a federation's primary inside it, can clear sparse vectors.</summary>
     bool ISparseVectorHolder.SupportsDeleteSparseVectors => DocumentReplacement.SupportsDeleteSparseVectors(Inner);
 
