@@ -67,6 +67,11 @@ public sealed class PgVectorSparseVectorStore : PgVectorStore, ISparseSearchable
         WHERE document_id = $2 AND chunk_index = $3
         """;
 
+    private const string DeleteSparseSql = """
+        UPDATE rag_chunks SET sparse_embedding = NULL
+        WHERE document_id = $1 AND chunk_index BETWEEN $2 AND $3 AND sparse_embedding IS NOT NULL
+        """;
+
     private readonly int _sparseVocabularySize;
 
     /// <param name="connectionString">PostgreSQL connection string.</param>
@@ -262,6 +267,46 @@ public sealed class PgVectorSparseVectorStore : PgVectorStore, ISparseSearchable
                     cmd.Parameters.Add(new NpgsqlParameter<int> { TypedValue = chunkIndex });
 
                     await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                }
+            }
+        }
+    }
+
+    /// <inheritdoc />
+    public bool SupportsDeleteSparseVectors => true;
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Sets <c>sparse_embedding</c> to <c>NULL</c> on the range's rows and keeps the rows: a chunk
+    /// stored here always has its dense columns too, because <see cref="StoreSparseAsync"/> only
+    /// updates rows the dense upsert wrote. A no-op before <see cref="InitializeAsync"/>: with no
+    /// table, or no sparse column, there is nothing to clear.
+    /// </remarks>
+    public async Task DeleteSparseVectorsAsync(
+        string documentId, int fromChunkIndex, int toChunkIndex, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(documentId);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(fromChunkIndex, toChunkIndex);
+
+        var conn = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using (conn.ConfigureAwait(false))
+        {
+            var cmd = new NpgsqlCommand(DeleteSparseSql, conn);
+            await using (cmd.ConfigureAwait(false))
+            {
+                cmd.Parameters.AddWithValue(documentId);
+                cmd.Parameters.Add(new NpgsqlParameter<int> { TypedValue = fromChunkIndex });
+                cmd.Parameters.Add(new NpgsqlParameter<int> { TypedValue = toChunkIndex });
+
+                try
+                {
+                    await cmd.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+                }
+                catch (PostgresException ex) when (
+                    string.Equals(ex.SqlState, PostgresErrorCodes.UndefinedTable, StringComparison.Ordinal)
+                    || string.Equals(ex.SqlState, PostgresErrorCodes.UndefinedColumn, StringComparison.Ordinal))
+                {
+                    // Not initialised: no table, or a dense-only table without the sparse column.
                 }
             }
         }

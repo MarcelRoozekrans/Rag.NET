@@ -5,13 +5,24 @@ namespace Rag.NET.Abstractions;
 /// federation, whose primary may be sparse-capable, and the resilience decorator wrapped around one.
 /// </summary>
 /// <remarks>
-/// <see cref="DocumentReplacement"/> deletes first on a store that can hold sparse vectors: a dense
-/// write does not replace them on every store, so writing first would leave a previous version's
-/// sparse vectors on the rewritten indices (#1215). A store that only forwards its writes is not
-/// <see cref="ISparseSearchable"/>, so it says so here instead.
+/// A dense write does not replace a sparse vector on every store, so <see cref="DocumentReplacement"/>
+/// writes a replaced document first on a store that can hold sparse vectors only when it can also
+/// clear the rewritten indices' sparse vectors after the write; otherwise it deletes first (#1215).
+/// A store that only forwards its writes is not <see cref="ISparseSearchable"/>, so it says both
+/// here instead, and forwards the clear.
 /// </remarks>
 internal interface ISparseVectorHolder
 {
     /// <summary>Whether the store its writes reach can hold sparse vectors.</summary>
     bool HoldsSparseVectors { get; }
+
+    /// <summary>
+    /// Whether the store its writes reach implements
+    /// <see cref="ISparseSearchable.DeleteSparseVectorsAsync(string, int, int, CancellationToken)"/>.
+    /// </summary>
+    bool SupportsDeleteSparseVectors { get; }
+
+    /// <summary>Clears a range of sparse vectors in the store its writes reach.</summary>
+    /// <inheritdoc cref="ISparseSearchable.DeleteSparseVectorsAsync(string, int, int, CancellationToken)"/>
+    Task DeleteSparseVectorsAsync(string documentId, int fromChunkIndex, int toChunkIndex, CancellationToken cancellationToken);
 }

@@ -490,7 +490,8 @@ public sealed partial class GraphChunkReembedder : IReindexParticipant
 
     /// <summary>
     /// Replaces graph chunks: everything under <paramref name="replaced"/>, when given, then only
-    /// these. On a store that can delete a range of chunk indices and holds no sparse vectors, with
+    /// these. On a store that can delete a range of chunk indices and holds no sparse vectors or can
+    /// clear them (#1215), with
     /// chunks numbered without gaps, they are written first and the rest trimmed after, so a failed
     /// write leaves no chunk absent, only some still on their old vectors (#1213). Otherwise
     /// everything under the id is deleted first.

@@ -225,9 +225,18 @@ in the ingest path and in `RaptorTreeRebuilder`; any other id a behaviour adds t
 `IngestionContext.AdditionalAppendOnlyPurgeIds`; and GraphRAG's graph chunks and community report
 sets, on ingest and on re-index. On a store with only the tail delete, only the corpus tree is
 replaced write-first, because the library numbers it from 0 in every version. A new run with a gap
-or a duplicate index falls back to deleting first. So does a store that also implements
-`ISparseSearchable`, or a federation whose primary does: a dense write does not replace a sparse
-vector on every store, so writing first would leave the previous version's sparse vectors behind.
+or a duplicate index falls back to deleting first.
+
+A dense write does not replace a sparse vector on every store: PgVector leaves its sparse column
+alone, and the in-memory store keeps sparse entries apart. Writing first would leave the previous
+version's sparse vectors on the rewritten indices, so on a store that implements
+`ISparseSearchable`, or a federation or resilience decorator over one, the library also clears them
+with `ISparseSearchable.DeleteSparseVectorsAsync(documentId, fromChunkIndex, toChunkIndex)`, after
+the dense write and before the trims. Ingestion writes the new sparse vectors after that. The
+in-memory store and `PgVectorSparseVectorStore` implement it and report
+`SupportsDeleteSparseVectors` as `true`, and the decorators forward both. A sparse-capable store
+without it, `QdrantSparseVectorStore` and `PineconeSparseVectorStore` today, keeps deleting first.
+A failed clear leaves stale sparse vectors, not a gap.
 
 Azure AI Search and Qdrant also remove, in either trim, the document's records still stored under
 a random key from an earlier version, at any index. A write never replaces those, so they would

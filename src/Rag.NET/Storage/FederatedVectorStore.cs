@@ -103,6 +103,16 @@ public sealed class FederatedVectorStore : IVectorStore, IScoreScaleAware, IChun
     /// <summary>Whether the primary store, which receives every write, can hold sparse vectors.</summary>
     bool ISparseVectorHolder.HoldsSparseVectors => DocumentReplacement.HoldsSparseVectors(_stores[_options.PrimaryIndex]);
 
+    /// <summary>Whether the primary store, which receives every write, can clear sparse vectors.</summary>
+    bool ISparseVectorHolder.SupportsDeleteSparseVectors =>
+        DocumentReplacement.SupportsDeleteSparseVectors(_stores[_options.PrimaryIndex]);
+
+    /// <summary>Clears the range of sparse vectors in the primary store, like every other delete.</summary>
+    Task ISparseVectorHolder.DeleteSparseVectorsAsync(
+        string documentId, int fromChunkIndex, int toChunkIndex, CancellationToken cancellationToken) =>
+        DocumentReplacement.DeleteSparseVectorsAsync(
+            _stores[_options.PrimaryIndex], documentId, fromChunkIndex, toChunkIndex, cancellationToken);
+
     /// <summary>Whether the primary store, which receives every write and delete, supports it.</summary>
     public bool SupportsDeleteChunkIndexRange => _stores[_options.PrimaryIndex].SupportsDeleteChunkIndexRange;
 

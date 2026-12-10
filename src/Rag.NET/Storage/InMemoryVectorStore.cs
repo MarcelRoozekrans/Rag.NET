@@ -132,6 +132,30 @@ public sealed class InMemoryVectorStore : IVectorStore, ISparseSearchable, IChun
         return DeleteRangeAsync(documentId, fromChunkIndex, toChunkIndex, cancellationToken);
     }
 
+    /// <inheritdoc />
+    public bool SupportsDeleteSparseVectors => true;
+
+    /// <inheritdoc />
+    public Task DeleteSparseVectorsAsync(
+        string documentId, int fromChunkIndex, int toChunkIndex, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(documentId);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(fromChunkIndex, toChunkIndex);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        _lock.EnterWriteLock();
+        try
+        {
+            RemoveSparseRange(documentId, fromChunkIndex, toChunkIndex);
+        }
+        finally
+        {
+            _lock.ExitWriteLock();
+        }
+
+        return Task.CompletedTask;
+    }
+
     private Task DeleteRangeAsync(string documentId, int fromChunkIndex, int toChunkIndex, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -140,21 +164,7 @@ public sealed class InMemoryVectorStore : IVectorStore, ISparseSearchable, IChun
         try
         {
             RemoveKeysForDocument(_dense, documentId, fromChunkIndex, toChunkIndex);
-
-            var sparseKeys = new List<(string DocId, int ChunkIndex)>();
-            foreach (var key in _sparseSlots.Keys)
-            {
-                if (IsInRange(key, documentId, fromChunkIndex, toChunkIndex))
-                    sparseKeys.Add(key);
-            }
-
-            foreach (ref readonly var key in CollectionsMarshal.AsSpan(sparseKeys))
-            {
-                var slot = _sparseSlots[key];
-                RemoveSlotPostings(slot);
-                _slotEntries.Remove(slot);
-                _sparseSlots.Remove(key);
-            }
+            RemoveSparseRange(documentId, fromChunkIndex, toChunkIndex);
         }
         finally
         {
@@ -162,6 +172,25 @@ public sealed class InMemoryVectorStore : IVectorStore, ISparseSearchable, IChun
         }
 
         return Task.CompletedTask;
+    }
+
+    // Callers hold the write lock.
+    private void RemoveSparseRange(string documentId, int fromChunkIndex, int toChunkIndex)
+    {
+        var sparseKeys = new List<(string DocId, int ChunkIndex)>();
+        foreach (var key in _sparseSlots.Keys)
+        {
+            if (IsInRange(key, documentId, fromChunkIndex, toChunkIndex))
+                sparseKeys.Add(key);
+        }
+
+        foreach (ref readonly var key in CollectionsMarshal.AsSpan(sparseKeys))
+        {
+            var slot = _sparseSlots[key];
+            RemoveSlotPostings(slot);
+            _slotEntries.Remove(slot);
+            _sparseSlots.Remove(key);
+        }
     }
 
     private static bool IsInRange((string DocId, int ChunkIndex) key, string documentId, int fromChunkIndex, int toChunkIndex) =>

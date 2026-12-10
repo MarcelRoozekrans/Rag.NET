@@ -201,6 +201,20 @@ public class ConfigureResilienceTests
 
         public int SearchSparseAttempts { get; private set; }
 
+        public int DeleteSparseAttempts { get; private set; }
+
+        public (int From, int To)? LastSparseRange { get; private set; }
+
+        public bool SupportsDeleteSparseVectors { get; init; } = true;
+
+        public Task DeleteSparseVectorsAsync(
+            string documentId, int fromChunkIndex, int toChunkIndex, CancellationToken cancellationToken = default)
+        {
+            DeleteSparseAttempts++;
+            LastSparseRange = (fromChunkIndex, toChunkIndex);
+            return DeleteSparseAttempts <= _failures ? throw _failure() : Task.CompletedTask;
+        }
+
         public Task StoreSparseAsync(
             IReadOnlyList<(EmbeddedChunk Chunk, SparseVector Sparse)> items,
             CancellationToken cancellationToken = default)
@@ -556,6 +570,31 @@ public class ConfigureResilienceTests
         Assert.Empty(results);
         Assert.Equal(3, inner.SearchSparseAttempts);
         Assert.Equal(0, inner.StoreSparseAttempts);
+    }
+
+    [Fact]
+    public async Task SparseVectorStore_DeleteSparseVectorsAsync_TransientFailure_IsRetried()
+    {
+        var inner = new SparseCountingVectorStore(2, Transient);
+        var sparse = Assert.IsAssignableFrom<ISparseSearchable>(ResilientStoreOver(inner));
+
+        await sparse.DeleteSparseVectorsAsync("doc1", 0, 4, TestContext.Current.CancellationToken);
+
+        Assert.Equal(3, inner.DeleteSparseAttempts);
+        Assert.Equal((0, 4), inner.LastSparseRange);
+        Assert.Equal(0, inner.DeleteAttempts);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void SparseVectorStore_SupportsDeleteSparseVectors_IsTheInnerStoresAnswer(bool innerSupports)
+    {
+        var inner = new SparseCountingVectorStore(0, Transient) { SupportsDeleteSparseVectors = innerSupports };
+
+        Assert.Equal(
+            innerSupports,
+            Assert.IsAssignableFrom<ISparseSearchable>(ResilientStoreOver(inner)).SupportsDeleteSparseVectors);
     }
 
     // ── 3. Cancellation is never retried ─────────────────────────────────────

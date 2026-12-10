@@ -40,6 +40,19 @@ public sealed class ResilientSparseVectorStore : ResilientVectorStore, ISparseSe
             (Sparse: _sparse, Items: items),
             cancellationToken).AsTask();
 
+    /// <summary>Whether the inner store can clear a range of sparse vectors.</summary>
+    public bool SupportsDeleteSparseVectors => _sparse.SupportsDeleteSparseVectors;
+
+    /// <summary>Forwards to the inner store through the resilience pipeline.</summary>
+    /// <inheritdoc cref="ISparseSearchable.DeleteSparseVectorsAsync(string, int, int, CancellationToken)"/>
+    public Task DeleteSparseVectorsAsync(
+        string documentId, int fromChunkIndex, int toChunkIndex, CancellationToken cancellationToken = default) =>
+        Pipeline.ExecuteAsync(
+            static async (state, ct) =>
+                await state.Sparse.DeleteSparseVectorsAsync(state.DocumentId, state.From, state.To, ct).ConfigureAwait(false),
+            (Sparse: _sparse, DocumentId: documentId, From: fromChunkIndex, To: toChunkIndex),
+            cancellationToken).AsTask();
+
     /// <inheritdoc/>
     public Task<IReadOnlyList<SearchResult>> SearchSparseAsync(
         SparseVector query,
