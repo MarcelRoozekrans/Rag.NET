@@ -636,7 +636,7 @@ public partial class PgVectorStore : IVectorStore, ICollectionManageable, IChunk
     public Task DeleteByDocumentIdAsync(
         string documentId,
         CancellationToken cancellationToken = default) =>
-        DeleteAsync("DELETE FROM rag_chunks WHERE document_id = $1", documentId, fromChunkIndex: null, cancellationToken);
+        DeleteAsync("DELETE FROM rag_chunks WHERE document_id = $1", documentId, bounds: [], cancellationToken);
 
     /// <inheritdoc />
     public bool SupportsDeleteFromChunkIndex => true;
@@ -648,10 +648,26 @@ public partial class PgVectorStore : IVectorStore, ICollectionManageable, IChunk
         CancellationToken cancellationToken = default)
     {
         return DeleteAsync(
-            "DELETE FROM rag_chunks WHERE document_id = $1 AND chunk_index >= $2", documentId, fromChunkIndex, cancellationToken);
+            "DELETE FROM rag_chunks WHERE document_id = $1 AND chunk_index >= $2", documentId, [fromChunkIndex], cancellationToken);
     }
 
-    private async Task DeleteAsync(string sql, string documentId, int? fromChunkIndex, CancellationToken cancellationToken)
+    /// <inheritdoc />
+    public bool SupportsDeleteChunkIndexRange => true;
+
+    /// <inheritdoc />
+    public Task DeleteByDocumentIdAsync(
+        string documentId,
+        int fromChunkIndex,
+        int toChunkIndex,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(fromChunkIndex, toChunkIndex);
+        return DeleteAsync(
+            "DELETE FROM rag_chunks WHERE document_id = $1 AND chunk_index BETWEEN $2 AND $3",
+            documentId, [fromChunkIndex, toChunkIndex], cancellationToken);
+    }
+
+    private async Task DeleteAsync(string sql, string documentId, int[] bounds, CancellationToken cancellationToken)
     {
         using var activity = RagTelemetrySource.ActivitySource.StartActivity("ragnet.vectorstore.delete");
         activity?.SetTag("vector.store", GetType().Name);
@@ -667,8 +683,8 @@ public partial class PgVectorStore : IVectorStore, ICollectionManageable, IChunk
             await using (cmd.ConfigureAwait(false))
             {
                 cmd.Parameters.AddWithValue(documentId);
-                if (fromChunkIndex is { } from)
-                    cmd.Parameters.AddWithValue(from);
+                foreach (var bound in bounds)
+                    cmd.Parameters.Add(new NpgsqlParameter<int> { TypedValue = bound });
 
                 try
                 {

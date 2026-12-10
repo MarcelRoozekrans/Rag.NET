@@ -118,11 +118,17 @@ public interface IVectorStore
         CancellationToken cancellationToken = default);
     Task DeleteByDocumentIdAsync(string documentId, CancellationToken cancellationToken = default);
 
-    // Optional. The defaults are false and NotSupportedException; every shipped store overrides both.
+    // Optional. The defaults are false and NotSupportedException; every shipped store overrides all four.
     bool SupportsDeleteFromChunkIndex => false;
 
     Task DeleteByDocumentIdAsync(
         string documentId, int fromChunkIndex, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException();
+
+    bool SupportsDeleteChunkIndexRange => false;
+
+    Task DeleteByDocumentIdAsync(
+        string documentId, int fromChunkIndex, int toChunkIndex, CancellationToken cancellationToken = default) =>
         throw new NotSupportedException();
 }
 ```

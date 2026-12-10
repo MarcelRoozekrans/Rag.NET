@@ -144,4 +144,67 @@ public class QdrantDeleteTests : IAsyncLifetime
         var kept = await StoredIndicesAsync("doc");
         Assert.Equal(new[] { -2 }, kept);
     }
+
+    [Fact]
+    public void TheStoreReportsThatItCanDeleteARangeOfChunkIndices() =>
+        Assert.True(((IVectorStore)_sut).SupportsDeleteChunkIndexRange);
+
+    [Fact]
+    public async Task DeletingARangeInAStoreNeverWrittenTo_DeletesNothingWithoutError() =>
+        await _sut.DeleteByDocumentIdAsync("doc", -3, -2, TestContext.Current.CancellationToken);
+
+    /// <summary>
+    /// The trims around a new version (#1213): below a graph chunk set's lowest index, and above a
+    /// document's highest. Both bounds are included, and every other index stays.
+    /// </summary>
+    [Fact]
+    public async Task DeletingARange_RemovesTheIndicesBetweenTheBounds_AndKeepsTheRest()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await _sut.StoreAsync(
+            [Chunk("doc", -4), Chunk("doc", -3), Chunk("doc", -2), Chunk("doc", -1), Chunk("doc", 0), Chunk("doc", 1),
+                Chunk("doc", 2), Chunk("other", -3)], ct);
+
+        await _sut.DeleteByDocumentIdAsync("doc", int.MinValue, -3, ct);
+        await _sut.DeleteByDocumentIdAsync("doc", 2, int.MaxValue, ct);
+
+        var kept = await StoredIndicesAsync("doc");
+        var other = await StoredIndicesAsync("other");
+        Assert.Equal(new[] { -2, -1, 0, 1 }, kept);
+        Assert.Equal(new[] { -3 }, other);
+    }
+
+    [Fact]
+    public async Task DeletingARangeWhoseBoundsAreReversed_Throws() =>
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(
+            () => _sut.DeleteByDocumentIdAsync("doc", 1, 0, TestContext.Current.CancellationToken));
+
+    /// <summary>The range delete removes the legacy copy too, at any index, as the tail delete does.</summary>
+    [Fact]
+    public async Task DeletingARange_AlsoRemovesPointsUnderARandomId()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await _sut.StoreAsync([Chunk("doc", 0), Chunk("doc", 1)], ct);
+        using var raw = new QdrantClient("localhost", _qdrant.GetMappedPublicPort(6334));
+        await raw.UpsertAsync("delete-collection",
+        [
+            new PointStruct
+            {
+                Id = Guid.NewGuid(),
+                Vectors = new[] { 1f, 0f, 0f },
+                Payload = { ["text"] = "legacy copy", ["document_id"] = "doc", ["chunk_index"] = 0, ["metadata"] = "{}" },
+            },
+        ], wait: true, cancellationToken: ct);
+
+        await _sut.DeleteByDocumentIdAsync("doc", 1, 1, ct);
+
+        var points = await raw.ScrollAsync(
+            "delete-collection",
+            filter: Conditions.MatchKeyword("document_id", "doc"),
+            limit: 10,
+            payloadSelector: true,
+            cancellationToken: ct);
+        var point = Assert.Single(points.Result);
+        Assert.Equal("doc-0", point.Payload["text"].StringValue);
+    }
 }

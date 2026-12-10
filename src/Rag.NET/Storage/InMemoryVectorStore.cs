@@ -106,7 +106,7 @@ public sealed class InMemoryVectorStore : IVectorStore, ISparseSearchable, IChun
     public Task DeleteByDocumentIdAsync(string documentId, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(documentId);
-        return DeleteFromAsync(documentId, int.MinValue, cancellationToken);
+        return DeleteRangeAsync(documentId, int.MinValue, int.MaxValue, cancellationToken);
     }
 
     /// <inheritdoc />
@@ -117,22 +117,34 @@ public sealed class InMemoryVectorStore : IVectorStore, ISparseSearchable, IChun
         string documentId, int fromChunkIndex, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(documentId);
-        return DeleteFromAsync(documentId, fromChunkIndex, cancellationToken);
+        return DeleteRangeAsync(documentId, fromChunkIndex, int.MaxValue, cancellationToken);
     }
 
-    private Task DeleteFromAsync(string documentId, int fromChunkIndex, CancellationToken cancellationToken)
+    /// <inheritdoc />
+    public bool SupportsDeleteChunkIndexRange => true;
+
+    /// <inheritdoc />
+    public Task DeleteByDocumentIdAsync(
+        string documentId, int fromChunkIndex, int toChunkIndex, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(documentId);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(fromChunkIndex, toChunkIndex);
+        return DeleteRangeAsync(documentId, fromChunkIndex, toChunkIndex, cancellationToken);
+    }
+
+    private Task DeleteRangeAsync(string documentId, int fromChunkIndex, int toChunkIndex, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
         _lock.EnterWriteLock();
         try
         {
-            RemoveKeysForDocument(_dense, documentId, fromChunkIndex);
+            RemoveKeysForDocument(_dense, documentId, fromChunkIndex, toChunkIndex);
 
             var sparseKeys = new List<(string DocId, int ChunkIndex)>();
             foreach (var key in _sparseSlots.Keys)
             {
-                if (IsInRange(key, documentId, fromChunkIndex))
+                if (IsInRange(key, documentId, fromChunkIndex, toChunkIndex))
                     sparseKeys.Add(key);
             }
 
@@ -152,8 +164,8 @@ public sealed class InMemoryVectorStore : IVectorStore, ISparseSearchable, IChun
         return Task.CompletedTask;
     }
 
-    private static bool IsInRange((string DocId, int ChunkIndex) key, string documentId, int fromChunkIndex) =>
-        key.ChunkIndex >= fromChunkIndex && string.Equals(key.DocId, documentId, StringComparison.Ordinal);
+    private static bool IsInRange((string DocId, int ChunkIndex) key, string documentId, int fromChunkIndex, int toChunkIndex) =>
+        key.ChunkIndex >= fromChunkIndex && key.ChunkIndex <= toChunkIndex && string.Equals(key.DocId, documentId, StringComparison.Ordinal);
 
     /// <inheritdoc />
     /// <remarks>
@@ -476,12 +488,12 @@ public sealed class InMemoryVectorStore : IVectorStore, ISparseSearchable, IChun
     }
 
     private static void RemoveKeysForDocument(
-        Dictionary<(string DocId, int ChunkIndex), DenseEntry> map, string documentId, int fromChunkIndex)
+        Dictionary<(string DocId, int ChunkIndex), DenseEntry> map, string documentId, int fromChunkIndex, int toChunkIndex)
     {
         var toRemove = new List<(string DocId, int ChunkIndex)>();
         foreach (var key in map.Keys)
         {
-            if (IsInRange(key, documentId, fromChunkIndex))
+            if (IsInRange(key, documentId, fromChunkIndex, toChunkIndex))
                 toRemove.Add(key);
         }
 

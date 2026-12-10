@@ -70,6 +70,11 @@
     <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
       <_Parameter1>Rag.NET.GraphRag</_Parameter1>
     </AssemblyAttribute>
+    <!-- ISparseVectorHolder and DocumentReplacement: the resilience decorator forwards whether the
+         store it wraps holds sparse vectors, so a federation inside it still deletes first (#1213). -->
+    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
+      <_Parameter1>Rag.NET.Resilience</_Parameter1>
+    </AssemblyAttribute>
     <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
       <_Parameter1>Rag.NET.Evaluation</_Parameter1>
     </AssemblyAttribute>

@@ -275,6 +275,31 @@ public sealed class GraphPublicationGenerationTests : IDisposable
     }
 
     /// <remarks>
+    /// A batch holding reports but no graph chunks of its own document still replaces that
+    /// document's earlier ones, but only after the reports are published: a failed publication
+    /// leaves them (#1213).
+    /// </remarks>
+    [Fact]
+    public async Task AFailedPublicationLeavesTheDocumentsEarlierGraphChunks()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var store = new SqliteGraphStore(_file);
+        await SeedTwoCliquesAsync(store);
+        using var vectors = new InMemoryVectorStore();
+        await vectors.StoreAsync([ReportChunk("doc-0", 1, "earlier graph chunk", 0)], ct);
+        var router = new GraphChunkRoutingBehavior(new GraphChunkStore(new FailingStoreVectorStore(vectors)), store);
+        var detection = new CommunityDetectionBehavior(
+            Answering("report"), _embedder, store, new GraphRagOptions { Enabled = true }, []);
+        var ctx = Context("doc-0");
+        Assert.True(await detection.DetectNowAsync(ctx, publishTo: null, ct) > 0);
+
+        _ = await Assert.ThrowsAsync<InvalidOperationException>(async () => await router.HandleAsync(ctx, ct, Next));
+
+        var kept = await vectors.GetChunksAsync([new ChunkKey("doc-0", -1)], ct);
+        Assert.Single(kept);
+    }
+
+    /// <remarks>
     /// The router without the graph store cannot record a generation as published, so detection
     /// would stay due and run on every ingest. It refuses such a batch before writing anything.
     /// </remarks>

@@ -518,7 +518,7 @@ public sealed class AzureAISearchVectorStore
     public Task DeleteByDocumentIdAsync(
         string documentId,
         CancellationToken cancellationToken = default) =>
-        DeleteAsync(documentId, fromChunkIndex: int.MinValue, cancellationToken);
+        DeleteAsync(documentId, int.MinValue, int.MaxValue, cancellationToken);
 
     /// <inheritdoc />
     public bool SupportsDeleteFromChunkIndex => true;
@@ -540,10 +540,28 @@ public sealed class AzureAISearchVectorStore
         int fromChunkIndex,
         CancellationToken cancellationToken = default)
     {
-        return DeleteAsync(documentId, fromChunkIndex, cancellationToken);
+        return DeleteAsync(documentId, fromChunkIndex, int.MaxValue, cancellationToken);
     }
 
-    private async Task DeleteAsync(string documentId, int fromChunkIndex, CancellationToken cancellationToken)
+    /// <inheritdoc />
+    public bool SupportsDeleteChunkIndexRange => true;
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Selected as the tail delete selects, with both bounds applied to the returned
+    /// <c>chunk_index</c> values, and records under a random key go too, at any index.
+    /// </remarks>
+    public Task DeleteByDocumentIdAsync(
+        string documentId,
+        int fromChunkIndex,
+        int toChunkIndex,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(fromChunkIndex, toChunkIndex);
+        return DeleteAsync(documentId, fromChunkIndex, toChunkIndex, cancellationToken);
+    }
+
+    private async Task DeleteAsync(string documentId, int fromChunkIndex, int toChunkIndex, CancellationToken cancellationToken)
     {
         using var activity = RagTelemetrySource.ActivitySource.StartActivity("ragnet.vectorstore.delete");
         activity?.SetTag("vector.store", GetType().Name);
@@ -579,7 +597,7 @@ public sealed class AzureAISearchVectorStore
             // so once the document has been stored again it is a stale copy, at any index.
             var id = result.Document.GetString("id");
             var chunkIndex = result.Document.GetInt32("chunk_index") ?? 0;
-            if (chunkIndex >= fromChunkIndex
+            if ((chunkIndex >= fromChunkIndex && chunkIndex <= toChunkIndex)
                 || !string.Equals(id, DocumentKey(documentId, chunkIndex), StringComparison.Ordinal))
             {
                 idsToDelete.Add(id);

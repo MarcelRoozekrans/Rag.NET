@@ -126,4 +126,38 @@ public sealed class RedisDeleteTests : IAsyncLifetime
             [.. Enumerable.Range(0, 10_050).Select(i => new ChunkKey("long", i))], ct);
         Assert.Equal(0, Assert.Single(survivors).ChunkIndex);
     }
+
+    [Fact]
+    public void TheStoreReportsThatItCanDeleteARangeOfChunkIndices() =>
+        Assert.True(((IVectorStore)_sut).SupportsDeleteChunkIndexRange);
+
+    [Fact]
+    public async Task DeletingARangeInAStoreNeverWrittenTo_DeletesNothingWithoutError() =>
+        await _sut.DeleteByDocumentIdAsync("doc", -3, -2, TestContext.Current.CancellationToken);
+
+    /// <summary>
+    /// The trims around a new version (#1213): below a graph chunk set's lowest index, and above a
+    /// document's highest. Both bounds are included, and every other index stays.
+    /// </summary>
+    [Fact]
+    public async Task DeletingARange_RemovesTheIndicesBetweenTheBounds_AndKeepsTheRest()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await _sut.StoreAsync(
+            [Chunk("doc", -4), Chunk("doc", -3), Chunk("doc", -2), Chunk("doc", -1), Chunk("doc", 0), Chunk("doc", 1),
+                Chunk("doc", 2), Chunk("other", -3)], ct);
+
+        await _sut.DeleteByDocumentIdAsync("doc", int.MinValue, -3, ct);
+        await _sut.DeleteByDocumentIdAsync("doc", 2, int.MaxValue, ct);
+
+        var kept = await StoredIndicesAsync("doc");
+        var other = await StoredIndicesAsync("other");
+        Assert.Equal(new[] { -2, -1, 0, 1 }, kept);
+        Assert.Equal(new[] { -3 }, other);
+    }
+
+    [Fact]
+    public async Task DeletingARangeWhoseBoundsAreReversed_Throws() =>
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(
+            () => _sut.DeleteByDocumentIdAsync("doc", 1, 0, TestContext.Current.CancellationToken));
 }

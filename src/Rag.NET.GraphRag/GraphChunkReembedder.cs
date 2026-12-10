@@ -298,7 +298,8 @@ public sealed partial class GraphChunkReembedder : IReindexParticipant
                 await hook(ct).ConfigureAwait(false);
             }
 
-            // The set's id holds only the set, so deleting it first replaces the set on any store.
+            // The set's id holds only the set, so replacing everything under it replaces the set on
+            // any store.
             await new Write(_chunkStore.Store, setId, embedded).WriteAsync(ct).ConfigureAwait(false);
 
             if (!await StillCurrentAsync(generation, ct).ConfigureAwait(false))
@@ -487,18 +488,19 @@ public sealed partial class GraphChunkReembedder : IReindexParticipant
     /// <param name="WithEntities">The source documents of extracted entities, which have entity chunks.</param>
     private sealed record GraphSources(HashSet<string> All, HashSet<string> WithEntities);
 
-    /// <summary>Replaces graph chunks: deletes their id first, when given, then stores them.</summary>
-    private sealed class Write(IVectorStore store, string? deleteFirst, IReadOnlyList<EmbeddedChunk> chunks) : IReindexWrite
+    /// <summary>
+    /// Replaces graph chunks: everything under <paramref name="replaced"/>, when given, then only
+    /// these. On a store that can delete a range of chunk indices and holds no sparse vectors, with
+    /// chunks numbered without gaps, they are written first and the rest trimmed after, so a failed
+    /// write leaves no chunk absent, only some still on their old vectors (#1213). Otherwise
+    /// everything under the id is deleted first.
+    /// </summary>
+    private sealed class Write(IVectorStore store, string? replaced, IReadOnlyList<EmbeddedChunk> chunks) : IReindexWrite
     {
-        public async Task WriteAsync(CancellationToken cancellationToken = default)
-        {
-            if (deleteFirst is not null)
-            {
-                await store.DeleteByDocumentIdAsync(deleteFirst, cancellationToken).ConfigureAwait(false);
-            }
-
-            await store.StoreAsync(chunks, cancellationToken).ConfigureAwait(false);
-        }
+        public Task WriteAsync(CancellationToken cancellationToken = default) =>
+            replaced is null
+                ? store.StoreAsync(chunks, cancellationToken)
+                : DocumentReplacement.StoreReplacingAsync(store, chunks, [replaced], cancellationToken);
     }
 
     [LoggerMessage(

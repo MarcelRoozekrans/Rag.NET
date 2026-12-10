@@ -51,6 +51,19 @@ public class FederatedVectorStoreTests
 
         public bool SupportsDeleteFromChunkIndex => SupportsTailDelete;
 
+        public bool SupportsRangeDelete { get; init; }
+
+        public List<(string DocumentId, int From, int To)> RangeDeleted { get; } = [];
+
+        public bool SupportsDeleteChunkIndexRange => SupportsRangeDelete;
+
+        public Task DeleteByDocumentIdAsync(
+            string documentId, int fromChunkIndex, int toChunkIndex, CancellationToken cancellationToken = default)
+        {
+            RangeDeleted.Add((documentId, fromChunkIndex, toChunkIndex));
+            return Task.CompletedTask;
+        }
+
         public Task DeleteByDocumentIdAsync(string documentId, int fromChunkIndex, CancellationToken cancellationToken = default)
         {
             TailDeleted.Add((documentId, fromChunkIndex));
@@ -294,6 +307,31 @@ public class FederatedVectorStoreTests
 
         Assert.Empty(storeA.TailDeleted);
         Assert.Equal([("doc1", 3)], storeB.TailDeleted);
+    }
+
+    [Fact]
+    public async Task DeleteChunkIndexRange_GoesToPrimaryOnly()
+    {
+        var storeA = new FakeVectorStore { SupportsRangeDelete = true };
+        var storeB = new FakeVectorStore { SupportsRangeDelete = true };
+        IVectorStore federated = new FederatedVectorStore([storeA, storeB], new FederatedStoreOptions { PrimaryIndex = 1 });
+
+        await federated.DeleteByDocumentIdAsync("doc1", -5, -3, TestContext.Current.CancellationToken);
+
+        Assert.Empty(storeA.RangeDeleted);
+        Assert.Equal([("doc1", -5, -3)], storeB.RangeDeleted);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void SupportsDeleteChunkIndexRange_IsThePrimarysAnswer(bool primarySupports)
+    {
+        var storeA = new FakeVectorStore { SupportsRangeDelete = !primarySupports };
+        var storeB = new FakeVectorStore { SupportsRangeDelete = primarySupports };
+        IVectorStore federated = new FederatedVectorStore([storeA, storeB], new FederatedStoreOptions { PrimaryIndex = 1 });
+
+        Assert.Equal(primarySupports, federated.SupportsDeleteChunkIndexRange);
     }
 
     [Theory]

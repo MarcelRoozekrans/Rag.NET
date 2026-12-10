@@ -578,6 +578,46 @@ public sealed class GraphReindexTests
         Assert.Equal(reports, store.Count(setId, i => i < 0));
     }
 
+    /// <remarks>
+    /// On a store that can delete a range of chunk indices, the re-embedded chunks are written
+    /// before anything is deleted, so a failed write leaves the old vectors searchable (#1213).
+    /// </remarks>
+    [Fact]
+    public async Task AFailedWriteOnAStoreThatCanTrim_LeavesTheGraphChunksAndTheReportSet()
+    {
+        using var store = new RangeTrimmingVectorStore();
+        await using var fixture = await IngestAsync(chunkStore: store);
+        var setId = await ReportSetIdAsync(fixture);
+        var reports = await ReportCountAsync(fixture);
+        Assert.True(reports > 0);
+        fixture.Embedder.Model = "b";
+        store.FailWrites = true;
+
+        var result = await fixture.Pipeline.ReindexStaleAsync(fixture.Provider, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Contains(result.Failed, f => string.Equals(f.DocumentId, DocumentId, StringComparison.Ordinal));
+        Assert.Contains(result.Failed, f => string.Equals(f.DocumentId, setId, StringComparison.Ordinal));
+        Assert.Equal(3, (await ReadAsync(store, DocumentId, 3)).Count);
+        Assert.Equal(reports, (await ReadAsync(store, setId, reports)).Count);
+    }
+
+    [Fact]
+    public async Task OnAStoreThatCanTrim_TheReindexReembedsEveryGraphChunkInPlace()
+    {
+        using var store = new RangeTrimmingVectorStore();
+        await using var fixture = await IngestAsync(chunkStore: store);
+        var setId = await ReportSetIdAsync(fixture);
+        var reports = await ReportCountAsync(fixture);
+        fixture.Embedder.Model = "b";
+
+        var result = await fixture.Pipeline.ReindexStaleAsync(fixture.Provider, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Contains(DocumentId, result.Reindexed, StringComparer.Ordinal);
+        Assert.Contains(setId, result.Reindexed, StringComparer.Ordinal);
+        Assert.Equal([-3, -2, -1], (await EmbeddedByBAsync(store, DocumentId)).Order());
+        Assert.Equal(reports, (await EmbeddedByBAsync(store, setId)).Count);
+    }
+
     [Fact]
     public async Task GraphChunksLostToAFailedWriteInASharedStore_FailTheDocumentOnTheNextRun()
     {

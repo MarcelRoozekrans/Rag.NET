@@ -30,7 +30,7 @@ namespace Rag.NET.Storage;
 /// support it contributes nothing rather than failing the lookup.
 /// </para>
 /// </remarks>
-public sealed class FederatedVectorStore : IVectorStore, IScoreScaleAware, IChunkLookup, IChunkMetadataCountable, IChunkMetadataWritable
+public sealed class FederatedVectorStore : IVectorStore, IScoreScaleAware, IChunkLookup, IChunkMetadataCountable, IChunkMetadataWritable, ISparseVectorHolder
 {
     private const string SourceStoreMetadataKey = "source.store";
 
@@ -99,6 +99,18 @@ public sealed class FederatedVectorStore : IVectorStore, IScoreScaleAware, IChun
     /// <inheritdoc cref="IVectorStore.DeleteByDocumentIdAsync(string, int, CancellationToken)"/>
     public Task DeleteByDocumentIdAsync(string documentId, int fromChunkIndex, CancellationToken cancellationToken = default) =>
         _stores[_options.PrimaryIndex].DeleteByDocumentIdAsync(documentId, fromChunkIndex, cancellationToken);
+
+    /// <summary>Whether the primary store, which receives every write, can hold sparse vectors.</summary>
+    bool ISparseVectorHolder.HoldsSparseVectors => DocumentReplacement.HoldsSparseVectors(_stores[_options.PrimaryIndex]);
+
+    /// <summary>Whether the primary store, which receives every write and delete, supports it.</summary>
+    public bool SupportsDeleteChunkIndexRange => _stores[_options.PrimaryIndex].SupportsDeleteChunkIndexRange;
+
+    /// <summary>Deletes the range from the primary store, like every other delete.</summary>
+    /// <inheritdoc cref="IVectorStore.DeleteByDocumentIdAsync(string, int, int, CancellationToken)"/>
+    public Task DeleteByDocumentIdAsync(
+        string documentId, int fromChunkIndex, int toChunkIndex, CancellationToken cancellationToken = default) =>
+        _stores[_options.PrimaryIndex].DeleteByDocumentIdAsync(documentId, fromChunkIndex, toChunkIndex, cancellationToken);
 
     /// <summary>Whether any federated store can serve chunk lookups.</summary>
     /// <remarks>

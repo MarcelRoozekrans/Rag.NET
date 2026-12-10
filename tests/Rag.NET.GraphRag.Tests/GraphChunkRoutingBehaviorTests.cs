@@ -210,6 +210,82 @@ public sealed class GraphChunkRoutingBehaviorTests
         Assert.Equal(["a report"], await StoredTextsAsync(inner));
     }
 
+    /// <remarks>
+    /// On a store that can delete a range of chunk indices, the new graph chunks are written before
+    /// the old ones are removed, so a failed write leaves the previous version searchable rather
+    /// than nothing (#1213).
+    /// </remarks>
+    [Fact]
+    public async Task AFailedReIngestLeavesTheDocumentsPreviousGraphChunks()
+    {
+        using var store = new RangeTrimmingVectorStore();
+        var sut = new GraphChunkRoutingBehavior(new GraphChunkStore(store));
+        var first = CreateContext();
+        first.EmbeddedChunks.Add(Chunk("old entity", graphType: "entity", index: -1));
+        first.EmbeddedChunks.Add(Chunk("old relationship", graphType: "relationship", index: -2));
+        await sut.HandleAsync(first, TestContext.Current.CancellationToken, Next);
+
+        store.FailWrites = true;
+        var second = CreateContext();
+        second.EmbeddedChunks.Add(Chunk("new entity", graphType: "entity", index: -1));
+        await Assert.ThrowsAsync<IOException>(
+            async () => await sut.HandleAsync(second, TestContext.Current.CancellationToken, Next));
+
+        Assert.Equal(["old entity", "old relationship"], (await store.TextsAsync()).Order(StringComparer.Ordinal), StringComparer.Ordinal);
+    }
+
+    /// <remarks>
+    /// Written first, then trimmed: a shorter new version loses the old surplus below its lowest
+    /// index, and a document chunk the store holds at 0 and above goes as it did before.
+    /// </remarks>
+    [Fact]
+    public async Task ReIngestingOnAStoreThatCanTrim_ReplacesTheGraphChunks()
+    {
+        using var store = new RangeTrimmingVectorStore();
+        var sut = new GraphChunkRoutingBehavior(new GraphChunkStore(store));
+        var first = CreateContext();
+        first.EmbeddedChunks.Add(Chunk("old entity", graphType: "entity", index: -1));
+        first.EmbeddedChunks.Add(Chunk("old relationship", graphType: "relationship", index: -2));
+        first.EmbeddedChunks.Add(Chunk("old second relationship", graphType: "relationship", index: -3));
+        await sut.HandleAsync(first, TestContext.Current.CancellationToken, Next);
+        await store.StoreAsync([Chunk("article text", graphType: null, index: 0)], TestContext.Current.CancellationToken);
+
+        var second = CreateContext();
+        second.EmbeddedChunks.Add(Chunk("new entity", graphType: "entity", index: -1));
+        second.EmbeddedChunks.Add(Chunk("new relationship", graphType: "relationship", index: -2));
+        await sut.HandleAsync(second, TestContext.Current.CancellationToken, Next);
+
+        Assert.Equal(["new entity", "new relationship"], (await store.TextsAsync()).Order(StringComparer.Ordinal), StringComparer.Ordinal);
+    }
+
+    /// <remarks>
+    /// The report set under the shared id is replaced the same way: a failed write leaves the
+    /// previous set, and the document's previous graph chunks, in place (#1213).
+    /// </remarks>
+    [Fact]
+    public async Task AFailedWriteOfASharedReportSetLeavesThePreviousSet()
+    {
+        using var store = new RangeTrimmingVectorStore();
+        var sut = new GraphChunkRoutingBehavior(new GraphChunkStore(store));
+        var first = CreateContext();
+        first.EmbeddedChunks.Add(Chunk("old entity", graphType: "entity", index: -1));
+        first.EmbeddedChunks.Add(Report("old report", index: -1));
+        first.EmbeddedChunks.Add(Report("old second report", index: -2));
+        await sut.HandleAsync(first, TestContext.Current.CancellationToken, Next);
+
+        store.FailWrites = true;
+        var second = CreateContext();
+        second.EmbeddedChunks.Add(Report("new report", index: -1));
+        await Assert.ThrowsAsync<IOException>(
+            async () => await sut.HandleAsync(second, TestContext.Current.CancellationToken, Next));
+        Assert.Equal(
+            ["old entity", "old report", "old second report"], (await store.TextsAsync()).Order(StringComparer.Ordinal), StringComparer.Ordinal);
+
+        store.FailWrites = false;
+        await sut.HandleAsync(second, TestContext.Current.CancellationToken, Next);
+        Assert.Equal(["new report"], await store.TextsAsync(), StringComparer.Ordinal);
+    }
+
     private static ValueTask<IngestionResult> Next(IngestionContext c, CancellationToken ct) =>
         ValueTask.FromResult(new IngestionResult { DocumentId = c.Metadata.DocumentId, ChunksStored = 0 });
 
