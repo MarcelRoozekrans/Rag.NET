@@ -14,6 +14,8 @@
     </PackageReference>
     <PackageReference Include="NSubstitute" />
     <PackageReference Include="WireMock.Net" />
+    <!-- Audit lift: WireMock.Net reaches Microsoft.Bcl.Cryptography 10.0.2 through IdentityModel, GHSA-jhxf-6qff-p2jg. -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" />
     <!-- Audit lifts: WireMock.Net pins Scriban.Signed 5.5.0 and OpenTelemetry 1.14.0 (advisories; patched in 7.0.0 / 1.15.3). -->
     <PackageReference Include="Scriban.Signed" />
     <PackageReference Include="OpenTelemetry.Api" />
