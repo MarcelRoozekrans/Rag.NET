@@ -1,5 +1,18 @@
 # Changelog
 
+## [3.9.0](https://github.com/MarcelRoozekrans/Rag.NET/compare/v3.8.0...v3.9.0) (2026-12-10)
+
+
+### Features
+
+* **qdrant:** clear a range's sparse vectors so replacements write first ([f6e7ba4](https://github.com/MarcelRoozekrans/Rag.NET/commit/f6e7ba4ad389ca66928e44b36cc99de7856cfc0b)), closes [#1230](https://github.com/MarcelRoozekrans/Rag.NET/issues/1230)
+* **vectorstores:** write first without a clear where a dense write replaces sparse vectors ([9ffbd49](https://github.com/MarcelRoozekrans/Rag.NET/commit/9ffbd49aacaec76b46c4bf7ff29ed3497dcfc957)), closes [#1230](https://github.com/MarcelRoozekrans/Rag.NET/issues/1230)
+
+
+### Bug Fixes
+
+* **deps:** update dependency langchain-core to v1.9.2 ([#1226](https://github.com/MarcelRoozekrans/Rag.NET/issues/1226)) ([e3f842f](https://github.com/MarcelRoozekrans/Rag.NET/commit/e3f842fdf46383957d8b3840cdea75bba1dec6bf))
+
 ## [3.8.0](https://github.com/MarcelRoozekrans/Rag.NET/compare/v3.7.0...v3.8.0) (2026-12-10)
 
 
