@@ -1,7 +1,7 @@
 **Last updated:** 2026-12-10. **Next:** release PR #1236, 3.8.1, waits for the operator; after
 it merges, confirm `publish-nuget` runs for v3.8.1. In review: the PR for #1230's Qdrant half on
-branch `feat/qdrant-sparse-clear`; merge it when green and approved. #1230's Pinecone half waits
-for the operator's design choice. Open from #1215: #1229, a rebuilt RAPTOR tree and graph chunks
+branch `feat/qdrant-sparse-clear`, #1238; merge it when green and approved. Then #1230's Pinecone
+half, decided below, on a new branch from main. Open from #1215: #1229, a rebuilt RAPTOR tree and graph chunks
 are never written to sparse search, filed on the operator's call on 2026-12-10. Open: #1207, remove the simulator's store-certificate override once
 dotnet/aspnetcore#70027 ships, blocked upstream. #1197, the GraphRAG re-index cannot detect lost
 graph chunks of a document whose entities were all merged into another document's; it needs a
@@ -14,8 +14,10 @@ over a `document_id` and `chunk_index` filter, removing the `splade` named vecto
 points; a missing collection is a no-op. So `DocumentReplacement` writes first on Qdrant too. A
 probe on 2026-12-10 showed a Qdrant dense upsert replaces the whole point and drops `splade`, as a
 Pinecone upsert does, so on Qdrant the clear is needed only to unlock the write-first path.
-Pinecone has no vector-level delete; its options are a fetch and dense-only re-upsert of the range,
-or a new capability saying a dense write replaces sparse vectors. That is the operator's call.
+Pinecone has no vector-level delete. The operator chose on 2026-12-10 a new default-false
+`ISparseSearchable` capability, working name `DenseWriteReplacesSparseVectors`: Pinecone and Qdrant
+report `true`, the decorators forward it, and `DocumentReplacement` skips the clear there and writes
+first. A fetch and dense-only re-upsert of the range was rejected for its redundant round trips.
 
 **3.8.0 never reached nuget.org; 3.8.1 carries it.** The operator merged release PR #1227 on
 2026-12-10, but GHSA-jhxf-6qff-p2jg, published that day against `Microsoft.Bcl.Cryptography`
