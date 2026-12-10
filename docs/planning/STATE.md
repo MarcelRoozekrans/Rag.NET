@@ -1,5 +1,7 @@
-**Last updated:** 2026-12-10. **Next:** release PR #1236, now 3.9.0 with no pin, waits for the
-operator; after it merges, confirm `publish-nuget` runs for v3.9.0. Then a new item. Open from #1215: #1229, a rebuilt RAPTOR tree and graph chunks
+**Last updated:** 2026-12-10. **Next:** a new item. **3.9.0 released** on 2026-12-10: release PR
+#1236 merged as `1241d983` on the operator's request, and the v3.9.0 release run's `publish-nuget`
+pushed all 74 packages to nuget.org. It carries 3.8.0's never-published changes, #1222 and #1231,
+plus #1238 and #1239. Open from #1215: #1229, a rebuilt RAPTOR tree and graph chunks
 are never written to sparse search, filed on the operator's call on 2026-12-10. Open: #1207, remove the simulator's store-certificate override once
 dotnet/aspnetcore#70027 ships, blocked upstream. #1197, the GraphRAG re-index cannot detect lost
 graph chunks of a document whose entities were all merged into another document's; it needs a
