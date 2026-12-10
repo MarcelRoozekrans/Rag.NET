@@ -1,6 +1,9 @@
-**Last updated:** 2026-12-09. **Next:** merge the PR on `fix/graphrag-write-first`, which closes
-#1213, once CI and CodeRabbit are green, then record the merge here. Then #1215, the write-first gap
-on sparse-capable stores. Release PR #1198 merged and v3.7.0,
+**Last updated:** 2026-12-10. **Next:** #1215, the write-first gap on sparse-capable stores: the
+in-memory store, PgVector and federations or resilience decorators over them still delete first, so
+the default GraphRAG and RAPTOR setups keep the gap. Both fixes the issue lists are design choices;
+put them to the operator. Open from #1222's CI: #1223, a racy count in
+`GraphPublicationGenerationTests.ADuePublicationStartsNoRunWhileAnotherStillRuns` that turned main
+red on 2026-12-09, a test-only fix described in the issue. Release PR #1198 merged and v3.7.0,
 carrying #1195, #1200, #1209 and #1214, was published on 2026-12-09. Open: #1207, remove the
 simulator's store-certificate override once dotnet/aspnetcore#70027 ships, blocked upstream. #1197,
 the GraphRAG re-index cannot detect lost graph chunks of a document whose entities were all merged
@@ -8,20 +11,24 @@ into another document's; it needs a per-document contribution query on `IGraphSt
 decision. The other feature requests are #1104 to #1108; #1106, #1107 and #1108 reuse #1103's
 `ModelFailureHandling`.
 
-**#1213, open PR** on `fix/graphrag-write-first`. Graph chunks are numbered `-1..-n` with no gaps:
-entities, then relationships; report sets the same under their own ids. The tail trim cannot reach
-below `-n`, so the operator chose on 2026-12-09 a range overload: `IVectorStore` gains
-`SupportsDeleteChunkIndexRange` and `DeleteByDocumentIdAsync(documentId, fromChunkIndex,
-toChunkIndex)`, both bounds inclusive, default interface members `false` and
-`NotSupportedException`. All eight shipped stores implement it, the Azure AI Search and Qdrant trims
-also removing legacy random-key records, and `ResilientVectorStore` and `FederatedVectorStore`
-forward it. `DocumentReplacement.StoreReplacingAsync` now writes first on a range store whenever each
-replaced document's new chunks form a contiguous run, and trims below and above the run; that lifts
-the corpus-tree-only limit for range stores, whose reason was the unreachable negatives. A store with
-only the tail overload keeps the corpus-tree-only rule. `GraphChunkRoutingBehavior`, including the
-shared report-id path, and `GraphChunkReembedder`'s write go through the helper. Sparse-capable
-stores still delete first, #1215; the in-memory store is one, so the default GraphRAG setup is
-unchanged until then. Every store's `*DeleteTests` ran green locally against its container.
+**#1213 and #1224, merged** as #1222, `8fc06091`, on 2026-12-10, a `feat`. Graph chunks are
+numbered `-1..-n` with no gaps, and the tail trim cannot reach below `-n`, so the operator chose on
+2026-12-09 a range overload: `IVectorStore` gains `SupportsDeleteChunkIndexRange` and
+`DeleteByDocumentIdAsync(documentId, fromChunkIndex, toChunkIndex)`, both bounds inclusive, default
+interface members `false` and `NotSupportedException`. All eight shipped stores implement it, the
+Azure AI Search and Qdrant trims also removing legacy random-key records, and the resilience and
+federation decorators forward it. `DocumentReplacement.StoreReplacingAsync` writes first on a range
+store whenever each replaced document's new chunks form a contiguous run, and trims below and above
+it, for any purge id; a store with only the tail overload keeps the corpus-tree-only rule. The
+GraphRAG router, including the shared report-id path, and the re-embedder's write use the helper.
+A store that holds sparse vectors still deletes first: `ISparseSearchable`, or an internal
+`ISparseVectorHolder` that `FederatedVectorStore` and `ResilientVectorStore` implement from what
+they wrap. CodeRabbit round 2: a reports-only batch deletes its document's earlier graph chunks only
+after publication. The operator chose on 2026-12-09 to fix #1224 in the same PR: a Pinecone store
+that creates its index also waits until the index host answers `DescribeIndexStats`, each probe
+bounded by the time left of `IndexReadyTimeout`. Pinecone Local reports an index ready before its
+port accepts connections, and `Store_MissingIndex_CreatesItAndStores` failed twice in CI; it never
+reproduced locally.
 
 **#1216, merged** as #1218, `7bea7699`, on 2026-12-09. A `ci:` commit, so no release. The fast tier now runs with
 `--hangdump --hangdump-timeout 10m --hangdump-type Heap` and `timeout-minutes: 20`: it takes 5 to 8
