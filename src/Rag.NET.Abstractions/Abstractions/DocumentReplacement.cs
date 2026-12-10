@@ -134,25 +134,21 @@ internal static class DocumentReplacement
     /// Whether <paramref name="store"/>, or the store its writes reach, can clear a range of
     /// sparse vectors.
     /// </summary>
-    internal static bool SupportsDeleteSparseVectors(IVectorStore store) => store switch
-    {
-        ISparseSearchable sparse => sparse.SupportsDeleteSparseVectors,
-        ISparseVectorHolder holder => holder.SupportsDeleteSparseVectors,
-        _ => false,
-    };
+    internal static bool SupportsDeleteSparseVectors(IVectorStore store) =>
+        store is ISparseSearchable sparse
+            ? sparse.SupportsDeleteSparseVectors
+            : store is ISparseVectorHolder { SupportsDeleteSparseVectors: true };
 
     /// <summary>
     /// Clears a range of sparse vectors in <paramref name="store"/>, or in the store its writes
-    /// reach.
+    /// reach. Called only where <see cref="SupportsDeleteSparseVectors"/> is true, so the store is
+    /// one of the two.
     /// </summary>
     internal static Task DeleteSparseVectorsAsync(
         IVectorStore store, string documentId, int fromChunkIndex, int toChunkIndex, CancellationToken cancellationToken) =>
-        store switch
-        {
-            ISparseSearchable sparse => sparse.DeleteSparseVectorsAsync(documentId, fromChunkIndex, toChunkIndex, cancellationToken),
-            ISparseVectorHolder holder => holder.DeleteSparseVectorsAsync(documentId, fromChunkIndex, toChunkIndex, cancellationToken),
-            _ => throw new NotSupportedException($"{store.GetType().Name} holds no sparse vectors."),
-        };
+        store is ISparseSearchable sparse
+            ? sparse.DeleteSparseVectorsAsync(documentId, fromChunkIndex, toChunkIndex, cancellationToken)
+            : ((ISparseVectorHolder)store).DeleteSparseVectorsAsync(documentId, fromChunkIndex, toChunkIndex, cancellationToken);
 
     /// <summary>
     /// Clears the sparse vectors on each replaced document's rewritten indices, which the dense

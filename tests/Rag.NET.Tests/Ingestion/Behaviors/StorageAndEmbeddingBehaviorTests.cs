@@ -455,6 +455,41 @@ public class StorageAndEmbeddingBehaviorTests
     }
 
     /// <summary>
+    /// #1215 on the tail path: a sparse store with only the tail delete that can clear sparse
+    /// vectors writes the tree first, clears its run's sparse vectors, then trims the tail.
+    /// </summary>
+    [Fact]
+    public async Task Storage_WritesFirst_ClearsSparseThenTrimsTheTail_OnASparseStoreThatCanClear()
+    {
+        var calls = new List<string>();
+        var vectorStore = RecordingTailDeleteStore(calls, sparse: true);
+        var sparse = (ISparseSearchable)vectorStore;
+        sparse.SupportsDeleteSparseVectors.Returns(true);
+        sparse.DeleteSparseVectorsAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                calls.Add($"clear sparse {call.ArgAt<string>(0)} {call.ArgAt<int>(1)}..{call.ArgAt<int>(2)}");
+                return Task.CompletedTask;
+            });
+        var sut = new StorageBehavior { VectorStore = vectorStore, Bm25Index = Substitute.For<IBm25Index>() };
+        var ctx = MakeContext();
+        ctx.AdditionalAppendOnlyPurgeIds.Add("raptor://corpus-tree");
+        ctx.EmbeddedChunks.Add(Embedded("doc-1", 0));
+        ctx.EmbeddedChunks.Add(Embedded("raptor://corpus-tree", 0));
+        ctx.EmbeddedChunks.Add(Embedded("raptor://corpus-tree", 1));
+
+        _ = await sut.HandleAsync(ctx, TestContext.Current.CancellationToken, NeverCalledNext);
+
+        Assert.Equal(
+            [
+                "store doc-1#0,raptor://corpus-tree#0,raptor://corpus-tree#1",
+                "clear sparse raptor://corpus-tree 0..1",
+                "delete raptor://corpus-tree from 2",
+            ],
+            calls);
+    }
+
+    /// <summary>
     /// The point of #1211, end to end: when the write of a rebuilt tree fails, the standing tree
     /// is still searchable, because nothing was deleted before the write.
     /// </summary>
