@@ -418,13 +418,14 @@ public sealed class GraphPublicationGenerationTests : IDisposable
         gateA.SetResult(Reply("a"));
         _ = await runA;
         await store.MarkReportsDueAsync(long.MaxValue / 2, ct);
-        // A runB that faults before its calls surfaces here, not as a hang until ct cancels.
+        // A runB that ends before its two calls, by a fault or otherwise, fails here instead of
+        // hanging until ct cancels.
         if (await Task.WhenAny(allFour.Task, runB).WaitAsync(ct) == runB)
         {
             _ = await runB;
+            Assert.Fail("runB ended before making its two chat calls.");
         }
 
-        await allFour.Task.WaitAsync(ct);
         var before = Volatile.Read(ref calls);
 
         await sut.HandleAsync(Context("doc-c"), ct, Next);
