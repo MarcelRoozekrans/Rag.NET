@@ -2,6 +2,7 @@ using Qdrant.Client.Grpc;
 using Rag.NET.Abstractions;
 using Rag.NET.Models;
 using Rag.NET.Models.Options;
+using static Qdrant.Client.Grpc.Conditions;
 // The Qdrant client also declares a Grpc SparseVector message; the Rag.NET contract type wins.
 using SparseVector = Rag.NET.Models.SparseVector;
 
@@ -87,6 +88,42 @@ public sealed class QdrantSparseVectorStore : QdrantVectorStore, ISparseSearchab
 
         await Client.UpdateVectorsAsync(CollectionName, pointVectors, cancellationToken: cancellationToken)
             .ConfigureAwait(false);
+    }
+
+    /// <inheritdoc />
+    public bool SupportsDeleteSparseVectors => true;
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// Removes the "splade" named vector from the points that match the document and the range,
+    /// and keeps the points with their dense vectors: <see cref="StoreSparseAsync"/> only updates
+    /// points the dense upsert wrote, so no point here is sparse only. The filter matches on the
+    /// payload, so a point still under a random id from before
+    /// <see cref="QdrantVectorStore.MigratePointIdsAsync"/> is cleared too. A no-op before
+    /// <see cref="InitializeAsync"/>: with no collection there is nothing to clear.
+    /// </remarks>
+    public async Task DeleteSparseVectorsAsync(
+        string documentId, int fromChunkIndex, int toChunkIndex, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(documentId);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(fromChunkIndex, toChunkIndex);
+
+        var filter = new Filter();
+        filter.Must.Add(MatchKeyword("document_id", documentId));
+        filter.Must.Add(Range("chunk_index", new global::Qdrant.Client.Grpc.Range { Gte = fromChunkIndex, Lte = toChunkIndex }));
+
+        try
+        {
+            await Client.DeleteVectorsAsync(CollectionName, [SparseVectorName], filter, cancellationToken: cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (Grpc.Core.RpcException ex) when (ex.StatusCode == Grpc.Core.StatusCode.NotFound)
+        {
+            // No collection yet: nothing has been stored, so there is nothing to clear. NotFound is
+            // checked against the collection rather than trusted, so another cause is not swallowed.
+            if (await Client.CollectionExistsAsync(CollectionName, cancellationToken).ConfigureAwait(false))
+                throw;
+        }
     }
 
     /// <inheritdoc />
