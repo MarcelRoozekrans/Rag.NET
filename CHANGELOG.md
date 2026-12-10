@@ -1,5 +1,13 @@
 # Changelog
 
+## [3.8.0](https://github.com/MarcelRoozekrans/Rag.NET/compare/v3.7.0...v3.8.0) (2026-12-10)
+
+
+### Features
+
+* **vectorstores:** replace graph chunks without a window where they are absent ([8fc0609](https://github.com/MarcelRoozekrans/Rag.NET/commit/8fc0609187a24d6124059556f0d4c60073683349)), closes [#1213](https://github.com/MarcelRoozekrans/Rag.NET/issues/1213)
+* **vectorstores:** write replaced documents first on sparse stores that can clear ([8b2238f](https://github.com/MarcelRoozekrans/Rag.NET/commit/8b2238f0d2ddddccba20ea351967cdd1b08826d3)), closes [#1215](https://github.com/MarcelRoozekrans/Rag.NET/issues/1215)
+
 ## [3.7.0](https://github.com/MarcelRoozekrans/Rag.NET/compare/v3.6.0...v3.7.0) (2026-12-09)
 
 
