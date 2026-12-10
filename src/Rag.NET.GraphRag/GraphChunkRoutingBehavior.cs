@@ -183,12 +183,16 @@ public sealed class GraphChunkRoutingBehavior : IIngestionBehavior
                 await DocumentReplacement.StoreReplacingAsync(chunkStore.Store, others, [documentId], ct)
                     .ConfigureAwait(false);
             }
-            else
+
+            _ = await ReportPublication.PublishAsync(graphStore, chunkStore.Store, generation, reports, ct).ConfigureAwait(false);
+
+            // A batch with reports but no graph chunks of its own document: the earlier ones go
+            // only once the reports are published, so a failed publication leaves them.
+            if (others.Count == 0)
             {
                 await chunkStore.Store.DeleteByDocumentIdAsync(documentId, ct).ConfigureAwait(false);
             }
 
-            _ = await ReportPublication.PublishAsync(graphStore, chunkStore.Store, generation, reports, ct).ConfigureAwait(false);
             return;
         }
 

@@ -1,8 +1,8 @@
 namespace Rag.NET.Abstractions;
 
 /// <summary>
-/// A store that is not <see cref="ISparseSearchable"/> itself but writes to one that is, such as a
-/// federation whose primary is sparse-capable.
+/// A store that is not <see cref="ISparseSearchable"/> itself but may write to one that is: a
+/// federation, whose primary may be sparse-capable, and the resilience decorator wrapped around one.
 /// </summary>
 /// <remarks>
 /// <see cref="DocumentReplacement"/> deletes first on a store that can hold sparse vectors: a dense

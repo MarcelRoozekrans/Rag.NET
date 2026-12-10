@@ -826,27 +826,33 @@ public class PineconeVectorStore
         // upsert then failed with gRPC Unavailable (#1224). Probe the host until it answers,
         // within the same timeout.
         var index = _client.Index(name: name, host: model.Host);
-        while (true)
+        PineconeApiException? last = null;
+        while (_options.IndexReadyTimeout - Stopwatch.GetElapsedTime(start) is var remaining && remaining > TimeSpan.Zero)
         {
             try
             {
-                _ = await index.DescribeIndexStatsAsync(new DescribeIndexStatsRequest(), cancellationToken: cancellationToken)
+                // Each probe gets only the budget left, not the SDK's own longer deadline.
+                _ = await index.DescribeIndexStatsAsync(
+                        new DescribeIndexStatsRequest(),
+                        new GrpcRequestOptions { Timeout = remaining },
+                        cancellationToken)
                     .ConfigureAwait(false);
                 return;
             }
             catch (PineconeApiException exception)
             {
-                if (Stopwatch.GetElapsedTime(start) >= _options.IndexReadyTimeout)
-                {
-                    throw new InvalidOperationException(
-                        $"Pinecone index '{name}' was reported ready, but its host '{model.Host}' did not answer within "
-                        + $"{_options.IndexReadyTimeout}.",
-                        exception);
-                }
-
-                await Task.Delay(ReadyPollInterval, cancellationToken).ConfigureAwait(false);
+                last = exception;
             }
+
+            var left = _options.IndexReadyTimeout - Stopwatch.GetElapsedTime(start);
+            if (left > TimeSpan.Zero)
+                await Task.Delay(left < ReadyPollInterval ? left : ReadyPollInterval, cancellationToken).ConfigureAwait(false);
         }
+
+        throw new InvalidOperationException(
+            $"Pinecone index '{name}' was reported ready, but its host '{model.Host}' did not answer within "
+            + $"{_options.IndexReadyTimeout}.",
+            last);
     }
 
     /// <summary>Create/delete of the configured index makes any cached host stale.</summary>

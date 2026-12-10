@@ -39,7 +39,7 @@ namespace Rag.NET.Resilience;
 /// — it meant not reached at all.
 /// </para>
 /// </remarks>
-public class ResilientVectorStore : IVectorStore, IScoreScaleAware, IChunkLookup, IChunkMetadataCountable, IChunkMetadataWritable, IVectorStoreDecorator
+public class ResilientVectorStore : IVectorStore, IScoreScaleAware, IChunkLookup, IChunkMetadataCountable, IChunkMetadataWritable, IVectorStoreDecorator, ISparseVectorHolder
 {
     /// <summary>Creates a decorator over <paramref name="inner"/>.</summary>
     /// <param name="inner">The store to decorate.</param>
@@ -261,6 +261,9 @@ public class ResilientVectorStore : IVectorStore, IScoreScaleAware, IChunkLookup
                 await state.Inner.DeleteByDocumentIdAsync(state.DocumentId, state.FromChunkIndex, ct).ConfigureAwait(false),
             (Inner, DocumentId: documentId, FromChunkIndex: fromChunkIndex),
             cancellationToken).AsTask();
+
+    /// <summary>Whether the wrapped store, or a federation's primary inside it, holds sparse vectors.</summary>
+    bool ISparseVectorHolder.HoldsSparseVectors => DocumentReplacement.HoldsSparseVectors(Inner);
 
     /// <summary>Whether the inner store supports deleting a range of chunk indices.</summary>
     public bool SupportsDeleteChunkIndexRange => Inner.SupportsDeleteChunkIndexRange;
