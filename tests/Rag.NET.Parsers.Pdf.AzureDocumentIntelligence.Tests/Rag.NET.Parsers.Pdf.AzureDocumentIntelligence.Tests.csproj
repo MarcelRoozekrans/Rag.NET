@@ -21,6 +21,8 @@
     </PackageReference>
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
     <PackageReference Include="WireMock.Net" />
+    <!-- Audit lift: WireMock.Net reaches Microsoft.Bcl.Cryptography 10.0.2 through IdentityModel, GHSA-jhxf-6qff-p2jg. -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" />
   </ItemGroup>
 
   <ItemGroup>
