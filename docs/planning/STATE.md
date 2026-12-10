@@ -1,13 +1,21 @@
 **Last updated:** 2026-12-10. **Next:** release PR #1236, 3.8.1, waits for the operator; after
-it merges, confirm `publish-nuget` runs for v3.8.1. Then a new item; #1230's Qdrant half has a
-direct API and no design choice. Open from #1215: #1229, a
-rebuilt RAPTOR tree and graph chunks are never written to sparse search, filed on the operator's
-call on 2026-12-10; #1230, Qdrant and Pinecone sparse stores still delete first, where Pinecone
-needs a design choice. Open: #1207, remove the simulator's store-certificate override once
+it merges, confirm `publish-nuget` runs for v3.8.1. In review: the PR for #1230's Qdrant half on
+branch `feat/qdrant-sparse-clear`; merge it when green and approved. #1230's Pinecone half waits
+for the operator's design choice. Open from #1215: #1229, a rebuilt RAPTOR tree and graph chunks
+are never written to sparse search, filed on the operator's call on 2026-12-10. Open: #1207, remove the simulator's store-certificate override once
 dotnet/aspnetcore#70027 ships, blocked upstream. #1197, the GraphRAG re-index cannot detect lost
 graph chunks of a document whose entities were all merged into another document's; it needs a
 per-document contribution query on `IGraphStore`, a design decision. The other feature requests are
 #1104 to #1108; #1106, #1107 and #1108 reuse #1103's `ModelFailureHandling`.
+
+**#1230, Qdrant half, in review** on `feat/qdrant-sparse-clear`, a `feat`.
+`QdrantSparseVectorStore` implements `DeleteSparseVectorsAsync` with `QdrantClient.DeleteVectorsAsync`
+over a `document_id` and `chunk_index` filter, removing the `splade` named vector and keeping the
+points; a missing collection is a no-op. So `DocumentReplacement` writes first on Qdrant too. A
+probe on 2026-12-10 showed a Qdrant dense upsert replaces the whole point and drops `splade`, as a
+Pinecone upsert does, so on Qdrant the clear is needed only to unlock the write-first path.
+Pinecone has no vector-level delete; its options are a fetch and dense-only re-upsert of the range,
+or a new capability saying a dense write replaces sparse vectors. That is the operator's call.
 
 **3.8.0 never reached nuget.org; 3.8.1 carries it.** The operator merged release PR #1227 on
 2026-12-10, but GHSA-jhxf-6qff-p2jg, published that day against `Microsoft.Bcl.Cryptography`

@@ -31,6 +31,16 @@ public class QdrantSparseCapabilityTests
     }
 
     [Fact]
+    public void SparseStore_CanClearSparseVectors()
+    {
+        // DocumentReplacement writes a replaced document first only on a store that can clear
+        // the replaced runs' sparse vectors; otherwise it deletes first (#1230).
+        using var store = new QdrantSparseVectorStore("localhost", 6334, "sparse", 3);
+
+        Assert.True(((ISparseSearchable)store).SupportsDeleteSparseVectors);
+    }
+
+    [Fact]
     public void DeterministicPointId_PinnedValue_NeverChanges()
     {
         // PERSISTENT STORAGE CONTRACT: existing Qdrant collections hold points addressed by
