@@ -382,7 +382,6 @@ public sealed class GraphPublicationGenerationTests : IDisposable
         await SeedTwoCliquesAsync(store);
         using var vectors = new InMemoryVectorStore();
         var chunks = new GraphChunkStore(vectors);
-        var gates = new System.Collections.Concurrent.ConcurrentQueue<TaskCompletionSource<ChatResponse>>();
         var calls = 0;
         var firstTwo = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         // runB's two calls, both held on gateB. Counting before they arrive would charge a late one
@@ -390,16 +389,16 @@ public sealed class GraphPublicationGenerationTests : IDisposable
         var allFour = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var gateA = new TaskCompletionSource<ChatResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
         var gateB = new TaskCompletionSource<ChatResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
-        gates.Enqueue(gateA);
-        gates.Enqueue(gateA);
-        gates.Enqueue(gateB);
-        gates.Enqueue(gateB);
+        // Picked by call number in the same step that counts the call, so a call cannot take a
+        // gate meant for another run, whatever the interleaving.
+        TaskCompletionSource<ChatResponse>[] gates = [gateA, gateA, gateB, gateB];
         var chat = Substitute.For<IChatClient>();
         _ = chat.GetResponseAsync(
                 Arg.Any<IEnumerable<ChatMessage>>(), Arg.Any<ChatOptions?>(), Arg.Any<CancellationToken>())
             .Returns(_ =>
             {
-                switch (Interlocked.Increment(ref calls))
+                var call = Interlocked.Increment(ref calls);
+                switch (call)
                 {
                     case 2:
                         firstTwo.TrySetResult();
@@ -409,7 +408,7 @@ public sealed class GraphPublicationGenerationTests : IDisposable
                         break;
                 }
 
-                return gates.TryDequeue(out var gate) ? gate.Task : Task.FromResult(Reply("extra"));
+                return call <= gates.Length ? gates[call - 1].Task : Task.FromResult(Reply("extra"));
             });
         var sut = Behaviour(chat, store, chunks);
 
@@ -419,6 +418,12 @@ public sealed class GraphPublicationGenerationTests : IDisposable
         gateA.SetResult(Reply("a"));
         _ = await runA;
         await store.MarkReportsDueAsync(long.MaxValue / 2, ct);
+        // A runB that faults before its calls surfaces here, not as a hang until ct cancels.
+        if (await Task.WhenAny(allFour.Task, runB).WaitAsync(ct) == runB)
+        {
+            _ = await runB;
+        }
+
         await allFour.Task.WaitAsync(ct);
         var before = Volatile.Read(ref calls);
 
