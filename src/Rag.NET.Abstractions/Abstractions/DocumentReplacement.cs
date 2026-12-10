@@ -23,10 +23,10 @@ internal static class DocumentReplacement
     /// <remarks>
     /// <para>
     /// <b>Write, then trim both sides,</b> when the store reports
-    /// <see cref="IVectorStore.SupportsDeleteChunkIndexRange"/> and holds no sparse vectors, being
-    /// neither <see cref="ISparseSearchable"/> nor a federation over one, and each replaced document's new chunks hold a contiguous
-    /// run of indices <c>lo..hi</c>: <c>0..n-1</c> for document chunks and the corpus RAPTOR tree,
-    /// <c>-n..-1</c> for graph chunks (#1213). The upsert on <c>(DocumentId, ChunkIndex)</c>
+    /// <see cref="IVectorStore.SupportsDeleteChunkIndexRange"/>, holds no sparse vectors or can
+    /// clear them, and each replaced document's new chunks hold a contiguous run of indices
+    /// <c>lo..hi</c>: <c>0..n-1</c> for document chunks and the corpus RAPTOR tree, <c>-n..-1</c>
+    /// for graph chunks (#1213). The upsert on <c>(DocumentId, ChunkIndex)</c>
     /// replaces each of those, and the trims remove every index below <c>lo</c> and above
     /// <c>hi</c>, which only a previous version holds. A replaced document with no new chunks is
     /// deleted after the write. A failed write deletes nothing; a failed trim leaves stale
@@ -41,10 +41,15 @@ internal static class DocumentReplacement
     /// the purge ids carries no such promise (#1211).
     /// </para>
     /// <para>
-    /// <b>Why not on a sparse-capable store.</b> A dense write does not replace a chunk's sparse
-    /// vector on every store: PgVector leaves the column alone by design, and the in-memory store
-    /// keeps sparse entries apart. Writing first would leave the previous version's sparse vectors
-    /// on the rewritten indices, where deleting first removed them (#1215).
+    /// <b>On a sparse-capable store, only when it can clear sparse vectors.</b> A dense write does
+    /// not replace a chunk's sparse vector on every store: PgVector leaves the column alone by
+    /// design, and the in-memory store keeps sparse entries apart. Writing first would leave the
+    /// previous version's sparse vectors on the rewritten indices, so after the write each run's
+    /// sparse vectors are cleared with
+    /// <see cref="ISparseSearchable.DeleteSparseVectorsAsync(string, int, int, CancellationToken)"/>,
+    /// and the caller writes the new ones after. A store that holds sparse vectors, being
+    /// <see cref="ISparseSearchable"/> or a federation or decorator over one, and cannot clear
+    /// them deletes first (#1215). A failed clear leaves stale sparse vectors, not a gap.
     /// </para>
     /// <para>
     /// <b>Otherwise delete, then write.</b> A gap or a duplicate index would let a previous chunk
@@ -69,11 +74,15 @@ internal static class DocumentReplacement
             return;
         }
 
-        if (!HoldsSparseVectors(store) && TryFindRuns(chunks, replacedDocumentIds, out var runs))
+        var holdsSparse = HoldsSparseVectors(store);
+        if ((!holdsSparse || SupportsDeleteSparseVectors(store)) && TryFindRuns(chunks, replacedDocumentIds, out var runs))
         {
             if (store.SupportsDeleteChunkIndexRange)
             {
                 await store.StoreAsync(chunks, cancellationToken).ConfigureAwait(false);
+                if (holdsSparse)
+                    await ClearSparseRunsAsync(store, runs, cancellationToken).ConfigureAwait(false);
+
                 foreach (var documentId in replacedDocumentIds)
                     await TrimAroundAsync(store, documentId, runs, cancellationToken).ConfigureAwait(false);
 
@@ -85,6 +94,9 @@ internal static class DocumentReplacement
                 && runs.Values.All(run => run.Lowest == 0))
             {
                 await store.StoreAsync(chunks, cancellationToken).ConfigureAwait(false);
+                if (holdsSparse)
+                    await ClearSparseRunsAsync(store, runs, cancellationToken).ConfigureAwait(false);
+
                 foreach (var documentId in replacedDocumentIds)
                 {
                     var from = runs.TryGetValue(documentId, out var run) ? run.Highest + 1 : 0;
@@ -117,6 +129,40 @@ internal static class DocumentReplacement
     /// </summary>
     internal static bool HoldsSparseVectors(IVectorStore store) =>
         store is ISparseSearchable or ISparseVectorHolder { HoldsSparseVectors: true };
+
+    /// <summary>
+    /// Whether <paramref name="store"/>, or the store its writes reach, can clear a range of
+    /// sparse vectors.
+    /// </summary>
+    internal static bool SupportsDeleteSparseVectors(IVectorStore store) =>
+        store is ISparseSearchable sparse
+            ? sparse.SupportsDeleteSparseVectors
+            : store is ISparseVectorHolder { SupportsDeleteSparseVectors: true };
+
+    /// <summary>
+    /// Clears a range of sparse vectors in <paramref name="store"/>, or in the store its writes
+    /// reach. Called only where <see cref="SupportsDeleteSparseVectors"/> is true, so the store is
+    /// one of the two.
+    /// </summary>
+    internal static Task DeleteSparseVectorsAsync(
+        IVectorStore store, string documentId, int fromChunkIndex, int toChunkIndex, CancellationToken cancellationToken) =>
+        store is ISparseSearchable sparse
+            ? sparse.DeleteSparseVectorsAsync(documentId, fromChunkIndex, toChunkIndex, cancellationToken)
+            : ((ISparseVectorHolder)store).DeleteSparseVectorsAsync(documentId, fromChunkIndex, toChunkIndex, cancellationToken);
+
+    /// <summary>
+    /// Clears the sparse vectors on each replaced document's rewritten indices, which the dense
+    /// write left in place.
+    /// </summary>
+    private static async Task ClearSparseRunsAsync(
+        IVectorStore store, Dictionary<string, Run> runs, CancellationToken cancellationToken)
+    {
+        foreach (var (documentId, run) in runs)
+        {
+            await DeleteSparseVectorsAsync(store, documentId, run.Lowest, run.Highest, cancellationToken)
+                .ConfigureAwait(false);
+        }
+    }
 
     /// <summary>
     /// Removes the document's chunks outside its new run, or all of them when it has no new chunks.

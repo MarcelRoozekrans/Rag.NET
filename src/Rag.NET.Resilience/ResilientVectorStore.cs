@@ -265,6 +265,19 @@ public class ResilientVectorStore : IVectorStore, IScoreScaleAware, IChunkLookup
     /// <summary>Whether the wrapped store, or a federation's primary inside it, holds sparse vectors.</summary>
     bool ISparseVectorHolder.HoldsSparseVectors => DocumentReplacement.HoldsSparseVectors(Inner);
 
+    /// <summary>Whether the wrapped store, or a federation's primary inside it, can clear sparse vectors.</summary>
+    bool ISparseVectorHolder.SupportsDeleteSparseVectors => DocumentReplacement.SupportsDeleteSparseVectors(Inner);
+
+    /// <summary>Forwards the clear to the wrapped store through the resilience pipeline.</summary>
+    Task ISparseVectorHolder.DeleteSparseVectorsAsync(
+        string documentId, int fromChunkIndex, int toChunkIndex, CancellationToken cancellationToken) =>
+        Pipeline.ExecuteAsync(
+            static async (state, ct) => await DocumentReplacement
+                .DeleteSparseVectorsAsync(state.Inner, state.DocumentId, state.From, state.To, ct)
+                .ConfigureAwait(false),
+            (Inner, DocumentId: documentId, From: fromChunkIndex, To: toChunkIndex),
+            cancellationToken).AsTask();
+
     /// <summary>Whether the inner store supports deleting a range of chunk indices.</summary>
     public bool SupportsDeleteChunkIndexRange => Inner.SupportsDeleteChunkIndexRange;
 

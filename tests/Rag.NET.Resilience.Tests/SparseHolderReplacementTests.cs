@@ -12,7 +12,7 @@ namespace Rag.NET.Resilience.Tests;
 /// <summary>
 /// A replaced document's previous sparse vectors go, whichever way the resilience decorator and a
 /// federation over a sparse-capable primary are stacked (#1213). A dense write does not replace a
-/// sparse vector on the in-memory store, so writing first would leave the old one searchable.
+/// sparse vector on the in-memory store, so the replacement clears them after writing first (#1215).
 /// </summary>
 public sealed class SparseHolderReplacementTests
 {
@@ -51,5 +51,79 @@ public sealed class SparseHolderReplacementTests
         _ = await sut.HandleAsync(ctx, ct, (c, _) => ValueTask.FromResult(new IngestionResult { DocumentId = c.Metadata.DocumentId, ChunksStored = 0 }));
 
         Assert.Empty(await primary.SearchSparseAsync(Sparse, new SearchOptions { TopK = 10 }, ct));
+        Assert.Single(await primary.GetChunksAsync([new ChunkKey("custom://set", 0)], ct));
+    }
+
+    /// <summary>
+    /// #1215 through both stacks: the replaced document is written first, so a failed write keeps
+    /// the standing version, where deleting first would have lost it.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AFailedWriteKeepsTheStandingVersion(bool resilienceOutside)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var primary = new InMemoryVectorStore();
+        using var secondary = new InMemoryVectorStore();
+        await primary.StoreAsync([Embedded("custom://set", 0)], ct);
+        IVectorStore failing = new FailingSetWriteStore(primary);
+        IVectorStore store = resilienceOutside
+            ? ResilientVectorStore.Create(
+                new FederatedVectorStore([failing, secondary], new FederatedStoreOptions()), Polly.ResiliencePipeline.Empty)
+            : new FederatedVectorStore(
+                [ResilientVectorStore.Create(failing, Polly.ResiliencePipeline.Empty), secondary], new FederatedStoreOptions());
+
+        var sut = new StorageBehavior { VectorStore = store, Bm25Index = new InMemoryBm25Index() };
+        var ctx = new IngestionContext
+        {
+            Stream = new MemoryStream(),
+            Metadata = new DocumentMetadata { DocumentId = new DocumentId("doc-1"), FileName = "test.txt" },
+        };
+        ctx.AdditionalAppendOnlyPurgeIds.Add("custom://set");
+        ctx.EmbeddedChunks.Add(Embedded("doc-1", 0));
+        ctx.EmbeddedChunks.Add(Embedded("custom://set", 0));
+
+        await Assert.ThrowsAsync<IOException>(async () => await sut.HandleAsync(
+            ctx, ct, (c, _) => ValueTask.FromResult(new IngestionResult { DocumentId = c.Metadata.DocumentId, ChunksStored = 0 })));
+
+        Assert.Single(await primary.GetChunksAsync([new ChunkKey("custom://set", 0)], ct));
+    }
+
+    // Fails every write that holds a chunk of custom://set, so a delete-first replacement, which
+    // deletes before that write, would lose the standing version.
+    private sealed class FailingSetWriteStore(InMemoryVectorStore inner) : IVectorStore, ISparseSearchable
+    {
+        public Task StoreAsync(IReadOnlyList<EmbeddedChunk> chunks, CancellationToken cancellationToken = default) =>
+            chunks.Any(c => string.Equals(c.Chunk.DocumentId.Value, "custom://set", StringComparison.Ordinal))
+                ? throw new IOException("write failed")
+                : inner.StoreAsync(chunks, cancellationToken);
+
+        public Task<IReadOnlyList<SearchResult>> SearchAsync(
+            ReadOnlyMemory<float> queryEmbedding, SearchOptions options, CancellationToken cancellationToken = default) =>
+            inner.SearchAsync(queryEmbedding, options, cancellationToken);
+
+        public Task DeleteByDocumentIdAsync(string documentId, CancellationToken cancellationToken = default) =>
+            inner.DeleteByDocumentIdAsync(documentId, cancellationToken);
+
+        public bool SupportsDeleteChunkIndexRange => true;
+
+        public Task DeleteByDocumentIdAsync(
+            string documentId, int fromChunkIndex, int toChunkIndex, CancellationToken cancellationToken = default) =>
+            inner.DeleteByDocumentIdAsync(documentId, fromChunkIndex, toChunkIndex, cancellationToken);
+
+        public Task StoreSparseAsync(
+            IReadOnlyList<(EmbeddedChunk Chunk, SparseVector Sparse)> items, CancellationToken cancellationToken = default) =>
+            inner.StoreSparseAsync(items, cancellationToken);
+
+        public Task<IReadOnlyList<SearchResult>> SearchSparseAsync(
+            SparseVector query, SearchOptions options, CancellationToken cancellationToken = default) =>
+            inner.SearchSparseAsync(query, options, cancellationToken);
+
+        public bool SupportsDeleteSparseVectors => true;
+
+        public Task DeleteSparseVectorsAsync(
+            string documentId, int fromChunkIndex, int toChunkIndex, CancellationToken cancellationToken = default) =>
+            inner.DeleteSparseVectorsAsync(documentId, fromChunkIndex, toChunkIndex, cancellationToken);
     }
 }

@@ -1,15 +1,25 @@
-**Last updated:** 2026-12-10. **Next:** #1215, the write-first gap on sparse-capable stores: the
-in-memory store, PgVector and federations or resilience decorators over them still delete first, so
-the default GraphRAG and RAPTOR setups keep the gap. Both fixes the issue lists are design choices;
-put them to the operator. Open from #1222's CI: #1223, a racy count in
-`GraphPublicationGenerationTests.ADuePublicationStartsNoRunWhileAnotherStillRuns` that turned main
-red on 2026-12-09, a test-only fix described in the issue. Release PR #1198 merged and v3.7.0,
-carrying #1195, #1200, #1209 and #1214, was published on 2026-12-09. Open: #1207, remove the
-simulator's store-certificate override once dotnet/aspnetcore#70027 ships, blocked upstream. #1197,
-the GraphRAG re-index cannot detect lost graph chunks of a document whose entities were all merged
-into another document's; it needs a per-document contribution query on `IGraphStore`, a design
-decision. The other feature requests are #1104 to #1108; #1106, #1107 and #1108 reuse #1103's
-`ModelFailureHandling`.
+**Last updated:** 2026-12-10. **Next:** merge the #1215 PR, `fix/1215-sparse-write-first`, when
+CodeRabbit approves and CI is green, then record its merge here. Release PR #1227, 3.8.0, waits for
+the operator. Open from #1215: #1229, a rebuilt RAPTOR tree and graph chunks are never written to
+sparse search, filed on the operator's call on 2026-12-10; #1230, Qdrant and Pinecone sparse stores
+still delete first, where Pinecone needs a design choice. Open from #1222's CI: #1223, a racy count
+in `GraphPublicationGenerationTests.ADuePublicationStartsNoRunWhileAnotherStillRuns`, a test-only
+fix described in the issue. Open: #1207, remove the simulator's store-certificate override once
+dotnet/aspnetcore#70027 ships, blocked upstream. #1197, the GraphRAG re-index cannot detect lost
+graph chunks of a document whose entities were all merged into another document's; it needs a
+per-document contribution query on `IGraphStore`, a design decision. The other feature requests are
+#1104 to #1108; #1106, #1107 and #1108 reuse #1103's `ModelFailureHandling`.
+
+**#1215, in review** on `fix/1215-sparse-write-first`, a `feat`. The operator chose on 2026-12-10
+to clear a range of sparse vectors rather than write sparse vectors from every path:
+`ISparseSearchable` gains `SupportsDeleteSparseVectors` and `DeleteSparseVectorsAsync(documentId,
+fromChunkIndex, toChunkIndex)`, default interface members `false` and `NotSupportedException`. The
+in-memory store and `PgVectorSparseVectorStore` implement it, PgVector by nulling
+`sparse_embedding`, and the internal `ISparseVectorHolder` lets the federation and the plain
+resilience decorator forward it, as `ResilientSparseVectorStore` does. On such a store
+`DocumentReplacement` writes first, clears each replaced run's sparse vectors, then trims, on both
+the range and the tail path; ingestion writes the new sparse vectors after. A sparse store without
+the clear still deletes first.
 
 **#1213 and #1224, merged** as #1222, `8fc06091`, on 2026-12-10, a `feat`. Graph chunks are
 numbered `-1..-n` with no gaps, and the tail trim cannot reach below `-n`, so the operator chose on

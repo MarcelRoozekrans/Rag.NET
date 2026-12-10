@@ -455,6 +455,41 @@ public class StorageAndEmbeddingBehaviorTests
     }
 
     /// <summary>
+    /// #1215 on the tail path: a sparse store with only the tail delete that can clear sparse
+    /// vectors writes the tree first, clears its run's sparse vectors, then trims the tail.
+    /// </summary>
+    [Fact]
+    public async Task Storage_WritesFirst_ClearsSparseThenTrimsTheTail_OnASparseStoreThatCanClear()
+    {
+        var calls = new List<string>();
+        var vectorStore = RecordingTailDeleteStore(calls, sparse: true);
+        var sparse = (ISparseSearchable)vectorStore;
+        sparse.SupportsDeleteSparseVectors.Returns(true);
+        sparse.DeleteSparseVectorsAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                calls.Add($"clear sparse {call.ArgAt<string>(0)} {call.ArgAt<int>(1)}..{call.ArgAt<int>(2)}");
+                return Task.CompletedTask;
+            });
+        var sut = new StorageBehavior { VectorStore = vectorStore, Bm25Index = Substitute.For<IBm25Index>() };
+        var ctx = MakeContext();
+        ctx.AdditionalAppendOnlyPurgeIds.Add("raptor://corpus-tree");
+        ctx.EmbeddedChunks.Add(Embedded("doc-1", 0));
+        ctx.EmbeddedChunks.Add(Embedded("raptor://corpus-tree", 0));
+        ctx.EmbeddedChunks.Add(Embedded("raptor://corpus-tree", 1));
+
+        _ = await sut.HandleAsync(ctx, TestContext.Current.CancellationToken, NeverCalledNext);
+
+        Assert.Equal(
+            [
+                "store doc-1#0,raptor://corpus-tree#0,raptor://corpus-tree#1",
+                "clear sparse raptor://corpus-tree 0..1",
+                "delete raptor://corpus-tree from 2",
+            ],
+            calls);
+    }
+
+    /// <summary>
     /// The point of #1211, end to end: when the write of a rebuilt tree fails, the standing tree
     /// is still searchable, because nothing was deleted before the write.
     /// </summary>
@@ -475,6 +510,94 @@ public class StorageAndEmbeddingBehaviorTests
         var standing = await inner.GetChunksAsync(
             [new ChunkKey("raptor://corpus-tree", 0), new ChunkKey("raptor://corpus-tree", 1)], ct);
         Assert.Equal(2, standing.Count);
+    }
+
+    /// <summary>
+    /// #1215: a sparse-capable store keeps the standing tree when the write of its replacement
+    /// fails, as a dense store does, because it can clear the rewritten indices' sparse vectors
+    /// after the write instead of deleting the tree before it.
+    /// </summary>
+    [Fact]
+    public async Task Storage_KeepsTheStandingTree_OnASparseStore_WhenWritingItsReplacementFails()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var inner = new Rag.NET.Storage.InMemoryVectorStore();
+        await inner.StoreAsync([Embedded("raptor://corpus-tree", 0), Embedded("raptor://corpus-tree", 1)], ct);
+        var sut = new StorageBehavior { VectorStore = new FailingWriteSparseStore(inner), Bm25Index = Substitute.For<IBm25Index>() };
+        var ctx = MakeContext();
+        ctx.AdditionalAppendOnlyPurgeIds.Add("raptor://corpus-tree");
+        ctx.EmbeddedChunks.Add(Embedded("doc-1", 0));
+        ctx.EmbeddedChunks.Add(Embedded("raptor://corpus-tree", 0));
+
+        await Assert.ThrowsAsync<IOException>(async () => await sut.HandleAsync(ctx, ct, NeverCalledNext));
+
+        var standing = await inner.GetChunksAsync(
+            [new ChunkKey("raptor://corpus-tree", 0), new ChunkKey("raptor://corpus-tree", 1)], ct);
+        Assert.Equal(2, standing.Count);
+    }
+
+    /// <summary>
+    /// #1215: written first on the in-memory store, a rebuilt tree keeps none of the previous
+    /// tree's sparse vectors: not on the rewritten indices, and not above them.
+    /// </summary>
+    [Fact]
+    public async Task Storage_LeavesNoPreviousSparseVector_WhenWritingASparseStoreFirst()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var store = new Rag.NET.Storage.InMemoryVectorStore();
+        var sparse = new SparseVector { Indices = new[] { 7 }, Values = new[] { 1f } };
+        await store.StoreAsync([Embedded("raptor://corpus-tree", 0), Embedded("raptor://corpus-tree", 1)], ct);
+        await store.StoreSparseAsync(
+            [(Embedded("raptor://corpus-tree", 0), sparse), (Embedded("raptor://corpus-tree", 1), sparse)], ct);
+        var sut = new StorageBehavior { VectorStore = store, Bm25Index = Substitute.For<IBm25Index>() };
+        var ctx = MakeContext();
+        ctx.AdditionalAppendOnlyPurgeIds.Add("raptor://corpus-tree");
+        ctx.EmbeddedChunks.Add(Embedded("doc-1", 0));
+        ctx.EmbeddedChunks.Add(Embedded("raptor://corpus-tree", 0));
+
+        _ = await sut.HandleAsync(ctx, ct, NeverCalledNext);
+
+        Assert.Empty(await store.SearchSparseAsync(sparse, new SearchOptions { TopK = 10 }, ct));
+        var tree = await store.GetChunksAsync(
+            [new ChunkKey("raptor://corpus-tree", 0), new ChunkKey("raptor://corpus-tree", 1)], ct);
+        Assert.Equal([0], tree.Select(c => c.ChunkIndex));
+    }
+
+    // Fails every write that holds a tree chunk, so delete-first, which writes the ingesting
+    // document alone before its delete, reaches the delete and loses the standing tree.
+    private sealed class FailingWriteSparseStore(Rag.NET.Storage.InMemoryVectorStore inner) : IVectorStore, ISparseSearchable
+    {
+        public Task StoreAsync(IReadOnlyList<EmbeddedChunk> chunks, CancellationToken cancellationToken = default) =>
+            chunks.Any(c => string.Equals(c.Chunk.DocumentId.Value, "raptor://corpus-tree", StringComparison.Ordinal))
+                ? throw new IOException("write failed")
+                : inner.StoreAsync(chunks, cancellationToken);
+
+        public Task<IReadOnlyList<SearchResult>> SearchAsync(
+            ReadOnlyMemory<float> queryEmbedding, SearchOptions options, CancellationToken cancellationToken = default) =>
+            inner.SearchAsync(queryEmbedding, options, cancellationToken);
+
+        public Task DeleteByDocumentIdAsync(string documentId, CancellationToken cancellationToken = default) =>
+            inner.DeleteByDocumentIdAsync(documentId, cancellationToken);
+
+        public bool SupportsDeleteChunkIndexRange => true;
+
+        public Task DeleteByDocumentIdAsync(
+            string documentId, int fromChunkIndex, int toChunkIndex, CancellationToken cancellationToken = default) =>
+            inner.DeleteByDocumentIdAsync(documentId, fromChunkIndex, toChunkIndex, cancellationToken);
+
+        public Task StoreSparseAsync(
+            IReadOnlyList<(EmbeddedChunk Chunk, SparseVector Sparse)> items, CancellationToken cancellationToken = default) =>
+            inner.StoreSparseAsync(items, cancellationToken);
+
+        public Task<IReadOnlyList<SearchResult>> SearchSparseAsync(
+            SparseVector query, SearchOptions options, CancellationToken cancellationToken = default) =>
+            inner.SearchSparseAsync(query, options, cancellationToken);
+
+        public bool SupportsDeleteSparseVectors => true;
+
+        public Task DeleteSparseVectorsAsync(
+            string documentId, int fromChunkIndex, int toChunkIndex, CancellationToken cancellationToken = default) =>
+            inner.DeleteSparseVectorsAsync(documentId, fromChunkIndex, toChunkIndex, cancellationToken);
     }
 
     private sealed class FailingWriteStore(Rag.NET.Storage.InMemoryVectorStore inner) : IVectorStore

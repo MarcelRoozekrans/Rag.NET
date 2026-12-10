@@ -39,7 +39,8 @@ namespace Rag.NET.GraphRag;
 /// holding community reports replaces the whole report set, stored under
 /// <see cref="GraphProjectionRebuilder.ReportDocumentId"/>. Through
 /// <c>DocumentReplacement.StoreReplacingAsync</c>: on a store that can delete a range of chunk
-/// indices and holds no sparse vectors, with new chunks numbered without gaps, as extraction and
+/// indices and holds no sparse vectors or can clear them (#1215), with new chunks numbered without
+/// gaps, as extraction and
 /// detection number them, the new chunks are written first and the old surplus trimmed after, so a
 /// failed write leaves no graph chunk absent, only some not yet replaced (#1213). Otherwise the old
 /// chunks are deleted before the new ones are written.
