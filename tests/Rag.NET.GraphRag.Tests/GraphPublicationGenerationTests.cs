@@ -385,6 +385,9 @@ public sealed class GraphPublicationGenerationTests : IDisposable
         var gates = new System.Collections.Concurrent.ConcurrentQueue<TaskCompletionSource<ChatResponse>>();
         var calls = 0;
         var firstTwo = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        // runB's two calls, both held on gateB. Counting before they arrive would charge a late one
+        // to HandleAsync (#1223).
+        var allFour = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var gateA = new TaskCompletionSource<ChatResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
         var gateB = new TaskCompletionSource<ChatResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
         gates.Enqueue(gateA);
@@ -396,9 +399,14 @@ public sealed class GraphPublicationGenerationTests : IDisposable
                 Arg.Any<IEnumerable<ChatMessage>>(), Arg.Any<ChatOptions?>(), Arg.Any<CancellationToken>())
             .Returns(_ =>
             {
-                if (Interlocked.Increment(ref calls) == 2)
+                switch (Interlocked.Increment(ref calls))
                 {
-                    firstTwo.TrySetResult();
+                    case 2:
+                        firstTwo.TrySetResult();
+                        break;
+                    case 4:
+                        allFour.TrySetResult();
+                        break;
                 }
 
                 return gates.TryDequeue(out var gate) ? gate.Task : Task.FromResult(Reply("extra"));
@@ -411,6 +419,7 @@ public sealed class GraphPublicationGenerationTests : IDisposable
         gateA.SetResult(Reply("a"));
         _ = await runA;
         await store.MarkReportsDueAsync(long.MaxValue / 2, ct);
+        await allFour.Task.WaitAsync(ct);
         var before = Volatile.Read(ref calls);
 
         await sut.HandleAsync(Context("doc-c"), ct, Next);
