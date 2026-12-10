@@ -103,6 +103,10 @@ public sealed class FederatedVectorStore : IVectorStore, IScoreScaleAware, IChun
     /// <summary>Whether the primary store, which receives every write, can hold sparse vectors.</summary>
     bool ISparseVectorHolder.HoldsSparseVectors => DocumentReplacement.HoldsSparseVectors(_stores[_options.PrimaryIndex]);
 
+    /// <summary>Whether a dense write to the primary store replaces its sparse vectors too.</summary>
+    bool ISparseVectorHolder.DenseWriteReplacesSparseVectors =>
+        DocumentReplacement.DenseWriteReplacesSparseVectors(_stores[_options.PrimaryIndex]);
+
     /// <summary>Whether the primary store, which receives every write, can clear sparse vectors.</summary>
     bool ISparseVectorHolder.SupportsDeleteSparseVectors =>
         DocumentReplacement.SupportsDeleteSparseVectors(_stores[_options.PrimaryIndex]);

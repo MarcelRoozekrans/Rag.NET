@@ -562,6 +562,19 @@ public class PineconeVectorStoreTests
         }
     }
 
+    /// <summary>
+    /// An upsert replaces the whole record, so a dense write drops its sparse values and
+    /// DocumentReplacement writes first without a clear (#1230). Constructing the store makes no call.
+    /// </summary>
+    [Fact]
+    public void SparseVariant_DenseWriteReplacesSparseVectors()
+    {
+        ISparseSearchable store = CreateSparseStore(UniqueIndexName());
+
+        Assert.True(store.DenseWriteReplacesSparseVectors);
+        Assert.False(store.SupportsDeleteSparseVectors);
+    }
+
     [Fact]
     public async Task SparseVariant_OnCosineIndex_FailsFast()
     {

@@ -41,6 +41,16 @@ public class QdrantSparseCapabilityTests
     }
 
     [Fact]
+    public void SparseStore_DenseWriteReplacesSparseVectors()
+    {
+        // A dense upsert replaces the whole point and drops its "splade" vector, so
+        // DocumentReplacement needs no clear after writing first (#1230).
+        using var store = new QdrantSparseVectorStore("localhost", 6334, "sparse", 3);
+
+        Assert.True(((ISparseSearchable)store).DenseWriteReplacesSparseVectors);
+    }
+
+    [Fact]
     public void DeterministicPointId_PinnedValue_NeverChanges()
     {
         // PERSISTENT STORAGE CONTRACT: existing Qdrant collections hold points addressed by

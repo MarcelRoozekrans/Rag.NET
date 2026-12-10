@@ -91,6 +91,13 @@ public sealed class QdrantSparseVectorStore : QdrantVectorStore, ISparseSearchab
     }
 
     /// <inheritdoc />
+    /// <remarks>
+    /// <see langword="true"/>: a dense upsert replaces the whole point, so it drops the point's
+    /// "splade" vector.
+    /// </remarks>
+    public bool DenseWriteReplacesSparseVectors => true;
+
+    /// <inheritdoc />
     public bool SupportsDeleteSparseVectors => true;
 
     /// <inheritdoc />

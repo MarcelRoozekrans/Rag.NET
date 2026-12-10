@@ -490,6 +490,42 @@ public class StorageAndEmbeddingBehaviorTests
     }
 
     /// <summary>
+    /// #1230: on a sparse store whose dense write replaces the whole record, as Pinecone and Qdrant
+    /// do, the write has already dropped the previous sparse vectors, so the replacement writes
+    /// first and trims without a clear, even on a store that cannot clear.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Storage_WritesFirst_WithoutAClear_OnASparseStoreWhoseDenseWriteReplacesSparse(bool rangeDelete)
+    {
+        var calls = new List<string>();
+        var vectorStore = rangeDelete ? RecordingRangeDeleteStore(calls, sparse: true) : RecordingTailDeleteStore(calls, sparse: true);
+        var sparse = (ISparseSearchable)vectorStore;
+        sparse.DenseWriteReplacesSparseVectors.Returns(true);
+        var sut = new StorageBehavior { VectorStore = vectorStore, Bm25Index = Substitute.For<IBm25Index>() };
+        var ctx = MakeContext();
+        ctx.AdditionalAppendOnlyPurgeIds.Add("raptor://corpus-tree");
+        ctx.EmbeddedChunks.Add(Embedded("doc-1", 0));
+        ctx.EmbeddedChunks.Add(Embedded("raptor://corpus-tree", 0));
+        ctx.EmbeddedChunks.Add(Embedded("raptor://corpus-tree", 1));
+
+        _ = await sut.HandleAsync(ctx, TestContext.Current.CancellationToken, NeverCalledNext);
+
+        Assert.Equal(
+            rangeDelete
+                ?
+                [
+                    "store doc-1#0,raptor://corpus-tree#0,raptor://corpus-tree#1",
+                    "delete raptor://corpus-tree min..-1",
+                    "delete raptor://corpus-tree 2..max",
+                ]
+                : ["store doc-1#0,raptor://corpus-tree#0,raptor://corpus-tree#1", "delete raptor://corpus-tree from 2"],
+            calls);
+        await sparse.DidNotReceiveWithAnyArgs().DeleteSparseVectorsAsync(default!, default, default, TestContext.Current.CancellationToken);
+    }
+
+    /// <summary>
     /// The point of #1211, end to end: when the write of a rebuilt tree fails, the standing tree
     /// is still searchable, because nothing was deleted before the write.
     /// </summary>

@@ -40,6 +40,9 @@ public sealed class ResilientSparseVectorStore : ResilientVectorStore, ISparseSe
             (Sparse: _sparse, Items: items),
             cancellationToken).AsTask();
 
+    /// <summary>Whether a dense write to the inner store replaces its sparse vectors too.</summary>
+    public bool DenseWriteReplacesSparseVectors => _sparse.DenseWriteReplacesSparseVectors;
+
     /// <summary>Whether the inner store can clear a range of sparse vectors.</summary>
     public bool SupportsDeleteSparseVectors => _sparse.SupportsDeleteSparseVectors;
 

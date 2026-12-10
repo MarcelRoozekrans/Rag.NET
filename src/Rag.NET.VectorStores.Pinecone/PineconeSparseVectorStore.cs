@@ -73,6 +73,13 @@ public sealed class PineconeSparseVectorStore : PineconeVectorStore, ISparseSear
     }
 
     /// <inheritdoc />
+    /// <remarks>
+    /// <see langword="true"/>: an upsert replaces the whole record, and
+    /// <see cref="PineconeVectorStore.StoreAsync"/> writes records without sparse values.
+    /// </remarks>
+    public bool DenseWriteReplacesSparseVectors => true;
+
+    /// <inheritdoc />
     public async Task StoreSparseAsync(
         IReadOnlyList<(EmbeddedChunk Chunk, SparseVector Sparse)> items,
         CancellationToken cancellationToken = default)

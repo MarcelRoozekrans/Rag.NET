@@ -55,19 +55,23 @@ public sealed class SparseHolderReplacementTests
     }
 
     /// <summary>
-    /// #1215 through both stacks: the replaced document is written first, so a failed write keeps
-    /// the standing version, where deleting first would have lost it.
+    /// #1215 and #1230 through both stacks: the replaced document is written first, so a failed
+    /// write keeps the standing version, where deleting first would have lost it. A store gets there
+    /// by clearing sparse vectors after the write, or, without that clear, by a dense write that
+    /// replaces them.
     /// </summary>
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task AFailedWriteKeepsTheStandingVersion(bool resilienceOutside)
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public async Task AFailedWriteKeepsTheStandingVersion(bool resilienceOutside, bool denseWriteReplacesSparse)
     {
         var ct = TestContext.Current.CancellationToken;
         using var primary = new InMemoryVectorStore();
         using var secondary = new InMemoryVectorStore();
         await primary.StoreAsync([Embedded("custom://set", 0)], ct);
-        IVectorStore failing = new FailingSetWriteStore(primary);
+        IVectorStore failing = new FailingSetWriteStore(primary, denseWriteReplacesSparse);
         IVectorStore store = resilienceOutside
             ? ResilientVectorStore.Create(
                 new FederatedVectorStore([failing, secondary], new FederatedStoreOptions()), Polly.ResiliencePipeline.Empty)
@@ -91,8 +95,10 @@ public sealed class SparseHolderReplacementTests
     }
 
     // Fails every write that holds a chunk of custom://set, so a delete-first replacement, which
-    // deletes before that write, would lose the standing version.
-    private sealed class FailingSetWriteStore(InMemoryVectorStore inner) : IVectorStore, ISparseSearchable
+    // deletes before that write, would lose the standing version. With denseWriteReplacesSparse it
+    // cannot clear sparse vectors, and says its dense write replaces them instead.
+    private sealed class FailingSetWriteStore(InMemoryVectorStore inner, bool denseWriteReplacesSparse)
+        : IVectorStore, ISparseSearchable
     {
         public Task StoreAsync(IReadOnlyList<EmbeddedChunk> chunks, CancellationToken cancellationToken = default) =>
             chunks.Any(c => string.Equals(c.Chunk.DocumentId.Value, "custom://set", StringComparison.Ordinal))
@@ -120,7 +126,9 @@ public sealed class SparseHolderReplacementTests
             SparseVector query, SearchOptions options, CancellationToken cancellationToken = default) =>
             inner.SearchSparseAsync(query, options, cancellationToken);
 
-        public bool SupportsDeleteSparseVectors => true;
+        public bool DenseWriteReplacesSparseVectors => denseWriteReplacesSparse;
+
+        public bool SupportsDeleteSparseVectors => !denseWriteReplacesSparse;
 
         public Task DeleteSparseVectorsAsync(
             string documentId, int fromChunkIndex, int toChunkIndex, CancellationToken cancellationToken = default) =>

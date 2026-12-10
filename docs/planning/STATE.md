@@ -1,14 +1,23 @@
-**Last updated:** 2026-12-10. **Next:** release PR #1236, 3.8.1, waits for the operator; after
-it merges, confirm `publish-nuget` runs for v3.8.1. In review: the PR for #1230's Qdrant half on
-branch `feat/qdrant-sparse-clear`, #1238; merge it when green and approved. Then #1230's Pinecone
-half, decided below, on a new branch from main. Open from #1215: #1229, a rebuilt RAPTOR tree and graph chunks
+**Last updated:** 2026-12-10. **Next:** release PR #1236 waits for the operator. After this PR
+merges it should read 3.9.0, with no pin; after the release merges, confirm `publish-nuget` runs
+for its tag. In review: #1230's Pinecone half on branch `feat/dense-write-replaces-sparse`; merge
+it when green and approved, which closes #1230. Open from #1215: #1229, a rebuilt RAPTOR tree and graph chunks
 are never written to sparse search, filed on the operator's call on 2026-12-10. Open: #1207, remove the simulator's store-certificate override once
 dotnet/aspnetcore#70027 ships, blocked upstream. #1197, the GraphRAG re-index cannot detect lost
 graph chunks of a document whose entities were all merged into another document's; it needs a
 per-document contribution query on `IGraphStore`, a design decision. The other feature requests are
 #1104 to #1108; #1106, #1107 and #1108 reuse #1103's `ModelFailureHandling`.
 
-**#1230, Qdrant half, in review** on `feat/qdrant-sparse-clear`, a `feat`.
+**#1230, Pinecone half, in review** on `feat/dense-write-replaces-sparse`, a `feat`.
+`ISparseSearchable` gains `DenseWriteReplacesSparseVectors`, a default-false member;
+`ISparseVectorHolder` forwards it through the federation and the resilience decorator, and
+`ResilientSparseVectorStore` exposes it. `PineconeSparseVectorStore` and `QdrantSparseVectorStore`
+report `true`. `DocumentReplacement` clears sparse vectors after writing first only on a store
+that holds them and whose dense write keeps them, so Pinecone now writes first with no clear, and
+Qdrant skips its clear. A Docker test pins that a Qdrant dense upsert drops `splade`; Pinecone
+Local rejects sparse upserts, so Pinecone's claim rests on its upsert semantics.
+
+**#1230, Qdrant half, merged** as #1238, `f6e7ba4a`, on 2026-12-10, a `feat`.
 `QdrantSparseVectorStore` implements `DeleteSparseVectorsAsync` with `QdrantClient.DeleteVectorsAsync`
 over a `document_id` and `chunk_index` filter, removing the `splade` named vector and keeping the
 points; a missing collection is a no-op. So `DocumentReplacement` writes first on Qdrant too. A
@@ -26,7 +35,10 @@ first. A fetch and dense-only re-upsert of the range was rejected for its redund
 which pins 10.0.2, and IdentityModel 8.25.0 still does. #1233, `89dae7d3`, a `chore(deps)`, has
 the five projects that reference WireMock.Net reference the package directly, at 10.0.16 on
 net10.0 and 11.0.1 on net11.0. No `src/` project resolves it. The operator chose on 2026-12-10 to
-ship #1222 and #1231 as 3.8.1, so the commit carries `Release-As: 3.8.1`. A local restore cannot
+ship #1222 and #1231 as 3.8.1, so the commit carried `Release-As: 3.8.1`. Later that day the
+operator dropped version pins: no `Release-As` footers, and breaking changes are batched into one
+major. #1233's body now holds a `BEGIN_COMMIT_OVERRIDE` without the footer, which release-please
+reads on the next push to main, so the release becomes 3.9.0. A local restore cannot
 show NU1903 while its advisory feed is cached from before the advisory.
 
 **#1223, merged** as #1234, `4435a51d`, on 2026-12-10, a `test` commit, so no release. The test
