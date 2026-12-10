@@ -1,16 +1,31 @@
-**Last updated:** 2026-12-10. **Next:** merge the #1215 PR, `fix/1215-sparse-write-first`, when
-CodeRabbit approves and CI is green, then record its merge here. Release PR #1227, 3.8.0, waits for
-the operator. Open from #1215: #1229, a rebuilt RAPTOR tree and graph chunks are never written to
-sparse search, filed on the operator's call on 2026-12-10; #1230, Qdrant and Pinecone sparse stores
-still delete first, where Pinecone needs a design choice. Open from #1222's CI: #1223, a racy count
-in `GraphPublicationGenerationTests.ADuePublicationStartsNoRunWhileAnotherStillRuns`, a test-only
-fix described in the issue. Open: #1207, remove the simulator's store-certificate override once
+**Last updated:** 2026-12-10. **Next:** release PR #1236, 3.8.1, waits for the operator; after
+it merges, confirm `publish-nuget` runs for v3.8.1. Then a new item; #1230's Qdrant half has a
+direct API and no design choice. Open from #1215: #1229, a
+rebuilt RAPTOR tree and graph chunks are never written to sparse search, filed on the operator's
+call on 2026-12-10; #1230, Qdrant and Pinecone sparse stores still delete first, where Pinecone
+needs a design choice. Open: #1207, remove the simulator's store-certificate override once
 dotnet/aspnetcore#70027 ships, blocked upstream. #1197, the GraphRAG re-index cannot detect lost
 graph chunks of a document whose entities were all merged into another document's; it needs a
 per-document contribution query on `IGraphStore`, a design decision. The other feature requests are
 #1104 to #1108; #1106, #1107 and #1108 reuse #1103's `ModelFailureHandling`.
 
-**#1215, in review** on `fix/1215-sparse-write-first`, a `feat`. The operator chose on 2026-12-10
+**3.8.0 never reached nuget.org; 3.8.1 carries it.** The operator merged release PR #1227 on
+2026-12-10, but GHSA-jhxf-6qff-p2jg, published that day against `Microsoft.Bcl.Cryptography`
+10.0.0 to 10.0.15 and 11.0.0, failed restore with NU1903 on the release commit, so
+`publish-nuget` was skipped. WireMock.Net 2.36.0 brings `Microsoft.IdentityModel.Tokens` 8.23.0,
+which pins 10.0.2, and IdentityModel 8.25.0 still does. #1233, `89dae7d3`, a `chore(deps)`, has
+the five projects that reference WireMock.Net reference the package directly, at 10.0.16 on
+net10.0 and 11.0.1 on net11.0. No `src/` project resolves it. The operator chose on 2026-12-10 to
+ship #1222 and #1231 as 3.8.1, so the commit carries `Release-As: 3.8.1`. A local restore cannot
+show NU1903 while its advisory feed is cached from before the advisory.
+
+**#1223, merged** as #1234, `4435a51d`, on 2026-12-10, a `test` commit, so no release. The test
+now waits until the second run's two chat calls have arrived before it reads the call count; CI hit
+the race on main and on #1232. CodeRabbit rounds: each call takes its gate by call number in the
+same step that counts it, so a call cannot take another run's gate, and a second run that ends
+before its calls fails the test instead of hanging it.
+
+**#1215, merged** as #1231, `8b2238f0`, on 2026-12-10, a `feat`. The operator chose on 2026-12-10
 to clear a range of sparse vectors rather than write sparse vectors from every path:
 `ISparseSearchable` gains `SupportsDeleteSparseVectors` and `DeleteSparseVectorsAsync(documentId,
 fromChunkIndex, toChunkIndex)`, default interface members `false` and `NotSupportedException`. The
@@ -19,7 +34,8 @@ in-memory store and `PgVectorSparseVectorStore` implement it, PgVector by nullin
 resilience decorator forward it, as `ResilientSparseVectorStore` does. On such a store
 `DocumentReplacement` writes first, clears each replaced run's sparse vectors, then trims, on both
 the range and the tail path; ingestion writes the new sparse vectors after. A sparse store without
-the clear still deletes first.
+the clear still deletes first. Round 2: `codecov/patch` fell short by 0.04 points, so the tail path
+on a sparse store that can clear got its own test.
 
 **#1213 and #1224, merged** as #1222, `8fc06091`, on 2026-12-10, a `feat`. Graph chunks are
 numbered `-1..-n` with no gaps, and the tail trim cannot reach below `-n`, so the operator chose on
