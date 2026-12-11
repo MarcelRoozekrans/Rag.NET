@@ -191,6 +191,9 @@ service RagService {
 the in-process default; the numbers of the removed flat fields are `reserved`. The same requests
 are refused, with `INVALID_ARGUMENT` naming the fields, and
 `RagGrpcApiOptions.AllowClientPromptOverrides` is the opt-in for the prompt-shaping fields.
+Options the pipeline itself rejects, such as a negative `max_llm_calls`, and content no parser
+handles are `INVALID_ARGUMENT` too, where REST answers 422 and 400; a refused call is
+`RESOURCE_EXHAUSTED`.
 
 `rag.proto` lives at `src/Rag.NET.Api.Grpc/Protos/rag.proto` in the repository. It is compiled
 into the package rather than shipped alongside it, so a non-.NET caller generating its own client

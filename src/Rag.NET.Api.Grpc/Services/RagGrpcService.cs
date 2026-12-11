@@ -33,7 +33,7 @@ internal sealed class RagGrpcService(
             stream, metadata, ProtoOptionsMapper.ToIngestionOptions(request.Options), cancellationToken: context.CancellationToken).ConfigureAwait(false);
 
         if (!result.IsSuccess)
-            throw new RpcException(new Status(ToStatusCode(result.Error), $"Ingestion failed: {result.Error}"));
+            throw new RpcException(new Status(ToStatusCode(result.Error), $"Ingestion failed: {Describe(result.Error)}"));
 
         return new IngestResponse
         {
@@ -51,7 +51,7 @@ internal sealed class RagGrpcService(
         var result = await pipeline.RetrieveAsync(request.Query, options, context.CancellationToken).ConfigureAwait(false);
 
         if (!result.IsSuccess)
-            throw new RpcException(new Status(ToStatusCode(result.Error), $"Retrieval failed: {result.Error}"));
+            throw new RpcException(new Status(ToStatusCode(result.Error), $"Retrieval failed: {Describe(result.Error)}"));
 
         var response = new RetrieveResponse();
         response.Results.AddRange(result.Value.Select(ToProto));
@@ -123,8 +123,19 @@ internal sealed class RagGrpcService(
 
     // A refused call, usually a spent cost budget, is a quota rather than a fault: ResourceExhausted,
     // the status the HTTP API's 429 corresponds to (#937). Every other failure stays Internal.
-    private static StatusCode ToStatusCode(RagError error) =>
-        error is RagError.CallRefused ? StatusCode.ResourceExhausted : StatusCode.Internal;
+    // A request the pipeline rejects is the caller's fault, as the REST API's 422 and 400 say, not
+    // a server fault; a refusal is ResourceExhausted (#937).
+    private static StatusCode ToStatusCode(RagError error) => error switch
+    {
+        RagError.CallRefused => StatusCode.ResourceExhausted,
+        RagError.ValidationFailed or RagError.NoParserFound => StatusCode.InvalidArgument,
+        _ => StatusCode.Internal,
+    };
+
+    // A record prints a list as its type name, so the failures are spelled out for the caller.
+    private static string Describe(RagError error) => error is RagError.ValidationFailed v
+        ? string.Join("; ", v.Failures.Select(f => $"{f.PropertyName}: {f.ErrorMessage}"))
+        : error.ToString();
 
     // The inbound side of the same wire contract as ToProto below: the proto map carries
     // strings, so every tag arrives as a String-kind value. A typed proto map is follow-up
