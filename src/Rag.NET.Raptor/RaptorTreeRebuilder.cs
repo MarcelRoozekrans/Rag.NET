@@ -95,11 +95,12 @@ public sealed partial class RaptorTreeRebuilder
             },
         };
 
-        var (count, leafCount) = await behavior.BuildCorpusTreeNowAsync(ctx, cancellationToken).ConfigureAwait(false);
+        var build = await behavior.BuildCorpusTreeNowAsync(ctx, cancellationToken).ConfigureAwait(false);
+        var count = build.Count;
         if (count == 0)
         {
             // Nothing to store, and nothing that a later ingest could build either.
-            behavior.CommitCorpusTreeBuild(leafCount);
+            behavior.CommitCorpusTreeBuild(build);
             return 0;
         }
 
@@ -112,7 +113,7 @@ public sealed partial class RaptorTreeRebuilder
 
         // The baseline moves only now that the tree is stored, so a rebuild that failed or was
         // refused before this point leaves ingestion debouncing from the last stored tree.
-        behavior.CommitCorpusTreeBuild(leafCount);
+        behavior.CommitCorpusTreeBuild(build);
 
         // BM25 too, which this used to skip entirely (#487). Without it a rebuild left the two
         // stores disagreeing: the vector store held the new tree while BM25 held whatever the

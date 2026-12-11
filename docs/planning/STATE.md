@@ -19,7 +19,10 @@ sparse write, and the rebuild moves the growth baseline only after its dense wri
 locking design, filed as #1243. Round 2: a build claim handed back after a rebuild committed
 could undo the commit, as both moved the baseline to the same leaf count. Round 3: a generation
 token broke nested failures, so the baseline is now only the last stored tree's leaf count, and
-pending claims sit in a set that the threshold reads and a failed claim leaves.
+pending claims sit in a set that the threshold reads and a failed claim leaves. Round 4, on the
+operator's call after CodeRabbit's fourth finding: a late ingest could lower a newer rebuild's
+baseline, so claims and rebuilds take monotonic stamps before reading leaves, and only a stored
+tree with a higher stamp than the last moves the baseline.
 
 **#1230, Pinecone half, merged** as #1239, `9ffbd49a`, on 2026-12-10, a `feat`; #1230 is closed.
 `ISparseSearchable` gains `DenseWriteReplacesSparseVectors`, a default-false member;

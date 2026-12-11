@@ -47,6 +47,14 @@ public sealed partial class RaptorIngestionBehavior(
     /// </summary>
     private readonly Dictionary<long, int> _pendingClaims = [];
     private long _lastClaimId;
+
+    /// <summary>
+    /// The stamp of the build behind <see cref="_leavesAtLastBuild"/>. Claims and rebuilds take
+    /// stamps from <see cref="_lastClaimId"/> before they read the leaves, so a higher stamp
+    /// clustered at least as many leaves, and a stored tree with a lower stamp than this one,
+    /// finishing late, does not lower the baseline.
+    /// </summary>
+    private long _committedStamp;
     private readonly EmbeddingPurposeOptions? _embeddingPurpose;
     private readonly IChunkSanitiser[] _sanitisers = [];
     private readonly ILogger _logger = NullLogger.Instance;
@@ -201,13 +209,29 @@ public sealed partial class RaptorIngestionBehavior(
     }
 
     /// <summary>Keeps a claim whose tree was stored: its leaf count becomes the stored baseline.</summary>
+    /// <remarks>
+    /// Only when no newer build stored its tree first: one that claimed or started after this claim
+    /// clustered at least as many leaves, so its baseline stands.
+    /// </remarks>
     /// <param name="claim">The claim whose ingest completed.</param>
     private void KeepBuildClaim(in BuildClaim claim)
     {
         lock (_buildGate)
         {
             if (_pendingClaims.Remove(claim.Id))
-                _leavesAtLastBuild = claim.LeafCount;
+                Commit(claim.LeafCount, claim.Id);
+        }
+    }
+
+    /// <summary>Moves the stored baseline, unless a newer build already moved it. Under the lock.</summary>
+    /// <param name="leafCount">The leaves the stored tree was built over.</param>
+    /// <param name="stamp">The build's stamp.</param>
+    private void Commit(int leafCount, long stamp)
+    {
+        if (stamp > _committedStamp)
+        {
+            _leavesAtLastBuild = leafCount;
+            _committedStamp = stamp;
         }
     }
 
@@ -234,9 +258,15 @@ public sealed partial class RaptorIngestionBehavior(
         if (leafStore is null)
             throw new InvalidOperationException("Corpus tree building requires an IRaptorLeafStore.");
 
+        long stamp;
+        lock (_buildGate)
+        {
+            stamp = ++_lastClaimId;
+        }
+
         var leaves = await leafStore.GetAllLeavesAsync(ct).ConfigureAwait(false);
         if (leaves.Count < 2)
-            return new CorpusTreeBuild(0, leaves.Count);
+            return new CorpusTreeBuild(0, leaves.Count, stamp);
 
         // Always propagates, whatever OnModelFailure says: the caller asked for this tree.
         var count = await BuildTreeAsync(
@@ -247,16 +277,19 @@ public sealed partial class RaptorIngestionBehavior(
             activity: null,
             ct).ConfigureAwait(false);
 
-        return new CorpusTreeBuild(count, leaves.Count);
+        return new CorpusTreeBuild(count, leaves.Count, stamp);
     }
 
-    /// <summary>Resets the growth baseline to a stored tree's leaf count.</summary>
-    /// <param name="leafCount">The leaves the stored tree was built over.</param>
-    internal void CommitCorpusTreeBuild(int leafCount)
+    /// <summary>
+    /// Resets the growth baseline to a stored tree's leaf count, unless a newer build stored its
+    /// tree first.
+    /// </summary>
+    /// <param name="build">What <see cref="BuildCorpusTreeNowAsync"/> built.</param>
+    internal void CommitCorpusTreeBuild(in CorpusTreeBuild build)
     {
         lock (_buildGate)
         {
-            _leavesAtLastBuild = leafCount;
+            Commit(build.LeafCount, build.Stamp);
         }
     }
 
@@ -849,6 +882,7 @@ public sealed partial class RaptorIngestionBehavior(
     /// <summary>What <see cref="BuildCorpusTreeNowAsync"/> built.</summary>
     /// <param name="Count">How many summaries it appended.</param>
     /// <param name="LeafCount">How many leaves it clustered.</param>
+    /// <param name="Stamp">Orders it among builds, for <see cref="CommitCorpusTreeBuild"/>.</param>
     [StructLayout(LayoutKind.Auto)]
-    internal readonly record struct CorpusTreeBuild(int Count, int LeafCount);
+    internal readonly record struct CorpusTreeBuild(int Count, int LeafCount, long Stamp);
 }
