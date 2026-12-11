@@ -153,6 +153,8 @@ internal static class ProtoOptionsMapper
             UseParentDocument = options.HasUseParentDocument ? options.UseParentDocument : d.UseParentDocument,
             UseTagRetrieval = options.HasUseTagRetrieval ? options.UseTagRetrieval : d.UseTagRetrieval,
             UseTimeWeighting = options.HasUseTimeWeighting ? options.UseTimeWeighting : d.UseTimeWeighting,
+            MaxLlmCalls = options.HasMaxLlmCalls ? options.MaxLlmCalls : null,
+            MaxLlmTokens = options.HasMaxLlmTokens ? options.MaxLlmTokens : null,
         };
     }
 

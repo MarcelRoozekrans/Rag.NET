@@ -12,7 +12,8 @@ namespace Rag.NET.Security;
 /// Runs after <see cref="PiiChunkSanitiser"/> when both are registered.
 /// Falls back to <see cref="PiiChunkSanitiser"/> (default options) on LLM failure.
 /// Returns original (or regex-sanitised) text on failure. A deliberate refusal
-/// (<see cref="CallRefusedException"/>) and cancellation propagate instead.
+/// (<see cref="CallRefusedException"/>) and cancellation propagate instead, except a refusal
+/// that allows degradation, a spent per-operation call budget, which takes the regex fallback (#1106).
 /// </summary>
 public sealed partial class LlmPiiChunkSanitiser(
     IChatClient chatClient,
@@ -55,8 +56,9 @@ public sealed partial class LlmPiiChunkSanitiser(
             return _fallback.Sanitise(text, metadata);
         }
         catch (OperationCanceledException) { throw; }
-        // A deliberate refusal is not a model failure: it fails the document instead of degrading it (#938).
-        catch (CallRefusedException) { throw; }
+        // A deliberate refusal is not a model failure: it fails the document instead of degrading it (#938),
+        // unless it allows degradation, as a spent per-operation call budget does (#1106).
+        catch (CallRefusedException refusal) when (!refusal.AllowsDegradation) { throw; }
         catch (Exception ex)
         {
             LogLlmFailed(_logger, ex);

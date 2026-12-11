@@ -76,8 +76,16 @@ public sealed class RagPipeline(
         CancellationToken cancellationToken = default)
     {
         using var activity = RagTelemetry.ActivitySource.StartActivity(QuerySpanName);
+        using var budget = CallBudgetTelemetry.BeginQuery(options);
 
-        return await retriever.RetrieveAsync(query, options, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await retriever.RetrieveAsync(query, options, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            CallBudgetTelemetry.Tag(activity);
+        }
     }
 
     public async Task<RagResponse> AskAsync(
@@ -95,6 +103,9 @@ public sealed class RagPipeline(
         var opts = options ?? new RagOptions();
         var sources = await RetrieveForAskAsync(query, opts, activity, cancellationToken).ConfigureAwait(false);
 
+        // A scope of its own, never capped: the query budget caps retrieval's fan-out, and spending
+        // it must not starve the answer (#1106).
+        using var answer = LlmCallScope.BeginAnswer();
         return await answerEngine.AskAsync(query, sources, opts, cancellationToken).ConfigureAwait(false);
     }
 
@@ -113,7 +124,12 @@ public sealed class RagPipeline(
         var opts = options ?? new RagOptions();
         var sources = await RetrieveForAskAsync(query, opts, activity, cancellationToken).ConfigureAwait(false);
 
-        await foreach (var update in answerEngine.AskStreamingAsync(query, sources, opts, cancellationToken).ConfigureAwait(false))
+        // A scope of its own, never capped, as in AskAsync (#1106).
+        var updates = LlmCallScope.StreamWithin(
+            LlmCallScope.BeginAnswer,
+            ct => answerEngine.AskStreamingAsync(query, sources, opts, ct),
+            cancellationToken);
+        await foreach (var update in updates.ConfigureAwait(false))
         {
             yield return update;
         }
@@ -141,7 +157,19 @@ public sealed class RagPipeline(
             throw;
         }
 
-        var retrievalResult = await retriever.RetrieveAsync(query, retrievalOptions, cancellationToken).ConfigureAwait(false);
+        Result<IReadOnlyList<SearchResult>, RagError> retrievalResult;
+        using (CallBudgetTelemetry.BeginQuery(retrievalOptions))
+        {
+            try
+            {
+                retrievalResult = await retriever.RetrieveAsync(query, retrievalOptions, cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                CallBudgetTelemetry.Tag(activity);
+            }
+        }
+
         if (!retrievalResult.IsSuccess)
         {
             var message = $"Retrieval failed: {retrievalResult.Error}";

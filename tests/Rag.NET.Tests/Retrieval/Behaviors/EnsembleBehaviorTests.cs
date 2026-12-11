@@ -1384,4 +1384,27 @@ public class EnsembleBehaviorTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
             () => handle.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken));
     }
+
+    [Fact]
+    public async Task HandleAsync_SparseEncoderSpentCallBudget_DenseAndBm25StillServed()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var spent = new CallBudgetExhaustedException(LlmCallScopeKind.Query, CallBudgetLimit.Calls, 1, 1);
+        var (store, embedder, bm25) = MakeSparseCapableArms(
+            [MakeResult("doc-dense", 0, 0.9)], [MakeResult("doc-sparse", 0, 4.0)]);
+        var sut = new EnsembleBehavior
+        {
+            Embedder = embedder,
+            VectorStore = store,
+            Bm25Index = bm25,
+            SparseGenerator = new FakeSparseGenerator(_ => throw spent),
+        };
+        var ctx = MakeCtx(new RetrievalOptions { UseHybridSearch = true, TopK = 5 });
+
+        var output = await sut.HandleAsync(ctx, ct, (_, _) => throw new InvalidOperationException());
+
+        Assert.Contains(output, r => string.Equals(r.Chunk.DocumentId.ToString(), "doc-dense", StringComparison.Ordinal));
+        Assert.Contains(output, r => string.Equals(r.Chunk.DocumentId.ToString(), "doc-bm25", StringComparison.Ordinal));
+        Assert.DoesNotContain(output, r => string.Equals(r.Chunk.DocumentId.ToString(), "doc-sparse", StringComparison.Ordinal));
+    }
 }

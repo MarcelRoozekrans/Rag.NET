@@ -119,6 +119,8 @@ internal static class OptionsAssert
         UseParentDocument = false,
         UseTagRetrieval = false,
         UseTimeWeighting = false,
+        MaxLlmCalls = 0,
+        MaxLlmTokens = 5,
     };
 
     /// <summary>A <see cref="RagOptions"/> with every carried field set, retrieval in the full form.</summary>
@@ -156,6 +158,7 @@ internal static class OptionsAssert
         ("short form", FullShortForm()),
         ("one short-form field at its default", new RagOptions { TopK = 5 }),
         ("retrieval only", new RagOptions { Retrieval = new RetrievalOptions { UseMmr = true } }),
+        ("call budget caps", new RagOptions { Retrieval = new RetrievalOptions { MaxLlmCalls = 0, MaxLlmTokens = 5 } }),
     ];
 
     /// <summary>The <see cref="AskCases"/> entry called <paramref name="name"/>.</summary>

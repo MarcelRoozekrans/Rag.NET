@@ -93,6 +93,12 @@ public sealed class SelfQueryBehavior : IRetrievalBehavior
         {
             return Result<SelfQueryOutput>.Failure(ex.Message);
         }
+        catch (CallRefusedException ex) when (ex.AllowsDegradation)
+        {
+            // A spent per-operation call budget turns self-query off for this request, as an
+            // unreadable reply does (#1106). Any other refusal fails the query (#948).
+            return Result<SelfQueryOutput>.Failure(ex.Message);
+        }
     }
 
     // Schema is injected into the LLM prompt only — the LLM is trusted to return schema-valid keys.

@@ -45,12 +45,17 @@ public sealed class RefineAnswerEngine(
             serviceProvider.GetService<IConversationMemory>(),
             serviceProvider.GetService<IContextualCompressor>());
 
+    /// <remarks>
+    /// Runs in an uncapped call scope, or the caller's, so <c>UseCallBudgets</c> with <c>Strict</c>
+    /// lets a direct call through (#1106).
+    /// </remarks>
     public async Task<RagResponse> AskAsync(
         string query,
         IReadOnlyList<SearchResult> sources,
         RagOptions? options = null,
         CancellationToken cancellationToken = default)
     {
+        using var budget = LlmCallScope.BeginUncapped();
         var opts = options ?? new RagOptions();
         var refineOpts = opts.RefineOptions ?? new RefineOptions();
         var chatOptions = BuildChatOptions(opts);
@@ -95,8 +100,9 @@ public sealed class RefineAnswerEngine(
             {
                 throw;
             }
-            // A deliberate refusal is not a model failure: it fails the query instead of degrading it (#948).
-            catch (CallRefusedException) { throw; }
+            // A deliberate refusal is not a model failure: it fails the query instead of degrading it (#948),
+            // unless it allows degradation, as a spent per-operation call budget does (#1106).
+            catch (CallRefusedException refusal) when (!refusal.AllowsDegradation) { throw; }
             catch (Exception ex)
             {
                 AnswerEngineLog.RefineStepFailed(logger, source.Chunk.DocumentId.ToString(), ex);

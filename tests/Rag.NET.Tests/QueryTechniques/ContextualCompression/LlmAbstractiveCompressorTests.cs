@@ -149,4 +149,20 @@ public class LlmAbstractiveCompressorTests
 
         Assert.Same(refusal, ex);
     }
+
+    [Fact]
+    public async Task CompressAsync_SpentCallBudget_FallsBackToNull()
+    {
+        var chat = Substitute.For<IChatClient>();
+        chat.GetResponseAsync(Arg.Any<IEnumerable<ChatMessage>>(), Arg.Any<ChatOptions?>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<ChatResponse>(
+                new CallBudgetExhaustedException(LlmCallScopeKind.Query, CallBudgetLimit.Calls, 1, 1)));
+        var sut = new LlmAbstractiveCompressor(chat, DefaultOpts(), NullLogger<LlmAbstractiveCompressor>.Instance);
+
+        var result = await sut.CompressAsync(
+            new List<SearchResult> { MakeResult("Long original chunk. Some are relevant.") }, "q",
+            TestContext.Current.CancellationToken);
+
+        Assert.Null(Assert.Single(result).CompressedText);
+    }
 }

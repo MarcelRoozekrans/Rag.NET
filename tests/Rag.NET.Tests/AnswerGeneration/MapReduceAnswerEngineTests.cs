@@ -422,4 +422,21 @@ public class MapReduceAnswerEngineTests
 
         Assert.Same(refusal, ex);
     }
+
+    [Fact]
+    public async Task AskAsync_MapStepSpentCallBudget_ChunkSkipped()
+    {
+        var spent = new CallBudgetExhaustedException(LlmCallScopeKind.Query, CallBudgetLimit.Calls, 1, 1);
+        var sources = new List<SearchResult> { MakeSource("chunk A", "doc-1"), MakeSource("chunk B", "doc-2") };
+        _chatClient.GetResponseAsync(
+            Arg.Any<IList<ChatMessage>>(), Arg.Any<ChatOptions?>(), Arg.Any<CancellationToken>())
+            .Returns(
+                x => throw spent,
+                x => ChatReply("partial answer"),
+                x => ChatReply("final answer"));
+
+        var result = await _sut.AskAsync("What?", sources, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal("final answer", result.Answer);
+    }
 }

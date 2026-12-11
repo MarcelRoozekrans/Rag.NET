@@ -84,7 +84,8 @@ public sealed partial class MindMapExtractor
     /// nodes are written as GraphEntity (Type = "mind_map_node") and edges as GraphRelationship
     /// (Description = "has_subtopic"), all tagged with <paramref name="documentId"/>.
     /// Returns an empty root node on LLM or parse failure. A deliberate refusal
-    /// (<see cref="CallRefusedException"/>) and cancellation propagate instead.
+    /// (<see cref="CallRefusedException"/>) and cancellation propagate instead, except a refusal
+    /// that allows degradation, a spent per-operation call budget, which returns the empty root (#1106).
     /// </summary>
     public Task<MindMapNode> ExtractAsync(string text, string documentId, CancellationToken ct) =>
         ExtractAsync(text, documentId, [], ct);
@@ -106,6 +107,8 @@ public sealed partial class MindMapExtractor
     public async Task<MindMapNode> ExtractAsync(
         string text, string documentId, IReadOnlyList<string> sourceChunkIds, CancellationToken ct)
     {
+        // An uncapped call scope, or the caller's, so UseCallBudgets with Strict lets this through (#1106).
+        using var budget = LlmCallScope.BeginUncapped();
         ArgumentNullException.ThrowIfNull(sourceChunkIds);
 
         var client = _options.ChatClient ?? _chatClient;
@@ -125,8 +128,9 @@ public sealed partial class MindMapExtractor
         {
             throw;
         }
-        // A deliberate refusal is not a model failure: it fails the document instead of degrading it (#938).
-        catch (CallRefusedException)
+        // A deliberate refusal is not a model failure: it fails the document instead of degrading it (#938),
+        // unless it allows degradation, as a spent per-operation call budget does (#1106).
+        catch (CallRefusedException refusal) when (!refusal.AllowsDegradation)
         {
             throw;
         }

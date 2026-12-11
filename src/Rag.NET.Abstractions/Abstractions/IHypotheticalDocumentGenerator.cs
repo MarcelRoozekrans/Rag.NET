@@ -24,6 +24,8 @@ public interface IHypotheticalDocumentGenerator
     /// When every generation fails with an exception, the last exception is rethrown.
     /// A deliberate refusal (<see cref="CallRefusedException"/>, such as a spent cost
     /// budget) is not a partial failure: it propagates at once, even when other generations succeeded (#948).
+    /// A refusal that allows degradation, a spent per-operation call budget, is one: that generation
+    /// is dropped and the successful ones are returned (#1106).
     /// Empty responses are dropped; a non-throwing model that returns only empty text yields an empty list.
     /// </summary>
     /// <remarks>
@@ -51,8 +53,9 @@ public interface IHypotheticalDocumentGenerator
                     docs.Add(doc);
             }
             catch (OperationCanceledException) { throw; }
-            // A deliberate refusal is not a model failure: it fails the query instead of degrading it (#948).
-            catch (CallRefusedException) { throw; }
+            // A deliberate refusal is not a model failure: it fails the query instead of degrading it (#948),
+            // unless it allows degradation, as a spent per-operation call budget does (#1106).
+            catch (CallRefusedException refusal) when (!refusal.AllowsDegradation) { throw; }
             catch (Exception ex)
             {
                 lastFailure = ex;

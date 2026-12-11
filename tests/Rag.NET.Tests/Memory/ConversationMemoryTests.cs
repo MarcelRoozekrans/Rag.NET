@@ -275,4 +275,18 @@ public class ConversationMemoryTests
 
         Assert.Same(refusal, ex);
     }
+
+    [Fact]
+    public async Task Summary_SpentCallBudget_ReturnsTrimmedWithoutSummary()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var chatClient = Substitute.For<IChatClient>();
+        chatClient.GetResponseAsync(Arg.Any<IList<ChatMessage>>(), Arg.Any<ChatOptions?>(), Arg.Any<CancellationToken>())
+            .ThrowsAsync(new CallBudgetExhaustedException(LlmCallScopeKind.Query, CallBudgetLimit.Calls, 1, 1));
+        var sut = new ConversationMemoryPipeline(new ConversationMemoryOptions { MaxExchanges = 1, UseSummary = true }, chatClient);
+
+        var result = await sut.ProcessAsync(MakeExchanges(3), ct);
+
+        Assert.Equal(2, result.Count); // last exchange only, no summary
+    }
 }

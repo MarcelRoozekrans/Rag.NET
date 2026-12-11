@@ -216,4 +216,20 @@ public class AdaptiveRetrievalBehaviorTests
 
         Assert.Same(refusal, ex);
     }
+
+    [Fact]
+    public async Task HandleAsync_LlmSpentCallBudget_DefaultsToComplex()
+    {
+        var chatClient = Substitute.For<IChatClient>();
+        chatClient.GetResponseAsync(Arg.Any<IEnumerable<ChatMessage>>(), Arg.Any<ChatOptions?>(), Arg.Any<CancellationToken>())
+            .ThrowsAsync(new CallBudgetExhaustedException(LlmCallScopeKind.Query, CallBudgetLimit.Calls, 1, 1));
+        var sut = new AdaptiveRetrievalBehavior { ChatClient = chatClient };
+        var ctx = MakeCtx(new RetrievalOptions { UseAdaptiveRetrieval = true });
+        ctx = ctx with { Query = "retrieval augmented generation semantic vector database embedding storage" };
+
+        var next = CapturingCtx(out var getCaptured);
+        await sut.HandleAsync(ctx, TestContext.Current.CancellationToken, next);
+
+        Assert.Equal("complex", getCaptured()!.Extensions["adaptive_complexity"]);
+    }
 }

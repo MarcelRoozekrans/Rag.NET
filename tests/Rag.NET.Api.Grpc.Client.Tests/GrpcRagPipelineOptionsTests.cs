@@ -82,6 +82,21 @@ public sealed class GrpcRagPipelineOptionsTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task RetrieveAsync_CarriesTheCallBudgetCaps_AndLeavesAnUnsetCapNull()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var client = Client(_channel);
+
+        Assert.True((await client.RetrieveAsync("q", new RetrievalOptions { MaxLlmCalls = 0, MaxLlmTokens = 5 }, ct)).IsSuccess);
+        Assert.True((await client.RetrieveAsync("q", new RetrievalOptions { TopK = 3 }, ct)).IsSuccess);
+
+        Assert.Equal(0, _retrieveOptions[0]!.MaxLlmCalls);
+        Assert.Equal(5, _retrieveOptions[0]!.MaxLlmTokens);
+        Assert.Null(_retrieveOptions[1]!.MaxLlmCalls);
+        Assert.Null(_retrieveOptions[1]!.MaxLlmTokens);
+    }
+
+    [Fact]
     public async Task RetrieveAsync_CarriesEveryRetrievalOption()
     {
         var options = OptionsAssert.FullRetrieval();

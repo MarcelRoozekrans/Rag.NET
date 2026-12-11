@@ -74,4 +74,19 @@ public class LlmPiiChunkSanitiserTests
 
         Assert.Same(refusal, ex);
     }
+
+    [Fact]
+    public void Sanitise_SpentCallBudget_FallsBackToRegex()
+    {
+        var client = Substitute.For<IChatClient>();
+        client.GetResponseAsync(Arg.Any<IList<ChatMessage>>(), Arg.Any<ChatOptions?>(), Arg.Any<CancellationToken>())
+              .Returns<Task<ChatResponse>>(_ => Task.FromException<ChatResponse>(
+                  new CallBudgetExhaustedException(LlmCallScopeKind.Document, CallBudgetLimit.Calls, 1, 1)));
+        var sut = new LlmPiiChunkSanitiser(client, NullLogger<LlmPiiChunkSanitiser>.Instance);
+
+        var result = sut.Sanitise("Email alice@example.com here.", Meta);
+
+        Assert.Contains("[EMAIL]", result, StringComparison.Ordinal);
+        Assert.DoesNotContain("alice@example.com", result, StringComparison.Ordinal);
+    }
 }

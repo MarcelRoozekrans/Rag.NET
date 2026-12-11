@@ -144,4 +144,21 @@ public class ResumeChunkingStrategyTests
 
         Assert.Same(refusal, ex);
     }
+
+    [Fact]
+    public async Task ChunkDocumentAsync_SpentCallBudget_FallsBackToFullText()
+    {
+        var client = Substitute.For<IChatClient>();
+        client.GetResponseAsync(Arg.Any<IEnumerable<ChatMessage>>(), Arg.Any<ChatOptions?>(), Arg.Any<CancellationToken>())
+            .Returns<Task<ChatResponse>>(_ => Task.FromException<ChatResponse>(
+                new CallBudgetExhaustedException(LlmCallScopeKind.Document, CallBudgetLimit.Calls, 1, 1)));
+        var sut = new ResumeChunkingStrategy(client, new ResumeChunkingOptions());
+
+        var chunks = new List<TextChunk>();
+        await foreach (var c in sut.ChunkDocumentAsync(ToAsync(ResumeDoc("Full resume text.")), new ChunkingOptions(), TestContext.Current.CancellationToken))
+            chunks.Add(c);
+
+        var fallback = Assert.Single(chunks);
+        Assert.Contains("Full resume text.", fallback.Text, StringComparison.Ordinal);
+    }
 }

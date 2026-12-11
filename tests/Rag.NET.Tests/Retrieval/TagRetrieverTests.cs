@@ -209,4 +209,23 @@ public class TagRetrieverTests
         Assert.Same(refusal, Assert.IsType<RagError.CallRefused>(result.Error).Inner);
         _ = await inner.DidNotReceive().RetrieveAsync(Arg.Any<string>(), Arg.Any<RetrievalOptions?>(), Arg.Any<CancellationToken>());
     }
+
+    [Fact]
+    public async Task EmbeddingSpentCallBudget_OriginalOptionsPassedThrough()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var embedder = Substitute.For<IEmbeddingGenerator<string, Embedding<float>>>();
+        embedder.GenerateAsync(Arg.Any<IEnumerable<string>>(), Arg.Any<EmbeddingGenerationOptions?>(), Arg.Any<CancellationToken>())
+                .ThrowsAsync(new CallBudgetExhaustedException(LlmCallScopeKind.Query, CallBudgetLimit.Calls, 1, 1));
+        RetrievalOptions? captured = null;
+        var inner = Substitute.For<IRetriever>();
+        inner.RetrieveAsync(Arg.Any<string>(), Arg.Do<RetrievalOptions?>(o => captured = o), ct)
+             .Returns(Result<IReadOnlyList<SearchResult>, RagError>.Success([]));
+        var sut = new TagRetriever(inner, Substitute.For<ITagIndex>(), embedder, new TagRetrievalOptions());
+
+        var result = await sut.RetrieveAsync("query", new RetrievalOptions { UseTagRetrieval = true }, ct);
+
+        Assert.True(result.IsSuccess);
+        Assert.Null(captured?.MetadataFilter);
+    }
 }

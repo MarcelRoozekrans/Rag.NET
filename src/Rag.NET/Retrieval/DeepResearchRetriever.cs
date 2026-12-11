@@ -4,6 +4,7 @@ using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using Rag.NET.Abstractions;
 using Rag.NET.Models;
+using Rag.NET.Telemetry;
 using Rag.NET.Models.Options;
 using Rag.NET.Search;
 using ZeroAlloc.Results;
@@ -43,6 +44,9 @@ public sealed class DeepResearchRetriever : IRetriever
         RetrievalOptions? options = null,
         CancellationToken cancellationToken = default)
     {
+        // Joins the caller's query scope, else opens one: the research loop's own chat calls and
+        // every sub-query's retrieval spend one budget (#1106).
+        using var budget = CallBudgetTelemetry.BeginQuery(options);
         try
         {
             var result = await _inner.RetrieveAsync(query, options, cancellationToken).ConfigureAwait(false);
@@ -97,16 +101,18 @@ public sealed class DeepResearchRetriever : IRetriever
                         chunks.AddRange(sub.Value);
                         rankings.Add((sub.Value, 1.0));
                     }
-                    else if (sub.Error is RagError.CallRefused)
+                    else if (sub.Error is RagError.CallRefused { Inner.AllowsDegradation: false })
                     {
                         // The inner retriever already turned a refusal into a failure; skipping
-                        // it like any failed sub-query would swallow it (#948).
+                        // it like any failed sub-query would swallow it (#948). A spent call
+                        // budget is skipped like a failed sub-query instead (#1106).
                         return sub;
                     }
                 }
                 catch (OperationCanceledException) { throw; }
-                // A deliberate refusal is not a model failure: it fails the query instead of degrading it (#948).
-                catch (CallRefusedException) { throw; }
+                // A deliberate refusal is not a model failure: it fails the query instead of degrading it (#948),
+                // unless it allows degradation, as a spent per-operation call budget does (#1106).
+                catch (CallRefusedException refusal) when (!refusal.AllowsDegradation) { throw; }
                 catch (Exception ex)
                 {
                     _logger?.LogWarning(ex, "Sub-query retrieval failed for '{SubQuery}'; skipping and continuing", subQuery);
@@ -194,8 +200,9 @@ public sealed class DeepResearchRetriever : IRetriever
                    ?? new SufficiencyResponse(true, []);
         }
         catch (OperationCanceledException) { throw; }
-        // A deliberate refusal is not a model failure: it fails the query instead of degrading it (#948).
-        catch (CallRefusedException) { throw; }
+        // A deliberate refusal is not a model failure: it fails the query instead of degrading it (#948),
+        // unless it allows degradation, as a spent per-operation call budget does (#1106).
+        catch (CallRefusedException refusal) when (!refusal.AllowsDegradation) { throw; }
         catch (JsonException ex)
         {
             // Fail-open on purpose: deep research is an enhancement over the inner retriever's

@@ -358,4 +358,23 @@ public class PropositionChunkingStrategyTests
 
         Assert.Same(refusal, ex);
     }
+
+    [Fact]
+    public async Task ChunkAsync_SpentCallBudget_FallsBackToPassageChunk()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        const string text = "Some passage text.";
+        var chat = Substitute.For<IChatClient>();
+        chat.GetResponseAsync(Arg.Any<IEnumerable<ChatMessage>>(), Arg.Any<ChatOptions?>(), Arg.Any<CancellationToken>())
+            .Returns<Task<ChatResponse>>(_ => Task.FromException<ChatResponse>(
+                new CallBudgetExhaustedException(LlmCallScopeKind.Document, CallBudgetLimit.Calls, 1, 1)));
+        var sut = MakeSut(chat);
+
+        var chunks = await sut.ChunkDocumentAsync(
+            ToAsync([Section(text)]), new ChunkingOptions(), ct).ToListAsync(ct);
+
+        Assert.Single(chunks);
+        Assert.Equal(text, chunks[0].Text);
+        Assert.Equal<MetadataValue>("passage", chunks[0].Metadata["chunk.kind"]);
+    }
 }

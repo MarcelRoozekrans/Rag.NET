@@ -307,4 +307,19 @@ public sealed record RetrievalOptions
     /// The embedding cache behavior passes through when this is set (no text key to cache under).
     /// </summary>
     internal ReadOnlyMemory<float>? EmbeddingOverride { get; init; }
+
+    /// <summary>
+    /// Chat calls this retrieval may make, replacing <c>CallBudgetOptions.MaxCallsPerQuery</c> for
+    /// this call (#1106). <see langword="null"/> keeps the registered cap; 0 makes no chat calls,
+    /// and every step that has a fallback uses it. Requires <c>UseCallBudgets</c>: without it
+    /// nothing enforces the cap, so the call fails validation. Ignored when the retrieval joins a
+    /// query scope that is already open, such as a deep-research sub-query.
+    /// </summary>
+    public int? MaxLlmCalls { get; init; }
+
+    /// <summary>
+    /// Input and output tokens this retrieval may spend, replacing
+    /// <c>CallBudgetOptions.MaxTokensPerQuery</c> for this call. Same rules as <see cref="MaxLlmCalls"/>.
+    /// </summary>
+    public int? MaxLlmTokens { get; init; }
 }

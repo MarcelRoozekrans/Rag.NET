@@ -40,8 +40,9 @@ public sealed partial class ResumeChunkingStrategy(
                 LlmJsonExtractor.Extract(response.Text ?? string.Empty, LlmJsonPayloadKind.Object));
         }
         catch (OperationCanceledException) { throw; }
-        // A deliberate refusal is not a model failure: it fails the document instead of degrading it (#938).
-        catch (CallRefusedException) { throw; }
+        // A deliberate refusal is not a model failure: it fails the document instead of degrading it (#938),
+        // unless it allows degradation, as a spent per-operation call budget does (#1106).
+        catch (CallRefusedException refusal) when (!refusal.AllowsDegradation) { throw; }
         catch (Exception ex)
         {
             LogResumeParseFailure(_logger, id.Value, ex);

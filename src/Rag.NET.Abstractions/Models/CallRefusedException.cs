@@ -30,6 +30,21 @@ namespace Rag.NET.Models;
 /// </remarks>
 public class CallRefusedException : InvalidOperationException
 {
+    /// <summary>
+    /// Whether a step with a fallback may degrade past this refusal instead of failing the
+    /// operation. <see langword="false"/> by default: a refusal is a decision, and degrading past
+    /// it would do what the decision was meant to prevent (#938, #948).
+    /// </summary>
+    /// <remarks>
+    /// <see cref="CallBudgetExhaustedException"/> returns <see langword="true"/>: a spent
+    /// per-operation call budget asks the operation to finish with fewer model calls, not to fail
+    /// (#1106). A call site that degrades on a model failure rethrows a refusal only when this is
+    /// <see langword="false"/>; a call site that translates failures into a
+    /// <see cref="ModelCallException"/> rethrows every refusal untouched, because no model was
+    /// called.
+    /// </remarks>
+    public virtual bool AllowsDegradation => false;
+
     /// <summary>Creates a refusal with a generic message. Prefer one that says what was refused.</summary>
     public CallRefusedException()
         : base("The call was refused deliberately; no model was called.")

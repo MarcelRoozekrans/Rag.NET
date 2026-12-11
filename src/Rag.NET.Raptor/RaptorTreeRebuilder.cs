@@ -88,6 +88,8 @@ public sealed partial class RaptorTreeRebuilder
     /// </returns>
     public async Task<int> RebuildAsync(CancellationToken cancellationToken = default)
     {
+        // An uncapped call scope, or the caller's, so UseCallBudgets with Strict lets this through (#1106).
+        using var budget = LlmCallScope.BeginUncapped();
         var ctx = new IngestionContext
         {
             Stream = Stream.Null,

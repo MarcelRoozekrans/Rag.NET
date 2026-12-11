@@ -201,4 +201,16 @@ public class SelfAssessmentConfidenceScorerTests
 
         Assert.Same(refusal, ex);
     }
+
+    [Fact]
+    public async Task ScoreAsync_SpentCallBudget_FailsOpenToFullConfidence()
+    {
+        _chatClient.GetResponseAsync(
+            Arg.Any<IList<ChatMessage>>(), Arg.Any<ChatOptions?>(), Arg.Any<CancellationToken>())
+            .Returns<ChatResponse>(_ => throw new CallBudgetExhaustedException(LlmCallScopeKind.Query, CallBudgetLimit.Calls, 1, 1));
+
+        var score = await _sut.ScoreAsync("s", "p", [MakeSource("ctx")], TestContext.Current.CancellationToken);
+
+        Assert.Equal(1.0, score, precision: 10);
+    }
 }

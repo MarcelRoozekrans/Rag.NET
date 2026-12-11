@@ -41,6 +41,9 @@ public sealed class PipelineIngestor : IIngestor
     [Inject] public IEnumerable<IDocumentDeletionHook> DeletionHooks { get; set; } = [];
     [Inject(Required = false)] public ILogger<PipelineIngestor>? Logger { get; set; }
 
+    /// <summary>Registered by <c>UseCallBudgets</c>; a per-call cap without it fails validation (#1106).</summary>
+    [Inject(Required = false)] public CallBudgetOptions? CallBudgets { get; set; }
+
     /// <summary>
     /// Orders an ingest and a delete of one document, and two ingests of it (#1129), and against a
     /// re-index of it (#1132), which shares the table.
@@ -81,6 +84,9 @@ public sealed class PipelineIngestor : IIngestor
             Progress = progress,
         };
 
+        // Always a fresh scope: each document starts with its own budget, and an ingest run from
+        // inside a query does not spend the query's (#1106).
+        using var budget = LlmCallScope.BeginDocument(options?.MaxLlmCalls, options?.MaxLlmTokens);
         using var activity = RagTelemetry.ActivitySource.StartActivity("ragnet.ingest");
         activity?.SetTag("document.id", metadata.DocumentId.Value);
         activity?.SetTag("content.type", metadata.ContentType);
@@ -125,6 +131,7 @@ public sealed class PipelineIngestor : IIngestor
         }
         finally
         {
+            CallBudgetTelemetry.Tag(activity);
             sw.Stop();
             RagTelemetry.IngestDuration.Record(sw.Elapsed.TotalMilliseconds);
         }
@@ -179,6 +186,10 @@ public sealed class PipelineIngestor : IIngestor
             if (!optionsValidation.IsValid)
                 return Result<IngestionResult, RagError>.Failure(
                     new RagError.ValidationFailed(MapFailures(optionsValidation.Failures)));
+
+            var budgetFailures = CallBudgetTelemetry.Validate(options.MaxLlmCalls, options.MaxLlmTokens, CallBudgets);
+            if (budgetFailures.Count > 0)
+                return Result<IngestionResult, RagError>.Failure(new RagError.ValidationFailed(budgetFailures));
         }
 
         if (!document.CanRead)

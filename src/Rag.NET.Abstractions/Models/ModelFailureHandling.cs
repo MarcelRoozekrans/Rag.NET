@@ -7,10 +7,14 @@ namespace Rag.NET.Models;
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>Only a <see cref="ModelCallException"/> is handled.</b> The caller's cancellation and a
-/// <see cref="CallRefusedException"/> always propagate: a refusal is a decision, such as a spent
-/// cost budget, and degrading past it would ingest the document in a form the decision was meant
-/// to prevent. Any other exception is a defect in the step itself and propagates too.
+/// <b>Only a <see cref="ModelCallException"/> is handled, and a refusal that allows
+/// degradation.</b> The caller's cancellation and a <see cref="CallRefusedException"/> propagate: a
+/// refusal is a decision, such as a spent cost budget, and degrading past it would ingest the
+/// document in a form the decision was meant to prevent. The exception is a refusal whose
+/// <see cref="CallRefusedException.AllowsDegradation"/> is <see langword="true"/>, such as a spent
+/// per-document call budget, which asks for fewer calls rather than none (#1106); <see cref="Skip"/>
+/// handles it as a model failure. Any other exception is a defect in the step itself and
+/// propagates too.
 /// </para>
 /// <para>
 /// <b>The default is <see cref="Throw"/> everywhere.</b> A skipped step leaves the document stored

@@ -240,4 +240,28 @@ public class SparseEmbeddingBehaviorTests
 
         Assert.Same(refusal, ex);
     }
+
+    /// <summary>A spent call budget degrades like a failed encoder: the document goes on without sparse vectors.</summary>
+    [Fact]
+    public async Task HandleAsync_SpentCallBudget_SkipsSparseAndCallsNext()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var store = Substitute.For<IVectorStore, ISparseSearchable>();
+        var generator = new FakeSparseGenerator(
+            _ => throw new CallBudgetExhaustedException(LlmCallScopeKind.Document, CallBudgetLimit.Calls, 1, 1));
+        var sut = new SparseEmbeddingBehavior { VectorStore = store, SparseGenerator = generator };
+        var ctx = MakeContext();
+
+        var nextCalled = false;
+        ValueTask<IngestionResult> TrackingNext(IngestionContext c, CancellationToken token)
+        {
+            nextCalled = true;
+            return Next(c, token);
+        }
+
+        await sut.HandleAsync(ctx, ct, TrackingNext);
+
+        Assert.True(nextCalled);
+        Assert.Null(ctx.SparseVectors);
+    }
 }
