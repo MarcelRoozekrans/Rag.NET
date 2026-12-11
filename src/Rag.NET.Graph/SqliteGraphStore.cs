@@ -979,6 +979,43 @@ public sealed class SqliteGraphStore : IGraphStore
 
     /// <inheritdoc/>
     /// <remarks>
+    /// Reads <c>entity_contributions</c>, so a document whose entities were merged into rows another
+    /// document wrote last still lists them. A contribution stored before its type was kept, on a
+    /// file from before that column, reports the entity row's type only when the row names its
+    /// document as its source, since the row's type is that writer's; any other reports none.
+    /// </remarks>
+    public Task<IReadOnlyList<GraphContribution>> GetDocumentContributionsAsync(
+        string documentId, CancellationToken ct = default)
+    {
+        lock (_gate)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(documentId);
+            ct.ThrowIfCancellationRequested();
+
+            using var cmd = _connection.CreateCommand();
+            cmd.CommandText = """
+                SELECT COALESCE(e.display_name, c.entity_name),
+                    CASE WHEN c.type IS NOT NULL THEN c.type
+                        WHEN e.source_document_id = c.document_id THEN e.type END
+                FROM entity_contributions c
+                LEFT JOIN entities e ON e.name = c.entity_name
+                WHERE c.document_id = $document
+                """;
+            cmd.Parameters.Add(new SqliteParameter("$document", documentId));
+
+            var found = new List<GraphContribution>();
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+            {
+                found.Add(new GraphContribution(reader.GetString(0), reader.IsDBNull(1) ? null : reader.GetString(1)));
+            }
+
+            return Task.FromResult<IReadOnlyList<GraphContribution>>(found);
+        }
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
     /// Removes the document's contributions and relationships in one transaction. Each entity it
     /// contributed to is derived again from the contributions left, and goes, with its community
     /// memberships, when none are left.

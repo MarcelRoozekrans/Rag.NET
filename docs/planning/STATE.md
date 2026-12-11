@@ -1,10 +1,21 @@
 **Last updated:** 2026-12-11. **Next:** a new item; release PR #1244, 3.9.1, waits for the
-operator. **3.9.0 released** on 2026-12-10: release PR #1236 merged as `1241d983`, and
+operator and now lists #1250, #1247 and #1242 under Bug Fixes. **3.9.0 released** on 2026-12-10: release PR #1236 merged as `1241d983`, and
 `publish-nuget` pushed all 74 packages. Open: #1207, remove the simulator's store-certificate
-override once dotnet/aspnetcore#70027 ships, blocked upstream. #1197, the GraphRAG re-index cannot
-detect lost graph chunks of a document whose entities were all merged into another document's; it
-needs a per-document contribution query on `IGraphStore`, a design decision. The other feature
-requests are #1104 to #1108; #1106, #1107 and #1108 reuse #1103's `ModelFailureHandling`.
+override once dotnet/aspnetcore#70027 ships, blocked upstream. The feature requests are #1104 to
+#1108; #1106, #1107 and #1108 reuse #1103's `ModelFailureHandling`.
+
+**#1197 merged** as #1250, `c0cbf3d6`, on 2026-12-11, a `fix`; #1197 is closed. The operator chose
+on 2026-12-11 a per-document query: `IGraphStore.GetDocumentContributionsAsync` returns a
+`GraphContribution(EntityName, Type)` per entity a document contributed. Its default matches
+`SourceDocumentId`, the old behaviour; `SqliteGraphStore` reads `entity_contributions`.
+`GraphChunkReembedder` asks it only for a document with no graph chunks and fails it when any
+contribution has a known type other than `mind_map_node`. CodeRabbit round 1: on a file from
+before contributions kept their type, an untyped contribution takes the entity row's type only
+when the row names its document as source, and reports none otherwise, so an earlier mind-map
+contributor is not failed. Round 2: a store that keeps the default lookup, which reads the full
+graph, is read once per run with the result cached per `ReindexEmbedding`; the re-embedder tells
+the two apart through the interface map, and a store that implements the member, as SQLite does,
+is still asked per document.
 
 **#1243 merged** as #1247, `c86c788d`, on 2026-12-11, a `fix`; #1243 is closed. The operator chose
 on 2026-12-11 a lock plus a stamp check, document-only for cross-process, and a superseded rebuild
