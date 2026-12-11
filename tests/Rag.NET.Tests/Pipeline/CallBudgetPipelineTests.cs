@@ -218,7 +218,7 @@ public sealed class CallBudgetPipelineTests
     {
         var chat = new CountingChatClient("the answer");
         await using var sp = BuildQueryPipeline(chat, rag => rag.UseCallBudgets(b => b.Strict = true));
-        var engine = sp.GetRequiredService<IAnswerEngine>();
+        var engine = new Rag.NET.AnswerGeneration.ChatAnswerEngine(sp.GetRequiredService<IChatClient>());
         var sources = new List<SearchResult>
         {
             new() { Chunk = new TextChunk { Text = "context", DocumentId = new DocumentId("d"), ChunkIndex = 0 }, Score = 0.9 },
