@@ -1,15 +1,23 @@
-**Last updated:** 2026-12-11. **Next:** #1243 on branch `fix/1243-rebuild-ingest-lock`, picked on
-2026-12-11 with the operator's go: brainstorm the locking design first, starting from the issue's
-proposal of `DocumentLocks.Shared` on `RaptorCorpusDocumentId.Value` in `RaptorTreeRebuilder` and
-around `next` in `RaptorIngestionBehavior` when a corpus build was claimed, which serialises only
-within one process. #1245, the record of #1242, merged as `68b576d5`. Release PR #1244, 3.9.1,
-waits for the operator. **3.9.0 released** on 2026-12-10: release PR #1236 merged as `1241d983`, and
-`publish-nuget` pushed all 74 packages. Open: #1243, a corpus tree rebuild races an ingest-time
-build, so their tree writes can interleave; serialising them needs a locking design. Open: #1207, remove the simulator's store-certificate override once dotnet/aspnetcore#70027 ships,
-blocked upstream. #1197, the GraphRAG re-index cannot detect lost graph chunks of a document whose
-entities were all merged into another document's; it needs a per-document contribution query on
-`IGraphStore`, a design decision. The other feature requests are #1104 to #1108; #1106, #1107 and
-#1108 reuse #1103's `ModelFailureHandling`.
+**Last updated:** 2026-12-11. **Next:** a new item; release PR #1244, 3.9.1, waits for the
+operator. **3.9.0 released** on 2026-12-10: release PR #1236 merged as `1241d983`, and
+`publish-nuget` pushed all 74 packages. Open: #1207, remove the simulator's store-certificate
+override once dotnet/aspnetcore#70027 ships, blocked upstream. #1197, the GraphRAG re-index cannot
+detect lost graph chunks of a document whose entities were all merged into another document's; it
+needs a per-document contribution query on `IGraphStore`, a design decision. The other feature
+requests are #1104 to #1108; #1106, #1107 and #1108 reuse #1103's `ModelFailureHandling`.
+
+**#1243 merged** as #1247, `c86c788d`, on 2026-12-11, a `fix`; #1243 is closed. The operator chose
+on 2026-12-11 a lock plus a stamp check, document-only for cross-process, and a superseded rebuild
+returning 0. `RaptorTreeRebuilder` holds `DocumentLocks.Shared` on `RaptorCorpusDocumentId.Value`
+across its dense, BM25 and sparse writes and its commit; an ingest that claimed a corpus build
+holds it around `next`. Lock order is document, then corpus. Under the lock a build whose stamp is
+below the last stored tree's drops its tree: the ingest strips the corpus chunks and purge id, and
+`RebuildAsync` writes nothing and returns 0, so its return is now summaries stored. CodeRabbit
+round 1: stamps and leaf reads now share a snapshot gate so stamp order is read order; only a build
+that stored a tree supersedes, tracked apart from the baseline stamp; and under corpus scope an
+ingest under `raptor://corpus-tree` throws `ArgumentException`, since it would wait on its own lock.
+Tests that pause one build while another runs hold it at its summary call, as reads sit under the
+gate. Ordering across processes stays out of scope, as for every document.
 
 **#1229 merged** as #1242, `91a68b0c`, on 2026-12-11, a `fix`; #1229 is closed, and release PR
 #1244 lists it under 3.9.1. `RaptorTreeRebuilder` gains a
