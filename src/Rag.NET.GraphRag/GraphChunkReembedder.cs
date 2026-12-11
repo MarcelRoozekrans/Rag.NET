@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -63,6 +64,15 @@ public sealed partial class GraphChunkReembedder : IReindexParticipant
     private readonly ILogger _logger;
     private readonly IVectorStore? _documentStore;
 
+    /// <summary>Whether the graph store answers the contribution lookup itself, rather than by the default.</summary>
+    private readonly bool _ownContributionLookup;
+
+    /// <summary>
+    /// The documents with an extracted entity, read once per run from the full graph, for a store
+    /// whose contribution lookup is the default full-graph read.
+    /// </summary>
+    private readonly ConditionalWeakTable<ReindexEmbedding, Task<HashSet<string>>> _extracted = new();
+
     /// <summary>Creates the re-embedder; <c>UseGraphRag</c> registers one.</summary>
     /// <param name="chunkStore">The graph's chunk store.</param>
     /// <param name="graphStore">The graph store, for the documents it names and the published report generation.</param>
@@ -93,6 +103,7 @@ public sealed partial class GraphChunkReembedder : IReindexParticipant
         _versioning = versioning;
         _logger = logger ?? (ILogger)NullLogger.Instance;
         _documentStore = documentStore;
+        _ownContributionLookup = OverridesContributionLookup(graphStore);
     }
 
     /// <summary>Whether the graph chunk store is the document store.</summary>
@@ -114,7 +125,7 @@ public sealed partial class GraphChunkReembedder : IReindexParticipant
         var chunks = await ReadAsync(Lookup(), documentId, cancellationToken).ConfigureAwait(false);
         if (chunks.Count == 0)
         {
-            if (await ExtractedEntitiesAsync(documentId, cancellationToken).ConfigureAwait(false))
+            if (await ExtractedEntitiesAsync(documentId, embedding, cancellationToken).ConfigureAwait(false))
             {
                 throw new InvalidOperationException(
                     $"GraphRAG's chunk store holds no entity or relationship chunks for document '{documentId}', "
@@ -426,14 +437,61 @@ public sealed partial class GraphChunkReembedder : IReindexParticipant
     /// Whether the graph records an entity extracted from the document, which then has entity chunks.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// Asks the graph store per document (#1197): a merged entity takes its type and source document
     /// from its last write, so the full graph loses every earlier contributor. A contribution counts
     /// when its type is known and is not a mind-map node's, as mind maps write no graph chunks.
+    /// </para>
+    /// <para>
+    /// A store that keeps the default lookup would answer each document with a full graph read, and
+    /// a run meets every mind-map-only document here. For such a store the run reads the graph once
+    /// and answers every document from it, as the default would.
+    /// </para>
     /// </remarks>
-    private async Task<bool> ExtractedEntitiesAsync(string documentId, CancellationToken ct)
+    private async Task<bool> ExtractedEntitiesAsync(string documentId, ReindexEmbedding embedding, CancellationToken ct)
     {
+        if (!_ownContributionLookup)
+        {
+            var extracted = await _extracted.GetValue(embedding, _ => ReadExtractedAsync(ct)).ConfigureAwait(false);
+            return extracted.Contains(documentId);
+        }
+
         var contributions = await _graphStore.GetDocumentContributionsAsync(documentId, ct).ConfigureAwait(false);
-        return contributions.Any(c => c.Type is not null && !string.Equals(c.Type, MindMapNodeType, StringComparison.Ordinal));
+        return contributions.Any(c => IsExtracted(c.Type));
+    }
+
+    /// <summary>Reads the documents the default contribution lookup reports an extracted entity for.</summary>
+    private async Task<HashSet<string>> ReadExtractedAsync(CancellationToken ct)
+    {
+        var graph = await _graphStore.GetFullGraphAsync(ct).ConfigureAwait(false);
+        var extracted = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var entity in graph.Entities)
+        {
+            if (!string.IsNullOrEmpty(entity.SourceDocumentId) && IsExtracted(entity.Type))
+            {
+                extracted.Add(entity.SourceDocumentId);
+            }
+        }
+
+        return extracted;
+    }
+
+    private static bool IsExtracted(string? type) =>
+        type is not null && !string.Equals(type, MindMapNodeType, StringComparison.Ordinal);
+
+    /// <summary>Whether the store's type implements the contribution lookup, rather than inheriting the default.</summary>
+    private static bool OverridesContributionLookup(IGraphStore store)
+    {
+        var map = store.GetType().GetInterfaceMap(typeof(IGraphStore));
+        for (var i = 0; i < map.InterfaceMethods.Length; i++)
+        {
+            if (string.Equals(map.InterfaceMethods[i].Name, nameof(IGraphStore.GetDocumentContributionsAsync), StringComparison.Ordinal))
+            {
+                return map.TargetMethods[i].DeclaringType != typeof(IGraphStore);
+            }
+        }
+
+        return true;
     }
 
     /// <summary>Reads which documents the graph names: every one an entity or relationship records.</summary>

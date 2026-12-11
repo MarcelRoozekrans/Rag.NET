@@ -691,6 +691,71 @@ public sealed class GraphReindexTests
         Assert.Contains("Re-ingest", ex.Message, StringComparison.Ordinal);
     }
 
+    /// <remarks>
+    /// A store that keeps the default contribution lookup answers it with a full graph read. A run
+    /// meets many documents without graph chunks, every mind-map-only one among them, so it reads
+    /// the graph once and answers each from that read, as the default would.
+    /// </remarks>
+    [Fact]
+    public async Task OnAStoreWithTheDefaultContributionLookup_ARunReadsTheGraphOnce()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var chunks = new InMemoryVectorStore();
+        var graph = new DefaultContributionsGraphStore(MergedGraph());
+        var sut = new GraphChunkReembedder(
+            new GraphChunkStore(chunks), graph, new SwitchableEmbedder { Model = "b" }, embeddingPurpose: null, versioning: null);
+        var embedding = new ReindexEmbedding(new SwitchableEmbedder { Model = "b" }, ModelB, purposes: null, batchSize: 100);
+
+        Assert.Null(await sut.PrepareDocumentAsync("mapped", embedding, ct));
+        Assert.Null(await sut.PrepareDocumentAsync("maponly", embedding, ct));
+        Assert.Null(await sut.PrepareDocumentAsync("unknown", embedding, ct));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => sut.PrepareDocumentAsync("extracted", embedding, ct));
+
+        Assert.Equal(1, graph.FullGraphLoads);
+
+        var next = new ReindexEmbedding(new SwitchableEmbedder { Model = "b" }, ModelB, purposes: null, batchSize: 100);
+        Assert.Null(await sut.PrepareDocumentAsync("mapped", next, ct));
+        Assert.Equal(2, graph.FullGraphLoads);
+    }
+
+    /// <summary>Forwards only the required members, so every default on the interface runs; counts full reads.</summary>
+    private sealed class DefaultContributionsGraphStore(IGraphStore inner) : IGraphStore
+    {
+        public int FullGraphLoads { get; private set; }
+
+        public Task<GraphSnapshot> GetFullGraphAsync(CancellationToken ct = default)
+        {
+            FullGraphLoads++;
+            return inner.GetFullGraphAsync(ct);
+        }
+
+        public Task AddEntitiesAsync(IReadOnlyList<GraphEntity> entities, CancellationToken ct = default) =>
+            inner.AddEntitiesAsync(entities, ct);
+
+        public Task SetPageRankScoresAsync(IReadOnlyDictionary<string, double> scores, CancellationToken ct = default) =>
+            inner.SetPageRankScoresAsync(scores, ct);
+
+        public Task AddRelationshipsAsync(IReadOnlyList<GraphRelationship> relationships, CancellationToken ct = default) =>
+            inner.AddRelationshipsAsync(relationships, ct);
+
+        public Task<IReadOnlyList<GraphEntity>> GetNeighborsAsync(string entityName, int depth, CancellationToken ct = default) =>
+            inner.GetNeighborsAsync(entityName, depth, ct);
+
+        public Task<IReadOnlyList<GraphRelationship>> GetRelationshipsAsync(string entityName, CancellationToken ct = default) =>
+            inner.GetRelationshipsAsync(entityName, ct);
+
+        public Task SetCommunitiesAsync(IReadOnlyList<Community> communities, CancellationToken ct = default) =>
+            inner.SetCommunitiesAsync(communities, ct);
+
+        public Task<IReadOnlyList<Community>> GetCommunitiesForEntityAsync(string entityName, CancellationToken ct = default) =>
+            inner.GetCommunitiesForEntityAsync(entityName, ct);
+
+        public Task DeleteByDocumentIdAsync(string documentId, CancellationToken ct = default) =>
+            inner.DeleteByDocumentIdAsync(documentId, ct);
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
     [Fact]
     public async Task ReembedAll_ReachesAnExtractedDocumentBehindAMindMapWrite()
     {
