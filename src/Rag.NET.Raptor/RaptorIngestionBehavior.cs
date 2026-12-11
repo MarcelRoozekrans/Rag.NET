@@ -35,13 +35,18 @@ public sealed partial class RaptorIngestionBehavior(
     private const int BicMaxK = 10;
 
     private readonly Lock _buildGate = new();
+
+    /// <summary>The leaf count of the last tree that was stored; -1 before any.</summary>
     private int _leavesAtLastBuild = -1;
 
     /// <summary>
-    /// Moves on every change to <see cref="_leavesAtLastBuild"/>, a claim or a rebuild's commit, so
-    /// a claim handed back after a later change cannot undo it.
+    /// Builds claimed and not yet stored or handed back, by claim id, each with the leaf count it
+    /// claimed at. The threshold reads the highest of these and the stored baseline, so a concurrent
+    /// ingest does not start a second build, while a claim handed back only leaves this set and
+    /// never rewrites the stored baseline.
     /// </summary>
-    private long _baselineGeneration;
+    private readonly Dictionary<long, int> _pendingClaims = [];
+    private long _lastClaimId;
     private readonly EmbeddingPurposeOptions? _embeddingPurpose;
     private readonly IChunkSanitiser[] _sanitisers = [];
     private readonly ILogger _logger = NullLogger.Instance;
@@ -148,10 +153,12 @@ public sealed partial class RaptorIngestionBehavior(
     /// every ingest is available by configuration rather than only by forking.
     /// </remarks>
     /// <para>
-    /// A true result claims the build: the baseline moves to <paramref name="leafCount"/> at once,
-    /// so a concurrent ingest does not start a second build of the same corpus. A build that then
-    /// fails or is skipped hands the claim back with <see cref="ReleaseBuildClaim"/>, so the next
-    /// ingest tries again instead of waiting for the corpus to grow past the threshold (#1103).
+    /// A true result claims the build: the claim counts toward the threshold at once, so a
+    /// concurrent ingest does not start a second build of the same corpus. A build that then fails
+    /// or is skipped hands the claim back with <see cref="ReleaseBuildClaim"/>, so the next ingest
+    /// measures from the last stored tree instead of waiting for the corpus to grow past the
+    /// threshold (#1103). An ingest that stores its tree keeps the claim with
+    /// <see cref="KeepBuildClaim"/>.
     /// </para>
     /// <param name="leafCount">Leaves currently in the leaf store.</param>
     /// <param name="claim">The claim, for <see cref="ReleaseBuildClaim"/>.</param>
@@ -161,35 +168,46 @@ public sealed partial class RaptorIngestionBehavior(
         lock (_buildGate)
         {
             claim = default;
-            if (_leavesAtLastBuild >= 0
+            var baseline = _leavesAtLastBuild;
+            foreach (var pending in _pendingClaims.Values)
+                baseline = System.Math.Max(baseline, pending);
+
+            if (baseline >= 0
                 && options.CorpusGrowthThreshold > 0
-                && leafCount < _leavesAtLastBuild * (1 + options.CorpusGrowthThreshold))
+                && leafCount < baseline * (1 + options.CorpusGrowthThreshold))
             {
                 return false;
             }
 
-            claim = new BuildClaim(++_baselineGeneration, _leavesAtLastBuild);
-            _leavesAtLastBuild = leafCount;
+            claim = new BuildClaim(++_lastClaimId, leafCount);
+            _pendingClaims.Add(claim.Id, leafCount);
             return true;
         }
     }
 
     /// <summary>Hands back a claim from <see cref="TryClaimBuild"/> whose build did not complete.</summary>
     /// <remarks>
-    /// Only when the baseline is still this claim's: a later claim, or a rebuild that committed
-    /// meanwhile through <see cref="CommitCorpusTreeBuild"/>, owns it. Compared by generation, not
-    /// by leaf count, because a rebuild can commit the same count this claim moved it to.
+    /// The claim only leaves the pending set; the stored baseline stays. So claims handed back in
+    /// any order leave the baseline of the last stored tree, and a rebuild that stored a tree
+    /// meanwhile keeps its baseline.
     /// </remarks>
     /// <param name="claim">The claim to hand back.</param>
     private void ReleaseBuildClaim(in BuildClaim claim)
     {
         lock (_buildGate)
         {
-            if (_baselineGeneration == claim.Generation)
-            {
-                _leavesAtLastBuild = claim.PreviousBaseline;
-                _baselineGeneration++;
-            }
+            _pendingClaims.Remove(claim.Id);
+        }
+    }
+
+    /// <summary>Keeps a claim whose tree was stored: its leaf count becomes the stored baseline.</summary>
+    /// <param name="claim">The claim whose ingest completed.</param>
+    private void KeepBuildClaim(in BuildClaim claim)
+    {
+        lock (_buildGate)
+        {
+            if (_pendingClaims.Remove(claim.Id))
+                _leavesAtLastBuild = claim.LeafCount;
         }
     }
 
@@ -239,7 +257,6 @@ public sealed partial class RaptorIngestionBehavior(
         lock (_buildGate)
         {
             _leavesAtLastBuild = leafCount;
-            _baselineGeneration++;
         }
     }
 
@@ -427,6 +444,9 @@ public sealed partial class RaptorIngestionBehavior(
         {
             var result = await next(ctx, ct).ConfigureAwait(false);
             stored = true;
+            if (claim is { } kept)
+                KeepBuildClaim(kept);
+
             return result;
         }
         finally
@@ -821,10 +841,10 @@ public sealed partial class RaptorIngestionBehavior(
     private readonly record struct ClusterGroup(int ClusterId, List<EmbeddedChunk> Chunks);
 
     /// <summary>A build claim from <see cref="TryClaimBuild"/>.</summary>
-    /// <param name="Generation">The baseline generation the claim moved it to.</param>
-    /// <param name="PreviousBaseline">The baseline before the claim, restored when it is handed back.</param>
+    /// <param name="Id">Identifies the claim among the pending ones.</param>
+    /// <param name="LeafCount">The leaf count the claim was made at.</param>
     [StructLayout(LayoutKind.Auto)]
-    private readonly record struct BuildClaim(long Generation, int PreviousBaseline);
+    private readonly record struct BuildClaim(long Id, int LeafCount);
 
     /// <summary>What <see cref="BuildCorpusTreeNowAsync"/> built.</summary>
     /// <param name="Count">How many summaries it appended.</param>

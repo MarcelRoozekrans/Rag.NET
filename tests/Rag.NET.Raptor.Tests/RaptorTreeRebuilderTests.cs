@@ -455,6 +455,53 @@ public class RaptorTreeRebuilderTests
     }
 
     /// <remarks>
+    /// Two ingests claim builds, A at 30 leaves and then B at 45, and both fail, B first. Neither
+    /// stored a tree, so the baseline goes back to the 20 of the last stored tree: once B's leaves
+    /// are removed, an ingest at 31 leaves builds. A baseline left at A's 30 would wait for 45.
+    /// </remarks>
+    [Fact]
+    public async Task Ingest_RestoresTheStoredBaseline_WhenNestedClaimsFailInReverseOrder()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var leafStore = new SqliteRaptorLeafStore(":memory:");
+        _helpers.SetupChatClient("a summary");
+        _helpers.SetupEmbedder(dims: 8);
+        await leafStore.InitializeAsync(ct);
+        await leafStore.AddLeavesAsync(TwentyLeaves(), ct);
+        var behavior = new RaptorIngestionBehavior(
+            _helpers.ChatClient, _helpers.Embedder,
+            new RaptorOptions { TreeScope = RaptorTreeScope.Corpus, CorpusGrowthThreshold = 0.50 }, leafStore);
+        await new RaptorTreeRebuilder(behavior, Substitute.For<IVectorStore>(), new InMemoryBm25Index()).RebuildAsync(ct);
+
+        var aWaiting = new TaskCompletionSource();
+        var releaseA = new TaskCompletionSource();
+        var a = behavior.HandleAsync(
+            _helpers.CreateContext(chunkCount: 10, documentId: "doc-a"),
+            CancellationToken.None,
+            async (_, _) =>
+            {
+                aWaiting.SetResult();
+                await releaseA.Task;
+                throw new IOException("A's storage failed");
+            }).AsTask();
+        await aWaiting.Task;
+
+        await Assert.ThrowsAsync<IOException>(async () => await behavior.HandleAsync(
+            _helpers.CreateContext(chunkCount: 15, documentId: "doc-b"),
+            CancellationToken.None,
+            static (_, _) => throw new IOException("B's storage failed")));
+        releaseA.SetResult();
+        await Assert.ThrowsAsync<IOException>(() => a);
+
+        await leafStore.RemoveDocumentAsync("doc-b", ct);
+        var callsBefore = _helpers.ChatClient.ReceivedCalls().Count();
+        var next = _helpers.CreateContext(chunkCount: 1, documentId: "doc-late");
+        await behavior.HandleAsync(next, CancellationToken.None, static (_, _) => ValueTask.FromResult(new IngestionResult { DocumentId = new DocumentId("doc-late"), ChunksStored = 0 }));
+
+        Assert.True(_helpers.ChatClient.ReceivedCalls().Count() > callsBefore);
+    }
+
+    /// <remarks>
     /// The sparse generator is not called for a store that cannot hold sparse vectors, as
     /// <c>SparseEmbeddingBehavior</c> skips it there.
     /// </remarks>

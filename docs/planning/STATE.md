@@ -17,8 +17,9 @@ only and nothing sparse-searches it, so graph chunks stay dense-only, documented
 sparse write, and the rebuild moves the growth baseline only after its dense write, through
 `CommitCorpusTreeBuild`. Its race with an ingest-time corpus build predates the PR and needs a
 locking design, filed as #1243. Round 2: a build claim handed back after a rebuild committed
-could undo the commit, as both moved the baseline to the same leaf count, so claims now carry a
-baseline generation that every claim, commit and release moves.
+could undo the commit, as both moved the baseline to the same leaf count. Round 3: a generation
+token broke nested failures, so the baseline is now only the last stored tree's leaf count, and
+pending claims sit in a set that the threshold reads and a failed claim leaves.
 
 **#1230, Pinecone half, merged** as #1239, `9ffbd49a`, on 2026-12-10, a `feat`; #1230 is closed.
 `ISparseSearchable` gains `DenseWriteReplacesSparseVectors`, a default-false member;
