@@ -29,6 +29,12 @@ namespace Rag.NET.GraphRag;
 /// the distinction instead, so the graph's store is asked for by name and nothing else can receive
 /// it by accident.
 /// </para>
+/// <para>
+/// <b>Dense-only.</b> Local and global search query this store with dense vectors, and nothing runs
+/// sparse or hybrid search over it, so no writer stores sparse vectors here, even with an
+/// <see cref="ISparseEmbeddingGenerator"/> registered: they would cost a sparse model call per graph
+/// chunk with no reader (#1229).
+/// </para>
 /// </remarks>
 /// <param name="store">Where the graph's chunks are written and searched.</param>
 public sealed class GraphChunkStore(IVectorStore store)

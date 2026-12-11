@@ -1,12 +1,19 @@
-**Last updated:** 2026-12-10. **Next:** a new item. **3.9.0 released** on 2026-12-10: release PR
-#1236 merged as `1241d983` on the operator's request, and the v3.9.0 release run's `publish-nuget`
-pushed all 74 packages to nuget.org. It carries 3.8.0's never-published changes, #1222 and #1231,
-plus #1238 and #1239. Open from #1215: #1229, a rebuilt RAPTOR tree and graph chunks
-are never written to sparse search, filed on the operator's call on 2026-12-10. Open: #1207, remove the simulator's store-certificate override once
-dotnet/aspnetcore#70027 ships, blocked upstream. #1197, the GraphRAG re-index cannot detect lost
-graph chunks of a document whose entities were all merged into another document's; it needs a
-per-document contribution query on `IGraphStore`, a design decision. The other feature requests are
-#1104 to #1108; #1106, #1107 and #1108 reuse #1103's `ModelFailureHandling`.
+**Last updated:** 2026-12-11. **Next:** merge the #1229 PR, then a new item. **3.9.0 released** on
+2026-12-10: release PR #1236 merged as `1241d983`, and `publish-nuget` pushed all 74 packages.
+Open: #1207, remove the simulator's store-certificate override once dotnet/aspnetcore#70027 ships,
+blocked upstream. #1197, the GraphRAG re-index cannot detect lost graph chunks of a document whose
+entities were all merged into another document's; it needs a per-document contribution query on
+`IGraphStore`, a design decision. The other feature requests are #1104 to #1108; #1106, #1107 and
+#1108 reuse #1103's `ModelFailureHandling`.
+
+**#1229 in review**, branch `fix/1229-sparse-rebuild`, a `fix`. `RaptorTreeRebuilder` gains a
+public constructor overload taking `ISparseEmbeddingGenerator?` and `ILogger<RaptorTreeRebuilder>?`;
+the old one stays. `UseRaptor` passes the registered generator. A rebuild generates the summaries'
+sparse vectors before any write, so a `CallRefusedException` leaves the standing tree; it writes
+them after the dense write, and a failed sparse call or write is logged with the dense tree kept.
+The operator chose on 2026-12-11 to drop the graph half: GraphRAG searches its chunk store dense
+only and nothing sparse-searches it, so graph chunks stay dense-only, documented on
+`GraphChunkStore` and in the GraphRAG guide.
 
 **#1230, Pinecone half, merged** as #1239, `9ffbd49a`, on 2026-12-10, a `feat`; #1230 is closed.
 `ISparseSearchable` gains `DenseWriteReplacesSparseVectors`, a default-false member;

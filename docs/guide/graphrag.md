@@ -217,6 +217,12 @@ reads community reports from it — each asks the store that holds what it needs
 the old arrangement: global search no longer makes a second pass through your whole retrieval
 pipeline to find reports.
 
+**Graph chunks are stored dense-only.** Local and global search query the graph chunk store with
+dense vectors, and nothing runs sparse or hybrid search over it, so neither the ingest path nor a
+re-embed writes sparse vectors for entity, relationship or report chunks, even with an
+`ISparseEmbeddingGenerator` registered. Generating them would cost one sparse model call per graph
+chunk with nothing to read them (#1229).
+
 **Upgrading an existing index:** re-ingest. Nothing removes synthetic chunks already written into a
 document store; the routing applies to what is ingested from now on.
 

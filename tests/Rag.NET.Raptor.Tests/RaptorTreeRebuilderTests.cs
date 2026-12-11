@@ -1,7 +1,12 @@
+using Microsoft.Extensions.AI;
+using Microsoft.Extensions.DependencyInjection;
 using Rag.NET.Abstractions;
+using Rag.NET.DependencyInjection;
 using Rag.NET.Ingestion;
 using Rag.NET.Models;
+using Rag.NET.Models.Options;
 using Rag.NET.Search;
+using Rag.NET.Storage;
 using Rag.NET.Raptor.Store;
 using NSubstitute;
 using Xunit;
@@ -216,5 +221,170 @@ public class RaptorTreeRebuilderTests
 
         // ...and the rebuilt tree is lexically searchable, which it never was before.
         Assert.NotEmpty(bm25.Search("summary", topK: 10));
+    }
+    /// <summary>A sparse vector holding one term, which every summary of the rebuilt tree gets.</summary>
+    private static readonly SparseVector SummaryTerm = new() { Indices = new[] { 7 }, Values = new[] { 1f } };
+
+    /// <summary>A generator that returns <see cref="SummaryTerm"/> for every text.</summary>
+    private static FakeSparseGenerator SummaryTermGenerator() => new(_ => SummaryTerm);
+
+    /// <summary>A sparse generator that answers with <paramref name="generate"/> and counts its calls.</summary>
+    private sealed class FakeSparseGenerator(Func<string, SparseVector> generate) : ISparseEmbeddingGenerator
+    {
+        public int Calls { get; private set; }
+
+        public ValueTask<SparseVector> GenerateAsync(string text, CancellationToken cancellationToken = default)
+        {
+            Calls++;
+            return ValueTask.FromResult(generate(text));
+        }
+    }
+
+    private async Task<RaptorIngestionBehavior> CorpusBehaviorAsync(SqliteRaptorLeafStore leafStore, CancellationToken ct)
+    {
+        _helpers.SetupChatClient("a summary");
+        _helpers.SetupEmbedder(dims: 8);
+        await leafStore.InitializeAsync(ct);
+        await leafStore.AddLeavesAsync(TwentyLeaves(), ct);
+        return new RaptorIngestionBehavior(
+            _helpers.ChatClient, _helpers.Embedder, new RaptorOptions { TreeScope = RaptorTreeScope.Corpus }, leafStore);
+    }
+
+    /// <remarks>
+    /// <b>This is #1229.</b> The rebuild wrote dense vectors and BM25 postings but no sparse vectors,
+    /// and since #1215 it clears the previous tree's, so a rebuilt tree had no sparse presence at
+    /// all: sparse and hybrid search never found its summaries, while the ingest path's tree, which
+    /// passes <c>SparseEmbeddingBehavior</c>, was found.
+    /// </remarks>
+    [Fact]
+    public async Task Rebuild_WritesTheRebuiltTreesSparseVectors_WhenGivenASparseGenerator()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var leafStore = new SqliteRaptorLeafStore(":memory:");
+        var behavior = await CorpusBehaviorAsync(leafStore, ct);
+        using var vectorStore = new InMemoryVectorStore();
+        var rebuilder = new RaptorTreeRebuilder(
+            behavior, vectorStore, new InMemoryBm25Index(), SummaryTermGenerator(), logger: null);
+
+        var count = await rebuilder.RebuildAsync(ct);
+
+        Assert.True(count > 0);
+        var hits = await vectorStore.SearchSparseAsync(SummaryTerm, new SearchOptions { TopK = 100 }, ct);
+        Assert.Equal(count, hits.Count);
+        Assert.All(hits, hit => Assert.Equal(RaptorCorpusDocumentId.Value, hit.Chunk.DocumentId.Value));
+    }
+
+    /// <remarks>
+    /// Degraded, not broken, as on the ingest path: the dense tree is already written when the
+    /// sparse write fails, so the rebuild stands and BM25 is still refreshed.
+    /// </remarks>
+    [Fact]
+    public async Task Rebuild_KeepsTheDenseTree_WhenTheSparseWriteFails()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var leafStore = new SqliteRaptorLeafStore(":memory:");
+        var behavior = await CorpusBehaviorAsync(leafStore, ct);
+        var vectorStore = Substitute.For<IVectorStore, ISparseSearchable>();
+        ((ISparseSearchable)vectorStore)
+            .StoreSparseAsync(Arg.Any<IReadOnlyList<(EmbeddedChunk, SparseVector)>>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException(new IOException("sparse write failed")));
+        using var bm25 = new InMemoryBm25Index();
+        var rebuilder = new RaptorTreeRebuilder(behavior, vectorStore, bm25, SummaryTermGenerator(), logger: null);
+
+        var count = await rebuilder.RebuildAsync(ct);
+
+        Assert.True(count > 0);
+        await vectorStore.Received().StoreAsync(Arg.Any<IReadOnlyList<EmbeddedChunk>>(), Arg.Any<CancellationToken>());
+        Assert.NotEmpty(bm25.Search("summary", topK: 10));
+    }
+
+    /// <remarks>
+    /// A failed sparse model call is a degraded rebuild too: the dense tree is written and no
+    /// sparse vectors are, rather than the rebuild failing.
+    /// </remarks>
+    [Fact]
+    public async Task Rebuild_KeepsTheDenseTree_WhenSparseGenerationFails()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var leafStore = new SqliteRaptorLeafStore(":memory:");
+        var behavior = await CorpusBehaviorAsync(leafStore, ct);
+        var vectorStore = Substitute.For<IVectorStore, ISparseSearchable>();
+        var generator = new FakeSparseGenerator(_ => throw new IOException("model down"));
+        var rebuilder = new RaptorTreeRebuilder(behavior, vectorStore, new InMemoryBm25Index(), generator, logger: null);
+
+        var count = await rebuilder.RebuildAsync(ct);
+
+        Assert.True(count > 0);
+        await vectorStore.Received().StoreAsync(Arg.Any<IReadOnlyList<EmbeddedChunk>>(), Arg.Any<CancellationToken>());
+        await ((ISparseSearchable)vectorStore).DidNotReceive()
+            .StoreSparseAsync(Arg.Any<IReadOnlyList<(EmbeddedChunk, SparseVector)>>(), Arg.Any<CancellationToken>());
+    }
+
+    /// <remarks>
+    /// A deliberate refusal is not a model failure (#938). The sparse vectors are generated before
+    /// anything is written, so a refused rebuild leaves the standing tree untouched.
+    /// </remarks>
+    [Fact]
+    public async Task Rebuild_FailsBeforeWriting_WhenTheSparseCallIsRefused()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var leafStore = new SqliteRaptorLeafStore(":memory:");
+        var behavior = await CorpusBehaviorAsync(leafStore, ct);
+        var vectorStore = Substitute.For<IVectorStore, ISparseSearchable>();
+        var generator = new FakeSparseGenerator(_ => throw new CallRefusedException("over budget"));
+        var rebuilder = new RaptorTreeRebuilder(behavior, vectorStore, new InMemoryBm25Index(), generator, logger: null);
+
+        await Assert.ThrowsAsync<CallRefusedException>(() => rebuilder.RebuildAsync(ct));
+
+        await vectorStore.DidNotReceive().StoreAsync(Arg.Any<IReadOnlyList<EmbeddedChunk>>(), Arg.Any<CancellationToken>());
+        await vectorStore.DidNotReceive().DeleteByDocumentIdAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
+
+    /// <remarks>
+    /// The sparse generator is not called for a store that cannot hold sparse vectors, as
+    /// <c>SparseEmbeddingBehavior</c> skips it there.
+    /// </remarks>
+    [Fact]
+    public async Task Rebuild_DoesNotGenerateSparseVectors_ForADenseOnlyStore()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var leafStore = new SqliteRaptorLeafStore(":memory:");
+        var behavior = await CorpusBehaviorAsync(leafStore, ct);
+        var generator = SummaryTermGenerator();
+        var rebuilder = new RaptorTreeRebuilder(
+            behavior, Substitute.For<IVectorStore>(), new InMemoryBm25Index(), generator, logger: null);
+
+        Assert.True(await rebuilder.RebuildAsync(ct) > 0);
+
+        Assert.Equal(0, generator.Calls);
+    }
+
+    /// <remarks>
+    /// <c>UseRaptor</c> hands the rebuilder the registered sparse generator, so the rebuilder a
+    /// caller resolves writes sparse vectors without constructing it by hand.
+    /// </remarks>
+    [Fact]
+    public async Task UseRaptor_GivesTheRebuilderTheRegisteredSparseGenerator()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        _helpers.SetupChatClient("a summary");
+        _helpers.SetupEmbedder(dims: 8);
+        var builder = ConfiguredRagBuilder.Create();
+        using var vectorStore = new InMemoryVectorStore();
+        builder.Services.AddSingleton(_helpers.ChatClient);
+        builder.Services.AddSingleton(_helpers.Embedder);
+        builder.Services.AddSingleton<IVectorStore>(vectorStore);
+        builder.Services.AddSingleton<ISparseEmbeddingGenerator>(SummaryTermGenerator());
+        builder.UseRaptor(o => o.TreeScope = RaptorTreeScope.Corpus, leafStorePath: ":memory:");
+        await using var provider = builder.Services.BuildServiceProvider();
+        var leafStore = provider.GetRequiredService<IRaptorLeafStore>();
+        await leafStore.InitializeAsync(ct);
+        await leafStore.AddLeavesAsync(TwentyLeaves(), ct);
+
+        var count = await provider.GetRequiredService<RaptorTreeRebuilder>().RebuildAsync(ct);
+
+        Assert.True(count > 0);
+        var hits = await vectorStore.SearchSparseAsync(SummaryTerm, new SearchOptions { TopK = 100 }, ct);
+        Assert.Equal(count, hits.Count);
     }
 }
