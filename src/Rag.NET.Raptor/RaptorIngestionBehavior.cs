@@ -50,11 +50,24 @@ public sealed partial class RaptorIngestionBehavior(
 
     /// <summary>
     /// The stamp of the build behind <see cref="_leavesAtLastBuild"/>. Claims and rebuilds take
-    /// stamps from <see cref="_lastClaimId"/> before they read the leaves, so a higher stamp
-    /// clustered at least as many leaves, and a stored tree with a lower stamp than this one,
+    /// stamps from <see cref="_lastClaimId"/> and read the leaves under <see cref="_snapshotGate"/>,
+    /// so a higher stamp read a later snapshot, and a stored tree with a lower stamp than this one,
     /// finishing late, does not lower the baseline.
     /// </summary>
     private long _committedStamp;
+
+    /// <summary>
+    /// The stamp of the last build that stored a tree. A build that stored nothing, under two
+    /// leaves or with no summaries, moves the baseline but not this, so it never supersedes a tree
+    /// (#1243).
+    /// </summary>
+    private long _storedTreeStamp;
+
+    /// <summary>
+    /// Held while a build takes its stamp and reads the leaves, so stamps follow the order of the
+    /// leaf snapshots: a higher stamp always read the leaves later (#1243).
+    /// </summary>
+    private readonly SemaphoreSlim _snapshotGate = new(1, 1);
     private readonly EmbeddingPurposeOptions? _embeddingPurpose;
     private readonly IChunkSanitiser[] _sanitisers = [];
     private readonly ILogger _logger = NullLogger.Instance;
@@ -219,20 +232,24 @@ public sealed partial class RaptorIngestionBehavior(
         lock (_buildGate)
         {
             if (_pendingClaims.Remove(claim.Id))
-                Commit(claim.LeafCount, claim.Id);
+                Commit(claim.LeafCount, claim.Id, claim.StoresTree);
         }
     }
 
     /// <summary>Moves the stored baseline, unless a newer build already moved it. Under the lock.</summary>
     /// <param name="leafCount">The leaves the stored tree was built over.</param>
     /// <param name="stamp">The build's stamp.</param>
-    private void Commit(int leafCount, long stamp)
+    /// <param name="storedTree">Whether the build stored a tree, rather than only moving the baseline.</param>
+    private void Commit(int leafCount, long stamp, bool storedTree)
     {
         if (stamp > _committedStamp)
         {
             _leavesAtLastBuild = leafCount;
             _committedStamp = stamp;
         }
+
+        if (storedTree && stamp > _storedTreeStamp)
+            _storedTreeStamp = stamp;
     }
 
     /// <summary>
@@ -259,12 +276,22 @@ public sealed partial class RaptorIngestionBehavior(
             throw new InvalidOperationException("Corpus tree building requires an IRaptorLeafStore.");
 
         long stamp;
-        lock (_buildGate)
+        IReadOnlyList<RaptorLeaf> leaves;
+        await _snapshotGate.WaitAsync(ct).ConfigureAwait(false);
+        try
         {
-            stamp = ++_lastClaimId;
+            lock (_buildGate)
+            {
+                stamp = ++_lastClaimId;
+            }
+
+            leaves = await leafStore.GetAllLeavesAsync(ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _ = _snapshotGate.Release();
         }
 
-        var leaves = await leafStore.GetAllLeavesAsync(ct).ConfigureAwait(false);
         if (leaves.Count < 2)
             return new CorpusTreeBuild(0, leaves.Count, stamp);
 
@@ -289,7 +316,7 @@ public sealed partial class RaptorIngestionBehavior(
     {
         lock (_buildGate)
         {
-            Commit(build.LeafCount, build.Stamp);
+            Commit(build.LeafCount, build.Stamp, storedTree: build.Count > 0);
         }
     }
 
@@ -412,13 +439,13 @@ public sealed partial class RaptorIngestionBehavior(
             await PersistLeavesAsync(ctx, ct).ConfigureAwait(false);
 
             var leafCount = await leafStore!.CountAsync(ct).ConfigureAwait(false);
-            if (!TryClaimBuild(leafCount, out var claim))
+            var (claimed, claim, leaves) = await ClaimAndReadLeavesAsync(leafCount, ct).ConfigureAwait(false);
+            if (!claimed)
                 return null;
 
             var built = false;
             try
             {
-                var leaves = await leafStore.GetAllLeavesAsync(ct).ConfigureAwait(false);
                 if (leaves.Count > 1)
                 {
                     using var corpusActivity = RagTelemetrySource.ActivitySource.StartActivity("ragnet.raptor.build");
@@ -444,7 +471,10 @@ public sealed partial class RaptorIngestionBehavior(
                     // chunks this ingest does not then re-add would delete the standing tree's
                     // postings and put nothing back.
                     if (corpusSummaryCount > 0)
+                    {
                         ctx.AdditionalAppendOnlyPurgeIds.Add(RaptorCorpusDocumentId.Value);
+                        claim = claim with { StoresTree = true };
+                    }
 
                     corpusActivity?.SetTag("raptor.summary.count", corpusSummaryCount);
                 }
@@ -457,6 +487,38 @@ public sealed partial class RaptorIngestionBehavior(
                 if (!built)
                     ReleaseBuildClaim(claim);
             }
+    }
+
+    /// <summary>
+    /// Claims a build and reads the leaves it clusters, both under the snapshot gate, so the claim's
+    /// stamp orders this snapshot among the others.
+    /// </summary>
+    /// <param name="leafCount">Leaves currently in the leaf store.</param>
+    /// <param name="ct">Cancellation.</param>
+    /// <returns>Whether a build was claimed, the claim, and the leaves; no leaves when not claimed.</returns>
+    private async Task<(bool Claimed, BuildClaim Claim, IReadOnlyList<RaptorLeaf> Leaves)> ClaimAndReadLeavesAsync(
+        int leafCount, CancellationToken ct)
+    {
+        await _snapshotGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (!TryClaimBuild(leafCount, out var claim))
+                return (false, claim, []);
+
+            try
+            {
+                return (true, claim, await leafStore!.GetAllLeavesAsync(ct).ConfigureAwait(false));
+            }
+            catch
+            {
+                ReleaseBuildClaim(claim);
+                throw;
+            }
+        }
+        finally
+        {
+            _ = _snapshotGate.Release();
+        }
     }
 
     /// <summary>
@@ -474,14 +536,25 @@ public sealed partial class RaptorIngestionBehavior(
     /// <see cref="RaptorTreeRebuilder"/> holds across its writes, so the two never interleave. The
     /// build ran before the lock, so a rebuild or another ingest that read the leaves later may have
     /// stored a newer tree meanwhile; then this tree is dropped and only the document is stored.
-    /// The lock is taken after the ingested document's own lock, and nothing takes them the other
-    /// way round. Ordering stops at the process.
+    /// Stamps follow the leaf reads, and only a build that stored a tree supersedes one. The lock
+    /// is taken after the ingested document's own lock, and nothing takes them the other way round,
+    /// so a document under the corpus tree's own id is refused. Ordering stops at the process.
     /// </para>
     /// </remarks>
     private async ValueTask<IngestionResult> HandleCorpusScopeAsync(
         IngestionContext ctx, CancellationToken ct,
         Func<IngestionContext, CancellationToken, ValueTask<IngestionResult>> next)
     {
+        // The corpus tree's own id: the pipeline already holds its lock for this document, so taking
+        // it again below would wait forever, and storing would replace the corpus tree.
+        if (string.Equals(ctx.Metadata.DocumentId.Value, RaptorCorpusDocumentId.Value, StringComparison.Ordinal))
+        {
+            throw new ArgumentException(
+                $"The document id '{RaptorCorpusDocumentId.Value}' is reserved for the RAPTOR corpus tree. "
+                + "Ingest the document under another id.",
+                nameof(ctx));
+        }
+
         var claim = await BuildCorpusScopeAsync(ctx, ct).ConfigureAwait(false);
         if (claim is null)
             return await next(ctx, ct).ConfigureAwait(false);
@@ -519,7 +592,7 @@ public sealed partial class RaptorIngestionBehavior(
     {
         lock (_buildGate)
         {
-            return stamp < _committedStamp;
+            return stamp < _storedTreeStamp;
         }
     }
 
@@ -934,7 +1007,8 @@ public sealed partial class RaptorIngestionBehavior(
     /// <param name="Id">Identifies the claim among the pending ones.</param>
     /// <param name="LeafCount">The leaf count the claim was made at.</param>
     [StructLayout(LayoutKind.Auto)]
-    private readonly record struct BuildClaim(long Id, int LeafCount);
+    /// <param name="StoresTree">Whether the build produced a tree for the ingest to store.</param>
+    private readonly record struct BuildClaim(long Id, int LeafCount, bool StoresTree = false);
 
     /// <summary>What <see cref="BuildCorpusTreeNowAsync"/> built.</summary>
     /// <param name="Count">How many summaries it appended.</param>

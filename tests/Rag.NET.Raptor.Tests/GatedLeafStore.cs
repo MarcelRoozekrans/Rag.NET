@@ -3,26 +3,35 @@ using Rag.NET.Raptor.Store;
 namespace Rag.NET.Raptor.Tests;
 
 /// <summary>
-/// A leaf store that can hold one <see cref="GetAllLeavesAsync"/> call after it has read the
-/// leaves, so a test can run another build while that one sits between its stamp and its write.
+/// A leaf store that can hold one <see cref="GetAllLeavesAsync"/> call, before or after it reads the
+/// leaves. The behaviour reads under its snapshot gate, so no other build can take a stamp while
+/// a read is held; to run another build meanwhile, hold the summary instead.
 /// </summary>
 internal sealed class GatedLeafStore(IRaptorLeafStore inner) : IRaptorLeafStore
 {
     private Gate? _gate;
 
     /// <summary>Holds the next leaf read until the returned release completes.</summary>
-    /// <returns>Completes when the held read has its leaves, and the release that lets it return.</returns>
-    public (Task Reached, TaskCompletionSource Release) HoldNextRead()
+    /// <param name="beforeRead">Hold before reading the leaves instead of after.</param>
+    /// <returns>Completes when the read is held, and the release that lets it go on.</returns>
+    public (Task Reached, TaskCompletionSource Release) HoldNextRead(bool beforeRead = false)
     {
-        var gate = new Gate();
+        var gate = new Gate { BeforeRead = beforeRead };
         _gate = gate;
         return (gate.Reached.Task, gate.Release);
     }
 
     public async Task<IReadOnlyList<RaptorLeaf>> GetAllLeavesAsync(CancellationToken cancellationToken = default)
     {
+        var gate = Interlocked.Exchange(ref _gate, null);
+        if (gate is { BeforeRead: true })
+        {
+            gate.Reached.SetResult();
+            await gate.Release.Task;
+        }
+
         var leaves = await inner.GetAllLeavesAsync(cancellationToken);
-        if (Interlocked.Exchange(ref _gate, null) is { } gate)
+        if (gate is { BeforeRead: false })
         {
             gate.Reached.SetResult();
             await gate.Release.Task;
@@ -45,6 +54,8 @@ internal sealed class GatedLeafStore(IRaptorLeafStore inner) : IRaptorLeafStore
 
     private sealed class Gate
     {
+        public bool BeforeRead { get; init; }
+
         public TaskCompletionSource Reached { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);

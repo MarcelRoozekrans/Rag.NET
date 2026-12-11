@@ -552,8 +552,11 @@ dense, BM25 and sparse writes all land before or after an ingest's tree store, n
 Pinecone a sparse upsert replaces whole records, so a rebuild's sparse write landing after a newer
 ingest-time tree used to put the older summaries back. A build that finds a newer tree already
 stored, one built from a later read of the leaves, drops its own: the ingest stores only its
-document, and `RebuildAsync` writes nothing and returns 0. Two rebuilds in one process are ordered
-the same way. The ordering stops at the process: two processes that ingest into one corpus tree or
+document, and `RebuildAsync` writes nothing and returns 0. Builds read the leaves one at a time, so
+"later" is the order of the reads, and a build that stored no tree, over fewer than two leaves,
+supersedes nothing. Two rebuilds in one process are ordered the same way. Under `Corpus` scope a
+document can no longer be ingested under `raptor://corpus-tree` itself: that throws an
+`ArgumentException`. The ordering stops at the process: two processes that ingest into one corpus tree or
 rebuild it still need to be ordered outside the library, as for any document.
 
 **What blocked it was one level down, and worse than this entry.** Fixing it meant deciding where
