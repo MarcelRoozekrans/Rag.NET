@@ -82,7 +82,10 @@ public sealed partial class RaptorTreeRebuilder
 
     /// <summary>Rebuilds the tree over every stored leaf and replaces the stored summaries.</summary>
     /// <param name="cancellationToken">Cancellation.</param>
-    /// <returns>How many summaries the rebuild produced; zero when the corpus holds fewer than two leaves.</returns>
+    /// <returns>
+    /// How many summaries the rebuild stored; zero when the corpus holds fewer than two leaves, or
+    /// when a newer tree was stored while the rebuild ran.
+    /// </returns>
     public async Task<int> RebuildAsync(CancellationToken cancellationToken = default)
     {
         var ctx = new IngestionContext
@@ -107,8 +110,32 @@ public sealed partial class RaptorTreeRebuilder
         // Generated before anything is written, so a refusal leaves the standing tree as it is.
         var sparseVectors = await GenerateSparseAsync(ctx.EmbeddedChunks, cancellationToken).ConfigureAwait(false);
 
+        return await StoreAsync(ctx.EmbeddedChunks, build, sparseVectors, cancellationToken).ConfigureAwait(false)
+            ? count
+            : 0;
+    }
+
+    /// <summary>
+    /// Writes the tree, its BM25 postings and its sparse vectors under the corpus tree's lock, unless
+    /// a newer tree was stored while this one was built.
+    /// </summary>
+    /// <returns>Whether the tree was written.</returns>
+    private async Task<bool> StoreAsync(
+        List<EmbeddedChunk> summaries, RaptorIngestionBehavior.CorpusTreeBuild build, List<SparseVector>? sparseVectors,
+        CancellationToken cancellationToken)
+    {
+        // Held across every write, so an ingest-time corpus build stores its tree before or after
+        // all of them, never between (#1243).
+        using var held = await DocumentLocks.Shared
+            .AcquireAsync(RaptorCorpusDocumentId.Value, cancellationToken).ConfigureAwait(false);
+        if (behavior.IsCorpusTreeBuildSuperseded(build))
+        {
+            LogRebuildSuperseded(logger);
+            return false;
+        }
+
         await DocumentReplacement
-            .StoreReplacingAsync(vectorStore, ctx.EmbeddedChunks, [RaptorCorpusDocumentId.Value], cancellationToken)
+            .StoreReplacingAsync(vectorStore, summaries, [RaptorCorpusDocumentId.Value], cancellationToken)
             .ConfigureAwait(false);
 
         // The baseline moves only now that the tree is stored, so a rebuild that failed or was
@@ -123,7 +150,7 @@ public sealed partial class RaptorTreeRebuilder
         // after the vector store accepted the new tree, and before the sparse write, whose
         // cancellation would otherwise leave BM25 on the old tree.
         bm25Index.Remove(RaptorCorpusDocumentId.Value);
-        foreach (ref readonly var embedded in System.Runtime.InteropServices.CollectionsMarshal.AsSpan(ctx.EmbeddedChunks))
+        foreach (ref readonly var embedded in System.Runtime.InteropServices.CollectionsMarshal.AsSpan(summaries))
         {
             bm25Index.Add(embedded.Chunk);
         }
@@ -131,10 +158,10 @@ public sealed partial class RaptorTreeRebuilder
         // After the dense write, which cleared or dropped the previous tree's sparse vectors.
         if (sparseVectors is not null)
         {
-            await StoreSparseAsync(ctx.EmbeddedChunks, sparseVectors, cancellationToken).ConfigureAwait(false);
+            await StoreSparseAsync(summaries, sparseVectors, cancellationToken).ConfigureAwait(false);
         }
 
-        return count;
+        return true;
     }
 
     /// <summary>
@@ -197,6 +224,12 @@ public sealed partial class RaptorTreeRebuilder
             LogSparseStorageFailed(logger, ex);
         }
     }
+
+    [LoggerMessage(
+        EventName = "raptor_rebuild_superseded",
+        Level = LogLevel.Information,
+        Message = "A newer RAPTOR corpus tree was stored while the rebuild ran; the rebuild's older tree is not written")]
+    private static partial void LogRebuildSuperseded(ILogger logger);
 
     [LoggerMessage(
         EventName = "raptor_rebuild_sparse_generation_failed",

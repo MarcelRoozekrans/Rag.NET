@@ -544,8 +544,20 @@ ingestion does. A failed sparse call or write is logged and the dense tree stand
 sparse write, so a cancelled sparse write leaves BM25 and the dense tree agreeing. A rebuild that
 fails or is refused before its dense write leaves the growth baseline where it was, so the next
 ingest still builds the tree. A rebuilder you construct yourself takes the generator through the
-constructor overload with `sparseGenerator` and `logger`. A rebuild running while ingestion builds
-the corpus tree can race it; #1243 tracks that.
+constructor overload with `sparseGenerator` and `logger`.
+
+**Fixed by #1243 — a rebuild and an ingest-time corpus build no longer interleave.** Both summarise
+without a lock, then store under one per-process lock on `raptor://corpus-tree`, so the rebuild's
+dense, BM25 and sparse writes all land before or after an ingest's tree store, never between. On
+Pinecone a sparse upsert replaces whole records, so a rebuild's sparse write landing after a newer
+ingest-time tree used to put the older summaries back. A build that finds a newer tree already
+stored, one built from a later read of the leaves, drops its own: the ingest stores only its
+document, and `RebuildAsync` writes nothing and returns 0. Builds read the leaves one at a time, so
+"later" is the order of the reads, and a build that stored no tree, over fewer than two leaves,
+supersedes nothing. Two rebuilds in one process are ordered the same way. Under `Corpus` scope a
+document can no longer be ingested under `raptor://corpus-tree` itself: that throws an
+`ArgumentException`. The ordering stops at the process: two processes that ingest into one corpus tree or
+rebuild it still need to be ordered outside the library, as for any document.
 
 **What blocked it was one level down, and worse than this entry.** Fixing it meant deciding where
 BM25 doc ids come from when no ingest is in progress — and the answer turned out to be that the

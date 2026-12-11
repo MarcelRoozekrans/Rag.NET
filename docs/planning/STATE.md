@@ -1,5 +1,9 @@
-**Last updated:** 2026-12-11. **Next:** a new item; release PR #1244, 3.9.1, waits for the
-operator. **3.9.0 released** on 2026-12-10: release PR #1236 merged as `1241d983`, and
+**Last updated:** 2026-12-11. **Next:** #1243 on branch `fix/1243-rebuild-ingest-lock`, picked on
+2026-12-11 with the operator's go: brainstorm the locking design first, starting from the issue's
+proposal of `DocumentLocks.Shared` on `RaptorCorpusDocumentId.Value` in `RaptorTreeRebuilder` and
+around `next` in `RaptorIngestionBehavior` when a corpus build was claimed, which serialises only
+within one process. #1245, the record of #1242, merged as `68b576d5`. Release PR #1244, 3.9.1,
+waits for the operator. **3.9.0 released** on 2026-12-10: release PR #1236 merged as `1241d983`, and
 `publish-nuget` pushed all 74 packages. Open: #1243, a corpus tree rebuild races an ingest-time
 build, so their tree writes can interleave; serialising them needs a locking design. Open: #1207, remove the simulator's store-certificate override once dotnet/aspnetcore#70027 ships,
 blocked upstream. #1197, the GraphRAG re-index cannot detect lost graph chunks of a document whose
