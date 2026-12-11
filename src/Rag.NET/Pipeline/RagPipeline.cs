@@ -124,27 +124,14 @@ public sealed class RagPipeline(
         var opts = options ?? new RagOptions();
         var sources = await RetrieveForAskAsync(query, opts, activity, cancellationToken).ConfigureAwait(false);
 
-        // An iterator's ambient state does not survive a yield, so the answer scope is entered
-        // again around every step of the engine's stream rather than once.
-        LlmCallScope answerScope;
-        using (LlmCallScope.BeginAnswer())
+        // A scope of its own, never capped, as in AskAsync (#1106).
+        var updates = LlmCallScope.StreamWithin(
+            LlmCallScope.BeginAnswer,
+            ct => answerEngine.AskStreamingAsync(query, sources, opts, ct),
+            cancellationToken);
+        await foreach (var update in updates.ConfigureAwait(false))
         {
-            answerScope = LlmCallScope.Current!;
-        }
-
-        var updates = answerEngine.AskStreamingAsync(query, sources, opts, cancellationToken).GetAsyncEnumerator(cancellationToken);
-        await using (updates.ConfigureAwait(false))
-        {
-            while (true)
-            {
-                using (LlmCallScope.Enter(answerScope))
-                {
-                    if (!await updates.MoveNextAsync().ConfigureAwait(false))
-                        break;
-                }
-
-                yield return updates.Current;
-            }
+            yield return update;
         }
     }
 

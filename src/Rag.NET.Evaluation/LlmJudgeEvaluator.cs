@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.AI;
+using Rag.NET.Models;
 
 namespace Rag.NET.Evaluation;
 
@@ -38,6 +39,8 @@ public sealed class LlmJudgeEvaluator(
         IReadOnlyList<EvaluationSample> samples,
         CancellationToken cancellationToken = default)
     {
+        // An uncapped call scope, or the caller's, so UseCallBudgets with Strict lets this through (#1106).
+        using var budget = LlmCallScope.BeginUncapped();
         ArgumentNullException.ThrowIfNull(samples);
         if (samples.Count == 0)
             throw new ArgumentException("At least one sample is required.", nameof(samples));

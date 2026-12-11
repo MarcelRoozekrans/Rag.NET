@@ -106,6 +106,8 @@ public sealed partial class MindMapExtractor
     public async Task<MindMapNode> ExtractAsync(
         string text, string documentId, IReadOnlyList<string> sourceChunkIds, CancellationToken ct)
     {
+        // An uncapped call scope, or the caller's, so UseCallBudgets with Strict lets this through (#1106).
+        using var budget = LlmCallScope.BeginUncapped();
         ArgumentNullException.ThrowIfNull(sourceChunkIds);
 
         var client = _options.ChatClient ?? _chatClient;

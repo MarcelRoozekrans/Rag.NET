@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+
 namespace Rag.NET.Models;
 
 /// <summary>
@@ -142,6 +144,44 @@ public sealed class LlmCallScope
     /// <summary>Adds a completed call's tokens.</summary>
     /// <param name="tokens">Input and output tokens together.</param>
     internal void RecordTokens(long tokens) => Interlocked.Add(ref _tokens, tokens);
+
+    /// <summary>
+    /// Runs a stream inside a scope. An async iterator's ambient state does not survive a
+    /// <c>yield</c>, so the scope <paramref name="begin"/> opens, or joins, is entered again around
+    /// every step of the stream rather than once.
+    /// </summary>
+    /// <typeparam name="T">The element type.</typeparam>
+    /// <param name="begin">Opens or joins the scope, such as <see cref="BeginUncapped"/>.</param>
+    /// <param name="start">Starts the stream, given the enumeration's cancellation token.</param>
+    /// <param name="cancellationToken">Cancels the enumeration.</param>
+    /// <returns>The stream's elements.</returns>
+    internal static async IAsyncEnumerable<T> StreamWithin<T>(
+        Func<IDisposable> begin,
+        Func<CancellationToken, IAsyncEnumerable<T>> start,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        LlmCallScope scope;
+        IAsyncEnumerator<T> items;
+        using (begin())
+        {
+            scope = Current!;
+            items = start(cancellationToken).GetAsyncEnumerator(cancellationToken);
+        }
+
+        await using (items.ConfigureAwait(false))
+        {
+            while (true)
+            {
+                using (Enter(scope))
+                {
+                    if (!await items.MoveNextAsync().ConfigureAwait(false))
+                        yield break;
+                }
+
+                yield return items.Current;
+            }
+        }
+    }
 
     private sealed class Restore(LlmCallScope? previous) : IDisposable
     {

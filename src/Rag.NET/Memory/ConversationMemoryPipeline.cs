@@ -37,6 +37,8 @@ public sealed class ConversationMemoryPipeline : IConversationMemory
         IReadOnlyList<ChatMessage> history,
         CancellationToken cancellationToken = default)
     {
+        // An uncapped call scope, or the caller's, so UseCallBudgets with Strict lets this through (#1106).
+        using var budget = LlmCallScope.BeginUncapped();
         cancellationToken.ThrowIfCancellationRequested();
 
         if (history.Count == 0)

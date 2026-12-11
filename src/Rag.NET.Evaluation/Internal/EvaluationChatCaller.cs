@@ -34,6 +34,8 @@ internal sealed class EvaluationChatCaller(
     public async Task<string> CompleteAsync(
         string systemPrompt, string userPrompt, CancellationToken cancellationToken)
     {
+        // An uncapped call scope, or the caller's, so UseCallBudgets with Strict lets this through (#1106).
+        using var budget = LlmCallScope.BeginUncapped();
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
