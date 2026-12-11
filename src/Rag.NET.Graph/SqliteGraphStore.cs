@@ -981,7 +981,8 @@ public sealed class SqliteGraphStore : IGraphStore
     /// <remarks>
     /// Reads <c>entity_contributions</c>, so a document whose entities were merged into rows another
     /// document wrote last still lists them. A contribution stored before its type was kept, on a
-    /// file from before that column, reports the entity row's type.
+    /// file from before that column, reports the entity row's type only when the row names its
+    /// document as its source, since the row's type is that writer's; any other reports none.
     /// </remarks>
     public Task<IReadOnlyList<GraphContribution>> GetDocumentContributionsAsync(
         string documentId, CancellationToken ct = default)
@@ -993,7 +994,9 @@ public sealed class SqliteGraphStore : IGraphStore
 
             using var cmd = _connection.CreateCommand();
             cmd.CommandText = """
-                SELECT COALESCE(e.display_name, c.entity_name), COALESCE(c.type, e.type)
+                SELECT COALESCE(e.display_name, c.entity_name),
+                    CASE WHEN c.type IS NOT NULL THEN c.type
+                        WHEN e.source_document_id = c.document_id THEN e.type END
                 FROM entity_contributions c
                 LEFT JOIN entities e ON e.name = c.entity_name
                 WHERE c.document_id = $document

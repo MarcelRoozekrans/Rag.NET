@@ -327,11 +327,12 @@ public sealed class SqliteGraphStoreDocumentRemovalTests : IAsyncDisposable
     }
 
     /// <remarks>
-    /// A file from before contributions kept their type has the column added empty, and a
-    /// contribution then reports the entity row's type, the best the file still holds.
+    /// A file from before contributions kept their type has the column added empty. The entity
+    /// row's type is its last writer's, so only that document reports it; an earlier contributor,
+    /// which may have written the entity through a mind map, reports no type.
     /// </remarks>
     [Fact]
-    public async Task AContributionStoredWithoutItsTypeReportsTheEntityRowsType()
+    public async Task AContributionStoredWithoutItsTypeReportsTheEntityRowsTypeOnlyForTheRowsSource()
     {
         var ct = TestContext.Current.CancellationToken;
         var file = Path.Combine(Path.GetTempPath(), $"ragnet-contributions-{Guid.NewGuid():N}.db");
@@ -339,7 +340,9 @@ public sealed class SqliteGraphStoreDocumentRemovalTests : IAsyncDisposable
         {
             await using (var store = new SqliteGraphStore(file))
             {
-                await store.AddEntitiesAsync([Entity("Acme", "from docA", "docA")], ct);
+                await store.AddEntitiesAsync(
+                    [new GraphEntity("Acme", "mind_map_node", "a node") { SourceDocumentId = "docA", SourceChunkIds = ["docA_0"] }], ct);
+                await store.AddEntitiesAsync([Entity("Acme", "from docB", "docB")], ct);
             }
 
             await using (var connection = new SqliteConnection($"Data Source={file}"))
@@ -347,12 +350,13 @@ public sealed class SqliteGraphStoreDocumentRemovalTests : IAsyncDisposable
                 await connection.OpenAsync(ct);
                 await using var cmd = connection.CreateCommand();
                 cmd.CommandText = "UPDATE entity_contributions SET type = NULL";
-                Assert.Equal(1, await cmd.ExecuteNonQueryAsync(ct));
+                Assert.Equal(2, await cmd.ExecuteNonQueryAsync(ct));
             }
 
             await using (var store = new SqliteGraphStore(file))
             {
-                Assert.Equal([new GraphContribution("Acme", "Organization")], await store.GetDocumentContributionsAsync("docA", ct));
+                Assert.Equal([new GraphContribution("Acme", null)], await store.GetDocumentContributionsAsync("docA", ct));
+                Assert.Equal([new GraphContribution("Acme", "Organization")], await store.GetDocumentContributionsAsync("docB", ct));
             }
         }
         finally
