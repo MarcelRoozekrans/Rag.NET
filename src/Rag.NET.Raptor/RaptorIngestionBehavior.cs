@@ -36,6 +36,12 @@ public sealed partial class RaptorIngestionBehavior(
 
     private readonly Lock _buildGate = new();
     private int _leavesAtLastBuild = -1;
+
+    /// <summary>
+    /// Moves on every change to <see cref="_leavesAtLastBuild"/>, a claim or a rebuild's commit, so
+    /// a claim handed back after a later change cannot undo it.
+    /// </summary>
+    private long _baselineGeneration;
     private readonly EmbeddingPurposeOptions? _embeddingPurpose;
     private readonly IChunkSanitiser[] _sanitisers = [];
     private readonly ILogger _logger = NullLogger.Instance;
@@ -148,23 +154,21 @@ public sealed partial class RaptorIngestionBehavior(
     /// ingest tries again instead of waiting for the corpus to grow past the threshold (#1103).
     /// </para>
     /// <param name="leafCount">Leaves currently in the leaf store.</param>
-    /// <param name="previousBaseline">The baseline before this claim, for <see cref="ReleaseBuildClaim"/>.</param>
+    /// <param name="claim">The claim, for <see cref="ReleaseBuildClaim"/>.</param>
     /// <returns>Whether to build the corpus tree for this ingest.</returns>
-    private bool TryClaimBuild(int leafCount, out int previousBaseline)
+    private bool TryClaimBuild(int leafCount, out BuildClaim claim)
     {
         lock (_buildGate)
         {
-            previousBaseline = _leavesAtLastBuild;
-            if (_leavesAtLastBuild < 0 || options.CorpusGrowthThreshold <= 0)
+            claim = default;
+            if (_leavesAtLastBuild >= 0
+                && options.CorpusGrowthThreshold > 0
+                && leafCount < _leavesAtLastBuild * (1 + options.CorpusGrowthThreshold))
             {
-                _leavesAtLastBuild = leafCount;
-                return true;
+                return false;
             }
 
-            var required = _leavesAtLastBuild * (1 + options.CorpusGrowthThreshold);
-            if (leafCount < required)
-                return false;
-
+            claim = new BuildClaim(++_baselineGeneration, _leavesAtLastBuild);
             _leavesAtLastBuild = leafCount;
             return true;
         }
@@ -172,16 +176,20 @@ public sealed partial class RaptorIngestionBehavior(
 
     /// <summary>Hands back a claim from <see cref="TryClaimBuild"/> whose build did not complete.</summary>
     /// <remarks>
-    /// Only when the baseline is still this claim's: a later build that completed meanwhile owns it.
+    /// Only when the baseline is still this claim's: a later claim, or a rebuild that committed
+    /// meanwhile through <see cref="CommitCorpusTreeBuild"/>, owns it. Compared by generation, not
+    /// by leaf count, because a rebuild can commit the same count this claim moved it to.
     /// </remarks>
-    /// <param name="claimedLeafCount">The leaf count the claim moved the baseline to.</param>
-    /// <param name="previousBaseline">The baseline to restore.</param>
-    private void ReleaseBuildClaim(int claimedLeafCount, int previousBaseline)
+    /// <param name="claim">The claim to hand back.</param>
+    private void ReleaseBuildClaim(in BuildClaim claim)
     {
         lock (_buildGate)
         {
-            if (_leavesAtLastBuild == claimedLeafCount)
-                _leavesAtLastBuild = previousBaseline;
+            if (_baselineGeneration == claim.Generation)
+            {
+                _leavesAtLastBuild = claim.PreviousBaseline;
+                _baselineGeneration++;
+            }
         }
     }
 
@@ -231,6 +239,7 @@ public sealed partial class RaptorIngestionBehavior(
         lock (_buildGate)
         {
             _leavesAtLastBuild = leafCount;
+            _baselineGeneration++;
         }
     }
 
@@ -353,7 +362,7 @@ public sealed partial class RaptorIngestionBehavior(
             await PersistLeavesAsync(ctx, ct).ConfigureAwait(false);
 
             var leafCount = await leafStore!.CountAsync(ct).ConfigureAwait(false);
-            if (!TryClaimBuild(leafCount, out var previousBaseline))
+            if (!TryClaimBuild(leafCount, out var claim))
                 return null;
 
             var built = false;
@@ -391,12 +400,12 @@ public sealed partial class RaptorIngestionBehavior(
                 }
 
                 built = true;
-                return new BuildClaim(leafCount, previousBaseline);
+                return claim;
             }
             finally
             {
                 if (!built)
-                    ReleaseBuildClaim(leafCount, previousBaseline);
+                    ReleaseBuildClaim(claim);
             }
     }
 
@@ -423,7 +432,7 @@ public sealed partial class RaptorIngestionBehavior(
         finally
         {
             if (!stored && claim is { } held)
-                ReleaseBuildClaim(held.LeafCount, held.PreviousBaseline);
+                ReleaseBuildClaim(held);
         }
     }
 
@@ -811,9 +820,11 @@ public sealed partial class RaptorIngestionBehavior(
 
     private readonly record struct ClusterGroup(int ClusterId, List<EmbeddedChunk> Chunks);
 
-    /// <summary>A build claim from <see cref="TryClaimBuild"/> that a completed build kept.</summary>
+    /// <summary>A build claim from <see cref="TryClaimBuild"/>.</summary>
+    /// <param name="Generation">The baseline generation the claim moved it to.</param>
+    /// <param name="PreviousBaseline">The baseline before the claim, restored when it is handed back.</param>
     [StructLayout(LayoutKind.Auto)]
-    private readonly record struct BuildClaim(int LeafCount, int PreviousBaseline);
+    private readonly record struct BuildClaim(long Generation, int PreviousBaseline);
 
     /// <summary>What <see cref="BuildCorpusTreeNowAsync"/> built.</summary>
     /// <param name="Count">How many summaries it appended.</param>

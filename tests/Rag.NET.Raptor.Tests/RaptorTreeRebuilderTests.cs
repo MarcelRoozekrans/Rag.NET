@@ -401,6 +401,60 @@ public class RaptorTreeRebuilderTests
     }
 
     /// <remarks>
+    /// An ingest claims a build at 30 leaves while a rebuild over the same 30 leaves is storing its
+    /// tree. The rebuild then commits its baseline, and the ingest's storage fails. Handing the
+    /// ingest's claim back must not undo the rebuild's commit: with the baseline back at 20, the
+    /// next ingest at 32 leaves would build again instead of waiting for 45.
+    /// </remarks>
+    [Fact]
+    public async Task Rebuild_KeepsItsBaseline_WhenAnIngestClaimedDuringItsWriteFails()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var leafStore = new SqliteRaptorLeafStore(":memory:");
+        _helpers.SetupChatClient("a summary");
+        _helpers.SetupEmbedder(dims: 8);
+        await leafStore.InitializeAsync(ct);
+        await leafStore.AddLeavesAsync(TwentyLeaves(), ct);
+        var behavior = new RaptorIngestionBehavior(
+            _helpers.ChatClient, _helpers.Embedder,
+            new RaptorOptions { TreeScope = RaptorTreeScope.Corpus, CorpusGrowthThreshold = 0.50 }, leafStore);
+
+        // The baseline is 20 after a first rebuild; ten more leaves arrive outside ingestion.
+        await new RaptorTreeRebuilder(behavior, Substitute.For<IVectorStore>(), new InMemoryBm25Index()).RebuildAsync(ct);
+        await leafStore.AddLeavesAsync(
+            [.. TwentyLeaves().Take(10).Select((l, i) => l with { DocumentId = "doc-extra", ChunkIndex = i })], ct);
+
+        var ingestWaiting = new TaskCompletionSource();
+        var releaseIngest = new TaskCompletionSource();
+        Task? ingest = null;
+        var vectorStore = Substitute.For<IVectorStore>();
+        vectorStore.StoreAsync(Arg.Any<IReadOnlyList<EmbeddedChunk>>(), Arg.Any<CancellationToken>())
+            .Returns(async _ =>
+            {
+                ingest = behavior.HandleAsync(
+                    _helpers.CreateContext(chunkCount: 0, documentId: "doc-mid"),
+                    CancellationToken.None,
+                    async (_, _) =>
+                    {
+                        ingestWaiting.SetResult();
+                        await releaseIngest.Task;
+                        throw new IOException("ingest storage failed");
+                    }).AsTask();
+                await ingestWaiting.Task;
+            });
+
+        await new RaptorTreeRebuilder(behavior, vectorStore, new InMemoryBm25Index()).RebuildAsync(ct);
+        releaseIngest.SetResult();
+        await Assert.ThrowsAsync<IOException>(() => ingest!);
+        var callsBefore = _helpers.ChatClient.ReceivedCalls().Count();
+
+        var next = _helpers.CreateContext(chunkCount: 2, documentId: "doc-late");
+        await behavior.HandleAsync(next, CancellationToken.None, static (_, _) => ValueTask.FromResult(new IngestionResult { DocumentId = new DocumentId("doc-late"), ChunksStored = 0 }));
+
+        Assert.Equal(callsBefore, _helpers.ChatClient.ReceivedCalls().Count());
+    }
+
+    /// <remarks>
     /// The sparse generator is not called for a store that cannot hold sparse vectors, as
     /// <c>SparseEmbeddingBehavior</c> skips it there.
     /// </remarks>
