@@ -1155,7 +1155,7 @@ An `IRateLimiter` abstraction with a token-bucket implementation (`System.Thread
 **Why:** The money budget protects the bill, not one operation: HyDE under multi-query makes 13 calls per search, and one large document can spend the day's budget. With a local model the constraint is time, and a money budget caps nothing.
 
 **Status:** ✅ Done — [#1106](https://github.com/MarcelRoozekrans/Rag.NET/issues/1106), documented in the [resilience guide](../guide/resilience.md#per-operation-call-budgets)
-**Exercised by:** unit and in-process pipeline tests with a counting chat client: a capped search with HyDE and multi-query makes one call and returns results, and documents are capped independently. Not exercised against a real provider.
+**Exercised by:** test — `CallBudgetPipelineTests` runs the real pipeline with HyDE, multi-query and LLM metadata extraction over a counting chat client: a search capped at one call makes one call and still returns results, each document stops at its own cap, and the answer is generated after retrieval spent the budget. Not exercised against a real provider.
 
 ---
 
