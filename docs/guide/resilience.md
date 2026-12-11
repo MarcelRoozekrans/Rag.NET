@@ -147,7 +147,7 @@ services.AddRagNet(rag =>
 
 Before each call the decorator checks the recorded spend of the current UTC day and month against the configured limits and throws `BudgetExceededException` (carrying `Window`, `Limit`, and `Spend`) once a limit is reached. After each call it records token usage and cost to the ledger. For streaming calls the gate — like the rate limiter's permit — fires on **first enumeration**, not when `GetStreamingResponseAsync` returns. Every registered surface is decorated; at least one must be registered before the call. Repeat calls are idempotent (first configuration wins; decorators never stack).
 
-`BudgetExceededException` derives from `CallRefusedException`, the marker for a call refused on purpose. Components that report a provider failure as `ModelCallException` let a refusal through as itself, so a blown budget is never reported as a model failure. A refusal has its own `RagError` case, `RagError.CallRefused`, whose `Inner` is the `CallRefusedException`, such as the `BudgetExceededException` ([#937](https://github.com/MarcelRoozekrans/Rag.NET/issues/937)). `IngestAsync` returns it when a refusal stops a document. Before 2.0 it was reported as `RagError.StorageFailed` with the refusal as `Inner`; code that checks `StorageFailed.Inner is CallRefusedException` now matches `RagError.CallRefused` instead. Ingestion steps that fall back when their model call fails, such as proposition chunking and LLM metadata extraction, still fall back on a real failure but not on a refusal: a blown budget fails the document instead of letting it be ingested in degraded form ([#938](https://github.com/MarcelRoozekrans/Rag.NET/issues/938)). Budget-limited ingestion therefore stops when the budget is spent. The query path does the same: steps that fall back when their model call fails, such as HyDE, the LLM query sanitiser, reranking and the answer engines' intermediate calls, do not fall back on a refusal, so a blown budget fails the query instead of answering it degraded ([#948](https://github.com/MarcelRoozekrans/Rag.NET/issues/948)). `RetrieveAsync` returns `RagError.CallRefused`, and `AskAsync` throws an `InvalidOperationException` whose `InnerException` is the refusal when retrieval fails this way, or the refusal itself when an answer engine's own call is refused.
+`BudgetExceededException` derives from `CallRefusedException`, the marker for a call refused on purpose. Components that report a provider failure as `ModelCallException` let a refusal through as itself, so a blown budget is never reported as a model failure. A refusal has its own `RagError` case, `RagError.CallRefused`, whose `Inner` is the `CallRefusedException`, such as the `BudgetExceededException` ([#937](https://github.com/MarcelRoozekrans/Rag.NET/issues/937)). `IngestAsync` returns it when a refusal stops a document. Before 2.0 it was reported as `RagError.StorageFailed` with the refusal as `Inner`; code that checks `StorageFailed.Inner is CallRefusedException` now matches `RagError.CallRefused` instead. Ingestion steps that fall back when their model call fails, such as proposition chunking and LLM metadata extraction, still fall back on a real failure but not on a refusal: a blown budget fails the document instead of letting it be ingested in degraded form ([#938](https://github.com/MarcelRoozekrans/Rag.NET/issues/938)). Budget-limited ingestion therefore stops when the budget is spent. The query path does the same: steps that fall back when their model call fails, such as HyDE, the LLM query sanitiser, reranking and the answer engines' intermediate calls, do not fall back on a refusal, so a blown budget fails the query instead of answering it degraded ([#948](https://github.com/MarcelRoozekrans/Rag.NET/issues/948)). `RetrieveAsync` returns `RagError.CallRefused`, and `AskAsync` throws an `InvalidOperationException` whose `InnerException` is the refusal when retrieval fails this way, or the refusal itself when an answer engine's own call is refused. A spent per-operation call budget is the one refusal that degrades instead; see [per-operation call budgets](#per-operation-call-budgets).
 
 Things to know:
 
@@ -163,6 +163,37 @@ Things to know:
 - Every gated call currently reads the ledger (once per configured window). Caching gate reads for a short interval is noted as future work should ledger reads ever become a bottleneck.
 
 Usage is also observable via the `ragnet.llm.tokens` counter (tagged `direction=in|out`, `surface=chat|embedding`) and the `ragnet.llm.cost` counter (tagged `surface`; unit nominally "usd" — actually the options' currency). The `surface` tag name is shared with the rate-limit histogram.
+
+## Per-operation call budgets
+
+`UseCostBudgeting` caps money per day or month. It does not cap one operation: with defaults, HyDE under multi-query makes 13 chat calls for one search, and RAPTOR, GraphRAG and LLM metadata extraction call the model per cluster or per chunk, so one large document can spend the day's budget. With a local model there is no bill to cap, only time. `UseCallBudgets` caps chat calls and tokens per query and per document ([#1106](https://github.com/MarcelRoozekrans/Rag.NET/issues/1106)):
+
+```csharp
+services.AddRagNet(rag =>
+{
+    rag.Services.AddSingleton<IChatClient>(myProviderClient); // register the client FIRST
+    rag.UseCallBudgets(b =>
+    {
+        b.MaxCallsPerQuery = 3;           // HyDE, multi-query, self-query and the rest, together
+        b.MaxCallsPerDocument = 12;       // RAPTOR, GraphRAG, metadata extraction and the rest, per document
+        b.MaxTokensPerDocument = 200_000; // input and output tokens, per document
+        b.Strict = true;                  // refuse chat calls made outside any Rag.NET operation
+    });
+});
+```
+
+Rag.NET opens an `LlmCallScope` for each retrieval and for each document it ingests, and the decorator counts every chat call against the current one. Once a cap is spent, the next call is refused with `CallBudgetExhaustedException` before it reaches the model. **The operation degrades instead of failing**: every step that falls back when its model call fails falls back the same way. HyDE searches with the raw query, multi-query runs the original query only, reranking keeps the retrieval order, self-query turns off, metadata extraction skips the chunk, the LLM sanitisers fall back to their regex rules, and RAPTOR with `OnModelFailure = ModelFailureHandling.Skip` stores the document without summaries. A step with no fallback fails the operation with `RagError.CallRefused`. Those steps are a vision parser, semantic chunking, RAPTOR with the default `Throw`, and GraphRAG's entity extraction, community reports and search.
+
+This is the one refusal that degrades. `CallRefusedException.AllowsDegradation` is `true` on `CallBudgetExhaustedException` and `false` on every other refusal, so a spent money budget still fails the operation, as described above.
+
+- **Nesting.** A retrieval inside an open query scope joins it: a deep-research question and all its sub-queries spend one budget. Each document gets a fresh scope, and an ingest that runs a retrieval does not share the retrieval's budget. You can open your own scope, for example one per research step, with `LlmCallScope.BeginQuery(maxCalls, maxTokens)` or `LlmCallScope.BeginDocument(...)`; a scope's caps replace the registered defaults.
+- **The answer is not counted.** `AskAsync` and `AskStreamingAsync` cap retrieval only and generate the answer in an uncapped scope, so a spent query budget never starves the answer.
+- **Per-call overrides.** `RetrievalOptions.MaxLlmCalls` and `MaxLlmTokens`, and the same two on `IngestionOptions`, replace the defaults for one call. `AskAsync` takes them through `RagOptions.Retrieval`. Without `UseCallBudgets` nothing would enforce them, so the call fails with `RagError.ValidationFailed`.
+- **What counts.** Chat calls only; embedding calls are not counted. A call that fails still counts. Calls are admitted atomically, so parallel calls in one scope never exceed the call cap. The token cap is checked before each call against the tokens recorded so far, so a scope can go over it by the calls in flight. Tokens come from the provider's reported usage, or a `cl100k_base` estimate when it reports none.
+- **Strict mode.** With `Strict = true`, a chat call outside any scope is refused with `UnbudgetedCallException`, which does not degrade: it means something calls the model outside a Rag.NET operation. Rebuilds, answer engines called directly, conversation memory, GraphRAG local search, the query sanitiser decorator and the evaluation package open an uncapped scope, so strict mode lets them through. Wrap your own calls in `LlmCallScope.BeginUncapped()`.
+- **Telemetry.** The `ragnet.query`, `ragnet.retrieve` and `ragnet.ingest` spans carry `llm.calls` and `llm.tokens`, plus `llm.calls.limit` and `llm.tokens.limit` when a cap applied. A refused call logs a warning naming the scope and the cap.
+
+Register `UseCallBudgets` after the client, and after any retry or fallback decorator: each call through it counts, so a retry decorator registered outside it would spend a call per attempt.
 
 ## Composing the resilience features
 

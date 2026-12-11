@@ -115,4 +115,27 @@ public class TagIngestionBehaviorTests
 
         Assert.Same(refusal, ex);
     }
+
+    [Fact]
+    public async Task EmbeddingSpentCallBudget_NonFatal_NextStillCalled()
+    {
+        var ct      = TestContext.Current.CancellationToken;
+        var index   = Substitute.For<ITagIndex>();
+        var embedder = Substitute.For<IEmbeddingGenerator<string, Embedding<float>>>();
+        embedder.GenerateAsync(Arg.Any<IEnumerable<string>>(), Arg.Any<EmbeddingGenerationOptions?>(), Arg.Any<CancellationToken>())
+                .ThrowsAsync(new CallBudgetExhaustedException(LlmCallScopeKind.Document, CallBudgetLimit.Calls, 1, 1));
+
+        var nextCalled = false;
+        ValueTask<IngestionResult> Next(IngestionContext c, CancellationToken t)
+        {
+            nextCalled = true;
+            return NullNext(c, t);
+        }
+
+        var sut = new TagIngestionBehavior { TagIndex = index, Embedder = embedder };
+        await sut.HandleAsync(MakeCtx(new(StringComparer.Ordinal) { ["dept"] = "finance" }), ct, Next);
+
+        Assert.True(nextCalled);
+        index.DidNotReceive().Add(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<ReadOnlyMemory<float>>());
+    }
 }

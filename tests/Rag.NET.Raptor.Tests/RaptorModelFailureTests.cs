@@ -136,6 +136,56 @@ public class RaptorModelFailureTests
             .HandleAsync(_helpers.CreateContext(chunkCount: 6), TestContext.Current.CancellationToken, Terminal));
     }
 
+    /// <summary>A spent call budget asks for fewer calls, so Skip drops the tree like a model failure (#1106).</summary>
+    [Fact]
+    public async Task Skip_SpentCallBudget_StoresExactlyTheLeaves()
+    {
+        ChatFails(new CallBudgetExhaustedException(LlmCallScopeKind.Document, CallBudgetLimit.Calls, 1, 1));
+        _helpers.SetupEmbedder(8);
+        var ctx = _helpers.CreateContext(chunkCount: 6);
+        var leaves = new List<EmbeddedChunk>(ctx.EmbeddedChunks);
+        IngestionContext? stored = null;
+
+        await Create(PerDocument(ModelFailureHandling.Skip)).HandleAsync(
+            ctx, TestContext.Current.CancellationToken, (c, t) => { stored = c; return Terminal(c, t); });
+
+        Assert.NotNull(stored);
+        Assert.Equal(leaves, stored.EmbeddedChunks);
+    }
+
+    [Fact]
+    public async Task Skip_SpentCallBudgetOnSummaryEmbedding_StoresExactlyTheLeaves()
+    {
+        _helpers.SetupChatClient("a summary");
+        _helpers.Embedder
+            .GenerateAsync(Arg.Any<IEnumerable<string>>(), Arg.Any<EmbeddingGenerationOptions?>(), Arg.Any<CancellationToken>())
+            .ThrowsAsync(new CallBudgetExhaustedException(LlmCallScopeKind.Document, CallBudgetLimit.Calls, 1, 1));
+        var ctx = _helpers.CreateContext(chunkCount: 6);
+        var leaves = new List<EmbeddedChunk>(ctx.EmbeddedChunks);
+
+        await Create(PerDocument(ModelFailureHandling.Skip)).HandleAsync(ctx, TestContext.Current.CancellationToken, Terminal);
+
+        Assert.Equal(leaves, ctx.EmbeddedChunks);
+    }
+
+    /// <summary>Under Throw a spent call budget still fails the document: the tree is not optional there.</summary>
+    [Fact]
+    public async Task Throw_SpentCallBudget_FailsTheDocument()
+    {
+        var spent = new CallBudgetExhaustedException(LlmCallScopeKind.Document, CallBudgetLimit.Calls, 1, 1);
+        ChatFails(spent);
+        _helpers.SetupEmbedder(8);
+        var nextCalled = false;
+
+        var ex = await Assert.ThrowsAsync<CallBudgetExhaustedException>(async () => await Create(PerDocument())
+            .HandleAsync(
+                _helpers.CreateContext(chunkCount: 6), TestContext.Current.CancellationToken,
+                (c, t) => { nextCalled = true; return Terminal(c, t); }));
+
+        Assert.Same(spent, ex);
+        Assert.False(nextCalled);
+    }
+
     [Fact]
     public async Task Skip_CallerCancellation_StillPropagates()
     {

@@ -129,19 +129,23 @@ without `UseCallBudgets` an open scope costs one `AsyncLocal` write and enforces
 - **Query**, joining an open query scope: `RagPipeline.RetrieveAsync`, and `AskAsync` and
   `AskStreamingAsync` around retrieval; `PipelineRetriever.RetrieveAsync`; `DeepResearchRetriever`,
   which calls the model after its inner retriever, and is reached without `RagPipeline` through the
-  Mediator's `RetrieveQueryHandler`; `GraphRagSearch.LocalSearchAsync`.
+  Mediator's `RetrieveQueryHandler`. A negative per-call cap is left out of the scope these open,
+  and `PipelineRetriever`'s validation rejects the call before any model is called.
 - **Answer**: `AskAsync` and `AskStreamingAsync` run the answer engine in a new uncapped scope,
   never joined. A retrieval the engine makes, as FLARE does, opens its own query scope.
 - **Document**, always new: `PipelineIngestor.IngestAsync`, per document.
 - **Uncapped**, joining any open scope so it never lifts a cap: the entry points that call a chat
   model outside a query or a document. They are `RaptorTreeRebuilder.RebuildAsync`,
   `GraphProjectionRebuilder.RebuildAsync` and `MindMapExtractor.ExtractAsync`. Also
-  `ConversationMemoryPipeline.ProcessAsync`, and each answer engine's `AskAsync` and
-  `AskStreamingAsync` called directly. Also `QuerySanitiserPipelineDecorator`, which sanitises the
-  query before `RagPipeline` is reached. And the evaluation entry points:
-  `EvaluationDatasetBuilder.BuildAsync`, `LlmJudgeEvaluator.EvaluateAsync`, the Ragas suite and
-  evaluators, and `RagAbTester.CompareAsync`. So `Strict` refuses only calls made outside Rag.NET
+  `ConversationMemoryPipeline.ProcessAsync`, and each answer engine's `AskAsync`, plus
+  `ChatAnswerEngine.AskStreamingAsync`; the other engines' streams delegate to `AskAsync`. Also
+  `GraphRagSearch.LocalSearchAsync`, whose chat call is the answer, and
+  `QuerySanitiserPipelineDecorator`, which sanitises the query before `RagPipeline` is reached.
+  And evaluation, whose chat calls all go through `EvaluationChatCaller.CompleteAsync` or
+  `LlmJudgeEvaluator.EvaluateAsync`. So `Strict` refuses only calls made outside Rag.NET
   operations, which is what it is for.
+- **Streams.** An async iterator's ambient state does not survive a `yield`, so a stream runs
+  through an internal helper that re-enters its scope around every step.
 
 Per-call overrides: `RetrievalOptions.MaxLlmCalls` and `MaxLlmTokens`, and the same two on
 `IngestionOptions`, replace the registered defaults for that call; `AskAsync` takes them through
@@ -150,10 +154,12 @@ validation with a message naming `UseCallBudgets`.
 
 ### Degrading on exhaustion
 
-- **The 40 degrading sites** change `catch (CallRefusedException) { throw; }` to
+- **38 of the 40 degrading sites** change `catch (CallRefusedException) { throw; }` to
   `catch (CallRefusedException ex) when (!ex.AllowsDegradation) { throw; }`, so a refusal that
   allows degradation reaches the fallback the site already has. A shared helper is not worth it:
-  the filter is the whole change.
+  the filter is the whole change. The other two keep rethrowing every refusal: the sparse writes
+  of `ReindexStaleAsync` and `RaptorTreeRebuilder`, where a refusal keeps the old state so a later
+  run retries it (#938, #1229), and which call no chat model anyway.
 - **`SelfQueryBehavior`** also degrades on it, as it does on unreadable JSON: self-query turns off
   for the request.
 - **`DeepResearchRetriever`** skips a sub-query whose refusal allows degradation, as it skips a

@@ -47,7 +47,10 @@ namespace Rag.NET.Models;
 /// Each of those catches rethrows a <see cref="CallRefusedException"/> first, so a deliberate
 /// refusal fails the document instead of being ingested in degraded form (#938). The query path's
 /// degrading catches — HyDE, query expansion, reranking, compression, the answer engines and the
-/// rest — do the same, so a refusal fails the query instead of answering it degraded (#948).
+/// rest — do the same, so a refusal fails the query instead of answering it degraded (#948). The
+/// exception is a refusal whose <see cref="CallRefusedException.AllowsDegradation"/> is
+/// <see langword="true"/>, a spent per-operation call budget: the degrading catches fall back on it
+/// as on a model failure (#1106).
 /// </para>
 /// <para>
 /// <b>A call-site <c>catch</c> cannot tell a provider failure from a decorator's refusal by

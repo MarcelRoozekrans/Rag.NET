@@ -318,4 +318,24 @@ public class LateChunkingStrategyTests
 
         Assert.Same(refusal, ex);
     }
+
+    [Fact]
+    public async Task ChunkAsync_SpentCallBudget_FallsBackToUnembeddedTokenWindows()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        const string text = "alpha bravo charlie delta echo foxtrot golf hotel india juliet";
+        var sut = MakeSut(
+            new FakeTokenEmbeddingGenerator(
+                failure: new CallBudgetExhaustedException(LlmCallScopeKind.Document, CallBudgetLimit.Calls, 1, 1)),
+            new LateChunkingOptions { WindowSizeTokens = 4, OverlapTokens = 1 });
+
+        var chunks = await sut.ChunkAsync(Section(text), new ChunkingOptions(), ct).ToListAsync(ct);
+
+        Assert.NotEmpty(chunks);
+        Assert.All(chunks, c =>
+        {
+            Assert.Null(c.Embedding);
+            Assert.False(string.IsNullOrWhiteSpace(c.Text));
+        });
+    }
 }

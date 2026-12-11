@@ -214,6 +214,25 @@ public sealed class CallBudgetPipelineTests
     }
 
     [Fact]
+    public async Task AnswerEngine_StreamedDirectlyUnderStrict_KeepsItsScopeAcrossYields()
+    {
+        var chat = new CountingChatClient("the answer");
+        await using var sp = BuildQueryPipeline(chat, rag => rag.UseCallBudgets(b => b.Strict = true));
+        var engine = sp.GetRequiredService<IAnswerEngine>();
+        var sources = new List<SearchResult>
+        {
+            new() { Chunk = new TextChunk { Text = "context", DocumentId = new DocumentId("d"), ChunkIndex = 0 }, Score = 0.9 },
+        };
+
+        var text = new System.Text.StringBuilder();
+        await foreach (var update in engine.AskStreamingAsync("q", sources, cancellationToken: Ct))
+            text.Append(update.TextDelta);
+
+        Assert.Contains("the answer", text.ToString(), StringComparison.Ordinal);
+        Assert.Null(LlmCallScope.Current);
+    }
+
+    [Fact]
     public async Task Strict_RefusesACallOutsideAnyScope()
     {
         var chat = new CountingChatClient("x");

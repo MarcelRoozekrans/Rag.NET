@@ -493,4 +493,34 @@ public class HydeBehaviorTests
 
         await generator.Received(1).GenerateManyAsync(Arg.Any<string>(), expected, Arg.Any<CancellationToken>());
     }
+
+    [Fact]
+    public async Task GeneratorSpentCallBudget_FallsThroughToPlainQuery()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var generator = Substitute.For<IHypotheticalDocumentGenerator>();
+        generator.GenerateManyAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .ThrowsAsync(new CallBudgetExhaustedException(LlmCallScopeKind.Query, CallBudgetLimit.Calls, 1, 1));
+
+        var sut = new HydeBehavior
+        {
+            HydeGenerator = generator,
+            Embedder = Substitute.For<IEmbeddingGenerator<string, Embedding<float>>>(),
+            HydeOptions = new HydeOptions { HypothesisCount = 3 },
+        };
+        RetrievalContext? captured = null;
+        Func<RetrievalContext, CancellationToken, ValueTask<IReadOnlyList<SearchResult>>> next =
+            (innerCtx, _) =>
+            {
+                captured = innerCtx;
+                return ValueTask.FromResult<IReadOnlyList<SearchResult>>([]);
+            };
+
+        await sut.HandleAsync(MakeCtx(new RetrievalOptions { UseHyde = true }), ct, next);
+
+        Assert.NotNull(captured);
+        Assert.False(captured.Options.UseHyde);
+        Assert.Null(captured.Options.EmbeddingTextOverride);
+        Assert.Null(captured.Options.EmbeddingOverride);
+    }
 }

@@ -167,4 +167,18 @@ public class MindMapExtractorTests
 
         Assert.Same(refusal, ex);
     }
+
+    [Fact]
+    public async Task ExtractAsync_SpentCallBudget_ReturnsEmptyRoot()
+    {
+        _chatClient.GetResponseAsync(
+                Arg.Any<IEnumerable<ChatMessage>>(), Arg.Any<ChatOptions?>(), Arg.Any<CancellationToken>())
+            .ThrowsAsync(new CallBudgetExhaustedException(LlmCallScopeKind.Document, CallBudgetLimit.Calls, 1, 1));
+        var sut = CreateSut();
+
+        var result = await sut.ExtractAsync("Some text about ML.", "doc-1", TestContext.Current.CancellationToken);
+
+        Assert.Equal(string.Empty, result.Title);
+        Assert.Empty(result.Children);
+    }
 }

@@ -356,6 +356,31 @@ public class ZipDocumentParserTests
         Assert.Same(refusal, ex);
     }
 
+    /// <summary>
+    /// A spent per-operation call budget asks for fewer model calls rather than a failed archive: the
+    /// entry that hit it is skipped like any failed entry and its siblings survive (#1106).
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ASpentCallBudgetInsideAnEntryParserCostsOnlyThatEntry(bool throwBeforeEnumerating)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var spent = new CallBudgetExhaustedException(LlmCallScopeKind.Document, CallBudgetLimit.Calls, 1, 1);
+        var parser = new ZipDocumentParser(
+            [new ThrowingParser("text/html", failure: spent, throwBeforeEnumerating: throwBeforeEnumerating),
+             new RecordingParser("text/plain")]);
+
+        using var stream = new MemoryStream(ZipFixtureBuilder.Archive(
+            ("first.txt", Encoding.UTF8.GetBytes("first")),
+            ("bad.html", Encoding.UTF8.GetBytes(PageText)),
+            ("last.txt", Encoding.UTF8.GetBytes("last"))));
+
+        var sections = await parser.ParseAsync(stream, CreateMetadata(), ct).ToListAsync(ct);
+
+        Assert.Equal(["first", "last"], sections.Select(s => s.Text), StringComparer.Ordinal);
+    }
+
     // ── The entry-count bound ────────────────────────────────────────────────
 
     /// <summary>

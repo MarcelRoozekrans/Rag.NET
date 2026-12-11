@@ -1147,6 +1147,18 @@ An `IRateLimiter` abstraction with a token-bucket implementation (`System.Thread
 
 ---
 
+### Per-Operation Call Budgets
+**Package:** `Rag.NET` (core)
+
+`UseCallBudgets` caps chat calls and tokens per query and per document. Rag.NET opens an ambient `LlmCallScope` for each retrieval and each ingested document, and a chat decorator counts every call against it. A spent cap refuses the next call with `CallBudgetExhaustedException`, a refusal that allows degradation, so steps with a fallback fall back and the operation completes with fewer calls; the money budget still fails hard. Answer generation is not counted. Per-call overrides sit on `RetrievalOptions` and `IngestionOptions`, and `Strict` refuses chat calls made outside any scope.
+
+**Why:** The money budget protects the bill, not one operation: HyDE under multi-query makes 13 calls per search, and one large document can spend the day's budget. With a local model the constraint is time, and a money budget caps nothing.
+
+**Status:** ✅ Done — [#1106](https://github.com/MarcelRoozekrans/Rag.NET/issues/1106), documented in the [resilience guide](../guide/resilience.md#per-operation-call-budgets)
+**Exercised by:** unit and in-process pipeline tests with a counting chat client: a capped search with HyDE and multi-query makes one call and returns results, and documents are capped independently. Not exercised against a real provider.
+
+---
+
 ### Batch Ingestion Optimiser
 **Package:** `Rag.NET` (core)
 

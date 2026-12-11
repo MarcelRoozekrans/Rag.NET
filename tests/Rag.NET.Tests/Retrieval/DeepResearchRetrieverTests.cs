@@ -476,4 +476,59 @@ public class DeepResearchRetrieverTests
         Assert.False(result.IsSuccess);
         Assert.Same(refusal, Assert.IsType<RagError.CallRefused>(result.Error).Inner);
     }
+
+    [Fact]
+    public async Task SufficiencyCheckSpentCallBudget_TreatedAsSufficient()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var inner = Substitute.For<IRetriever>();
+        var chatClient = Substitute.For<IChatClient>();
+        inner.RetrieveAsync("q", Arg.Any<RetrievalOptions?>(), ct).Returns(Ok(MakeResult("doc1", 0)));
+        chatClient
+            .GetResponseAsync(Arg.Any<IList<ChatMessage>>(), Arg.Any<ChatOptions?>(), Arg.Any<CancellationToken>())
+            .ThrowsAsync(new CallBudgetExhaustedException(LlmCallScopeKind.Query, CallBudgetLimit.Calls, 1, 1));
+
+        var sut = new DeepResearchRetriever(inner, chatClient, new DeepResearchOptions());
+        var result = await sut.RetrieveAsync("q", null, ct);
+
+        Assert.True(result.IsSuccess);
+        Assert.Single(result.Value);
+    }
+
+    [Fact]
+    public async Task SubQuerySpentCallBudgetThrown_LoggedAndSkipped_OtherResultsReturned()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var inner = Substitute.For<IRetriever>();
+        var chatClient = Substitute.For<IChatClient>();
+        inner.RetrieveAsync("q",    Arg.Any<RetrievalOptions?>(), ct).Returns(Ok(MakeResult("doc1", 0)));
+        inner.RetrieveAsync("sub1", Arg.Any<RetrievalOptions?>(), ct)
+             .ThrowsAsync(new CallBudgetExhaustedException(LlmCallScopeKind.Query, CallBudgetLimit.Calls, 1, 1));
+        ReturnInsufficientThenSufficient(chatClient, "sub1");
+
+        var sut = new DeepResearchRetriever(inner, chatClient, new DeepResearchOptions());
+        var result = await sut.RetrieveAsync("q", null, ct);
+
+        Assert.True(result.IsSuccess);
+        Assert.Single(result.Value);
+    }
+
+    [Fact]
+    public async Task SubQuerySpentCallBudgetReturnedAsFailure_Skipped_OtherResultsReturned()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var spent = new CallBudgetExhaustedException(LlmCallScopeKind.Query, CallBudgetLimit.Calls, 1, 1);
+        var inner = Substitute.For<IRetriever>();
+        var chatClient = Substitute.For<IChatClient>();
+        inner.RetrieveAsync("q",    Arg.Any<RetrievalOptions?>(), ct).Returns(Ok(MakeResult("doc1", 0)));
+        inner.RetrieveAsync("sub1", Arg.Any<RetrievalOptions?>(), ct)
+             .Returns(Result<IReadOnlyList<SearchResult>, RagError>.Failure(new RagError.CallRefused(spent)));
+        ReturnInsufficientThenSufficient(chatClient, "sub1");
+
+        var sut = new DeepResearchRetriever(inner, chatClient, new DeepResearchOptions());
+        var result = await sut.RetrieveAsync("q", null, ct);
+
+        Assert.True(result.IsSuccess);
+        Assert.Single(result.Value);
+    }
 }
