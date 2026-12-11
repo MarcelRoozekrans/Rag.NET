@@ -92,7 +92,9 @@ public static class RagBuilderExtensions
                 new RaptorTreeRebuilder(
                     sp.GetRequiredService<RaptorIngestionBehavior>(),
                     sp.GetRequiredService<IVectorStore>(),
-                    sp.GetRequiredService<IBm25Index>()));
+                    sp.GetRequiredService<IBm25Index>(),
+                    sp.GetService<ISparseEmbeddingGenerator>(),
+                    sp.GetService<ILogger<RaptorTreeRebuilder>>()));
         }
 
         builder.Services.AddSingleton<RaptorRetrievalBehavior>(sp =>

@@ -32,7 +32,7 @@ public class RaptorCorpusBuildTests
         }
 
         var final = _helpers.CreateContext(chunkCount: 0, documentId: "trigger");
-        var summaryCount = await behavior.BuildCorpusTreeNowAsync(final, TestContext.Current.CancellationToken);
+        var (summaryCount, _, _) = await behavior.BuildCorpusTreeNowAsync(final, TestContext.Current.CancellationToken);
 
         Assert.True(summaryCount > 0, "corpus scope must build a tree over documents no single one of which qualifies");
         Assert.All(
