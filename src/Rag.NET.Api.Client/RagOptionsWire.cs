@@ -101,6 +101,8 @@ internal static class RagOptionsWire
             UseParentDocument = options.UseParentDocument,
             UseTagRetrieval = options.UseTagRetrieval,
             UseTimeWeighting = options.UseTimeWeighting,
+            MaxLlmCalls = options.MaxLlmCalls,
+            MaxLlmTokens = options.MaxLlmTokens,
         };
     }
 }
