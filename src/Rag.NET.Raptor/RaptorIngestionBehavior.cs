@@ -187,28 +187,32 @@ public sealed partial class RaptorIngestionBehavior(
 
     /// <summary>
     /// Clusters every stored leaf and appends the resulting summaries to <paramref name="ctx"/>,
-    /// regardless of the growth threshold, resetting the threshold's baseline.
+    /// regardless of the growth threshold.
     /// </summary>
     /// <remarks>
     /// The entry point <c>RaptorTreeRebuilder</c> uses. Deliberately the same code path as
     /// ingestion: a rebuild that clustered its own way would be a second implementation of the
-    /// thing under measurement, free to drift from the one that runs during ingest.
+    /// thing under measurement, free to drift from the one that runs during ingest. The growth
+    /// baseline is not moved here: the caller moves it with <see cref="CommitCorpusTreeBuild"/>
+    /// once the tree is stored, so a rebuild that stores nothing leaves ingestion debouncing from
+    /// the last tree that was actually stored.
     /// </remarks>
     /// <param name="ctx">Receives the summary chunks.</param>
     /// <param name="ct">Cancellation.</param>
-    /// <returns>How many summaries the build produced; zero when the store holds fewer than two leaves.</returns>
-    internal async Task<int> BuildCorpusTreeNowAsync(IngestionContext ctx, CancellationToken ct)
+    /// <returns>
+    /// How many summaries the build produced, zero when the store holds fewer than two leaves, and
+    /// how many leaves it clustered.
+    /// </returns>
+    internal async Task<CorpusTreeBuild> BuildCorpusTreeNowAsync(IngestionContext ctx, CancellationToken ct)
     {
         if (leafStore is null)
             throw new InvalidOperationException("Corpus tree building requires an IRaptorLeafStore.");
 
         var leaves = await leafStore.GetAllLeavesAsync(ct).ConfigureAwait(false);
         if (leaves.Count < 2)
-            return 0;
+            return new CorpusTreeBuild(0, leaves.Count);
 
-        // Always propagates, whatever OnModelFailure says: the caller asked for this tree. The
-        // baseline moves only once the build has succeeded, so a failed rebuild leaves ingestion
-        // debouncing from the last tree that was actually built.
+        // Always propagates, whatever OnModelFailure says: the caller asked for this tree.
         var count = await BuildTreeAsync(
             ctx,
             ToEmbeddedChunks(leaves),
@@ -217,12 +221,17 @@ public sealed partial class RaptorIngestionBehavior(
             activity: null,
             ct).ConfigureAwait(false);
 
+        return new CorpusTreeBuild(count, leaves.Count);
+    }
+
+    /// <summary>Resets the growth baseline to a stored tree's leaf count.</summary>
+    /// <param name="leafCount">The leaves the stored tree was built over.</param>
+    internal void CommitCorpusTreeBuild(int leafCount)
+    {
         lock (_buildGate)
         {
-            _leavesAtLastBuild = leaves.Count;
+            _leavesAtLastBuild = leafCount;
         }
-
-        return count;
     }
 
     /// <summary>
@@ -805,4 +814,10 @@ public sealed partial class RaptorIngestionBehavior(
     /// <summary>A build claim from <see cref="TryClaimBuild"/> that a completed build kept.</summary>
     [StructLayout(LayoutKind.Auto)]
     private readonly record struct BuildClaim(int LeafCount, int PreviousBaseline);
+
+    /// <summary>What <see cref="BuildCorpusTreeNowAsync"/> built.</summary>
+    /// <param name="Count">How many summaries it appended.</param>
+    /// <param name="LeafCount">How many leaves it clustered.</param>
+    [StructLayout(LayoutKind.Auto)]
+    internal readonly record struct CorpusTreeBuild(int Count, int LeafCount);
 }

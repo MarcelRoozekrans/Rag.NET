@@ -95,9 +95,11 @@ public sealed partial class RaptorTreeRebuilder
             },
         };
 
-        var count = await behavior.BuildCorpusTreeNowAsync(ctx, cancellationToken).ConfigureAwait(false);
+        var (count, leafCount) = await behavior.BuildCorpusTreeNowAsync(ctx, cancellationToken).ConfigureAwait(false);
         if (count == 0)
         {
+            // Nothing to store, and nothing that a later ingest could build either.
+            behavior.CommitCorpusTreeBuild(leafCount);
             return 0;
         }
 
@@ -108,22 +110,27 @@ public sealed partial class RaptorTreeRebuilder
             .StoreReplacingAsync(vectorStore, ctx.EmbeddedChunks, [RaptorCorpusDocumentId.Value], cancellationToken)
             .ConfigureAwait(false);
 
-        // After the dense write, which cleared or dropped the previous tree's sparse vectors.
-        if (sparseVectors is not null)
-        {
-            await StoreSparseAsync(ctx.EmbeddedChunks, sparseVectors, cancellationToken).ConfigureAwait(false);
-        }
+        // The baseline moves only now that the tree is stored, so a rebuild that failed or was
+        // refused before this point leaves ingestion debouncing from the last stored tree.
+        behavior.CommitCorpusTreeBuild(leafCount);
 
         // BM25 too, which this used to skip entirely (#487). Without it a rebuild left the two
         // stores disagreeing: the vector store held the new tree while BM25 held whatever the
         // ingest path last wrote, so the rebuilt summaries were invisible to keyword and hybrid
         // search and the stale ones were still returned. Remove-then-add because clustering is not
         // stable across runs, so a shorter tree must not leave the surplus behind. It runs only
-        // after the vector store accepted the new tree.
+        // after the vector store accepted the new tree, and before the sparse write, whose
+        // cancellation would otherwise leave BM25 on the old tree.
         bm25Index.Remove(RaptorCorpusDocumentId.Value);
         foreach (ref readonly var embedded in System.Runtime.InteropServices.CollectionsMarshal.AsSpan(ctx.EmbeddedChunks))
         {
             bm25Index.Add(embedded.Chunk);
+        }
+
+        // After the dense write, which cleared or dropped the previous tree's sparse vectors.
+        if (sparseVectors is not null)
+        {
+            await StoreSparseAsync(ctx.EmbeddedChunks, sparseVectors, cancellationToken).ConfigureAwait(false);
         }
 
         return count;

@@ -540,8 +540,12 @@ BM25 postings but no sparse vectors, and the replacement clears or drops the pre
 rebuilt tree was invisible to sparse and hybrid search. `UseRaptor` now hands the rebuilder the
 registered generator, and the rebuild writes the summaries' sparse vectors after the dense write, as
 ingestion does. A failed sparse call or write is logged and the dense tree stands; a
-`CallRefusedException` fails the rebuild before anything is written. A rebuilder you construct
-yourself takes the generator through the constructor overload with `sparseGenerator` and `logger`.
+`CallRefusedException` fails the rebuild before anything is written. BM25 is refreshed before the
+sparse write, so a cancelled sparse write leaves BM25 and the dense tree agreeing. A rebuild that
+fails or is refused before its dense write leaves the growth baseline where it was, so the next
+ingest still builds the tree. A rebuilder you construct yourself takes the generator through the
+constructor overload with `sparseGenerator` and `logger`. A rebuild running while ingestion builds
+the corpus tree can race it; #1243 tracks that.
 
 **What blocked it was one level down, and worse than this entry.** Fixing it meant deciding where
 BM25 doc ids come from when no ingest is in progress — and the answer turned out to be that the

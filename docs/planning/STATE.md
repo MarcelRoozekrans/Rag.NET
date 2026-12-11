@@ -13,7 +13,10 @@ sparse vectors before any write, so a `CallRefusedException` leaves the standing
 them after the dense write, and a failed sparse call or write is logged with the dense tree kept.
 The operator chose on 2026-12-11 to drop the graph half: GraphRAG searches its chunk store dense
 only and nothing sparse-searches it, so graph chunks stay dense-only, documented on
-`GraphChunkStore` and in the GraphRAG guide.
+`GraphChunkStore` and in the GraphRAG guide. CodeRabbit round 1: BM25 now refreshes before the
+sparse write, and the rebuild moves the growth baseline only after its dense write, through
+`CommitCorpusTreeBuild`. Its race with an ingest-time corpus build predates the PR and needs a
+locking design, filed as #1243.
 
 **#1230, Pinecone half, merged** as #1239, `9ffbd49a`, on 2026-12-10, a `feat`; #1230 is closed.
 `ISparseSearchable` gains `DenseWriteReplacesSparseVectors`, a default-false member;

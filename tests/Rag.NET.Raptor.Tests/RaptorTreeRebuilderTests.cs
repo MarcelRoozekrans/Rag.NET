@@ -112,10 +112,10 @@ public class RaptorTreeRebuilderTests
     }
 
     /// <remarks>
-    /// Without the baseline reset in <c>RaptorIngestionBehavior.BuildCorpusTreeNowAsync</c>,
+    /// Without the baseline reset in <c>RaptorIngestionBehavior.CommitCorpusTreeBuild</c>, which the rebuilder calls,
     /// <c>_leavesAtLastBuild</c> would still be -1 after the rebuild, the sentinel would report
     /// "build now" for the very next ingest, and this test fails — which is the whole reason the
-    /// reset lives in that method.
+    /// rebuilder resets it once the tree is stored.
     /// </remarks>
     [Fact]
     public async Task Rebuild_ResetsTheGrowthBaseline_SoLaterIngestsDebounceFromTheRebuiltState()
@@ -299,6 +299,28 @@ public class RaptorTreeRebuilderTests
     }
 
     /// <remarks>
+    /// Cancellation still propagates from the sparse write, but the dense tree is in the store by
+    /// then, so BM25 must already hold it: the two would otherwise disagree until the next build.
+    /// </remarks>
+    [Fact]
+    public async Task Rebuild_RefreshesBm25BeforeTheSparseWrite_SoACancelledSparseWriteLeavesThemAgreeing()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var leafStore = new SqliteRaptorLeafStore(":memory:");
+        var behavior = await CorpusBehaviorAsync(leafStore, ct);
+        var vectorStore = Substitute.For<IVectorStore, ISparseSearchable>();
+        ((ISparseSearchable)vectorStore)
+            .StoreSparseAsync(Arg.Any<IReadOnlyList<(EmbeddedChunk, SparseVector)>>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException(new OperationCanceledException()));
+        using var bm25 = new InMemoryBm25Index();
+        var rebuilder = new RaptorTreeRebuilder(behavior, vectorStore, bm25, SummaryTermGenerator(), logger: null);
+
+        await Assert.ThrowsAsync<OperationCanceledException>(() => rebuilder.RebuildAsync(ct));
+
+        Assert.NotEmpty(bm25.Search("summary", topK: 10));
+    }
+
+    /// <remarks>
     /// A failed sparse model call is a degraded rebuild too: the dense tree is written and no
     /// sparse vectors are, rather than the rebuild failing.
     /// </remarks>
@@ -338,6 +360,44 @@ public class RaptorTreeRebuilderTests
 
         await vectorStore.DidNotReceive().StoreAsync(Arg.Any<IReadOnlyList<EmbeddedChunk>>(), Arg.Any<CancellationToken>());
         await vectorStore.DidNotReceive().DeleteByDocumentIdAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
+
+    /// <remarks>
+    /// A rebuild that wrote nothing leaves the growth baseline where it was, so the next ingest
+    /// still builds the tree the rebuild did not store. Here no tree was ever built, so that ingest
+    /// builds at once; a baseline moved to the rebuild's 20 leaves would debounce it at 22.
+    /// </remarks>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Rebuild_KeepsTheGrowthBaseline_WhenNothingWasWritten(bool refuseSparse)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var leafStore = new SqliteRaptorLeafStore(":memory:");
+        _helpers.SetupChatClient("a summary");
+        _helpers.SetupEmbedder(dims: 8);
+        await leafStore.InitializeAsync(ct);
+        await leafStore.AddLeavesAsync(TwentyLeaves(), ct);
+        var behavior = new RaptorIngestionBehavior(
+            _helpers.ChatClient, _helpers.Embedder,
+            new RaptorOptions { TreeScope = RaptorTreeScope.Corpus, CorpusGrowthThreshold = 0.50 }, leafStore);
+        var vectorStore = Substitute.For<IVectorStore, ISparseSearchable>();
+        if (!refuseSparse)
+        {
+            vectorStore.StoreAsync(Arg.Any<IReadOnlyList<EmbeddedChunk>>(), Arg.Any<CancellationToken>())
+                .Returns(Task.FromException(new IOException("write failed")));
+        }
+
+        var generator = new FakeSparseGenerator(_ => refuseSparse ? throw new CallRefusedException("over budget") : SummaryTerm);
+        var rebuilder = new RaptorTreeRebuilder(behavior, vectorStore, new InMemoryBm25Index(), generator, logger: null);
+
+        await Assert.ThrowsAnyAsync<Exception>(() => rebuilder.RebuildAsync(ct));
+        var callsAfterRebuild = _helpers.ChatClient.ReceivedCalls().Count();
+
+        var next = _helpers.CreateContext(chunkCount: 2, documentId: "doc-late");
+        await behavior.HandleAsync(next, CancellationToken.None, static (_, _) => ValueTask.FromResult(new IngestionResult { DocumentId = new DocumentId("doc-late"), ChunksStored = 0 }));
+
+        Assert.True(_helpers.ChatClient.ReceivedCalls().Count() > callsAfterRebuild);
     }
 
     /// <remarks>
