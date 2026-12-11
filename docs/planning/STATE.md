@@ -1,10 +1,16 @@
-**Last updated:** 2026-12-11. **Next:** a new item; release PR #1244, 3.9.1, waits for the
-operator. **3.9.0 released** on 2026-12-10: release PR #1236 merged as `1241d983`, and
+**Last updated:** 2026-12-11. **Next:** merge PR #1250, the #1197 fix, when CI and CodeRabbit
+are green, then record the merge here; release PR #1244, 3.9.1, waits for the operator. **3.9.0 released** on 2026-12-10: release PR #1236 merged as `1241d983`, and
 `publish-nuget` pushed all 74 packages. Open: #1207, remove the simulator's store-certificate
-override once dotnet/aspnetcore#70027 ships, blocked upstream. #1197, the GraphRAG re-index cannot
-detect lost graph chunks of a document whose entities were all merged into another document's; it
-needs a per-document contribution query on `IGraphStore`, a design decision. The other feature
-requests are #1104 to #1108; #1106, #1107 and #1108 reuse #1103's `ModelFailureHandling`.
+override once dotnet/aspnetcore#70027 ships, blocked upstream. The feature requests are #1104 to
+#1108; #1106, #1107 and #1108 reuse #1103's `ModelFailureHandling`.
+
+**#1197 in PR #1250**, branch `fix/graphrag-reindex-merged-entities`, a `fix`. The operator chose
+on 2026-12-11 a per-document query: `IGraphStore.GetDocumentContributionsAsync` returns a
+`GraphContribution(EntityName, Type)` per entity a document contributed. Its default matches
+`SourceDocumentId`, the old behaviour; `SqliteGraphStore` reads `entity_contributions`, falling
+back to the entity row's type for a contribution stored without one. `GraphChunkReembedder` asks
+it only for a document with no graph chunks and fails it when any contribution has a known type
+other than `mind_map_node`; its per-run sources cache is gone.
 
 **#1243 merged** as #1247, `c86c788d`, on 2026-12-11, a `fix`; #1243 is closed. The operator chose
 on 2026-12-11 a lock plus a stamp check, document-only for cross-process, and a superseded rebuild

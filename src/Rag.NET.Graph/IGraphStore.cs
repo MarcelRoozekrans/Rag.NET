@@ -208,6 +208,45 @@ public interface IGraphStore : IAsyncDisposable
         return found;
     }
 
+    /// <summary>Gets the entities one document contributed to the graph, each with the type it gave.</summary>
+    /// <remarks>
+    /// <para>
+    /// GraphRAG's re-index asks this when a document has no graph chunks, to tell chunks that were
+    /// lost from chunks that never existed (#1197). An entity several documents extracted is one
+    /// row naming only its last writer, so the full graph cannot answer for the others.
+    /// </para>
+    /// <para>
+    /// <b>The default implementation is coarse.</b> It reads the whole graph and returns the
+    /// entities whose <see cref="GraphEntity.SourceDocumentId"/> is the document, so a document
+    /// whose entities were all merged into rows another document wrote last contributed nothing.
+    /// <see cref="SqliteGraphStore"/> overrides it with the contributions it keeps per document. It
+    /// is a default rather than a required member so that implementations outside this repository
+    /// keep compiling.
+    /// </para>
+    /// </remarks>
+    /// <param name="documentId">The document.</param>
+    /// <param name="ct">Cancels the read.</param>
+    /// <returns>The contributions, each entity once, in unspecified order; empty for an unknown document.</returns>
+    async Task<IReadOnlyList<GraphContribution>> GetDocumentContributionsAsync(
+        string documentId, CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(documentId);
+
+        var graph = await GetFullGraphAsync(ct).ConfigureAwait(false);
+        var found = new List<GraphContribution>();
+
+        for (var i = 0; i < graph.Entities.Count; i++)
+        {
+            var entity = graph.Entities[i];
+            if (string.Equals(entity.SourceDocumentId, documentId, StringComparison.Ordinal))
+            {
+                found.Add(new GraphContribution(entity.Name, entity.Type));
+            }
+        }
+
+        return found;
+    }
+
     /// <summary>Load the complete graph — all entities, relationships, and communities.</summary>
     Task<GraphSnapshot> GetFullGraphAsync(CancellationToken ct = default);
 

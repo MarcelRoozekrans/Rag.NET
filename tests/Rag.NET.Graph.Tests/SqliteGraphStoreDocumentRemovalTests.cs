@@ -290,6 +290,85 @@ public sealed class SqliteGraphStoreDocumentRemovalTests : IAsyncDisposable
         }
     }
 
+    /// <remarks>
+    /// #1197: the merged row names only its last writer, docB, so the contributions are the one
+    /// place that still records what docA extracted, with the type each document gave.
+    /// </remarks>
+    [Fact]
+    public async Task EachContributorOfAMergedEntityListsItWithItsOwnType()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await _store.AddEntitiesAsync([Entity("Acme", "Acme as docA tells it", "docA")], ct);
+        await _store.AddEntitiesAsync(
+            [new GraphEntity("ACME", "mind_map_node", "a node") { SourceDocumentId = "docB", SourceChunkIds = ["docB_0"] }], ct);
+        await _store.AddEntitiesAsync([Entity("Alpha", "only in docA", "docA")], ct);
+
+        var acme = Assert.Single(await _store.GetEntitiesAsync(["Acme"], ct));
+        Assert.Equal("docB", acme.SourceDocumentId);
+        Assert.Equal(
+            [new GraphContribution("Acme", "Organization"), new GraphContribution("Alpha", "Organization")],
+            (await _store.GetDocumentContributionsAsync("docA", ct)).OrderBy(c => c.EntityName, StringComparer.Ordinal));
+        Assert.Equal([new GraphContribution("Acme", "mind_map_node")], await _store.GetDocumentContributionsAsync("docB", ct));
+    }
+
+    [Fact]
+    public async Task AnUnknownOrRemovedDocumentContributedNothing()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await _store.AddEntitiesAsync([Entity("Acme", "Acme as docA tells it", "docA")], ct);
+        await _store.AddEntitiesAsync([Entity("Acme", "Acme as docB tells it", "docB")], ct);
+
+        await _store.RemoveDocumentAsync("docA", ct);
+
+        Assert.Empty(await _store.GetDocumentContributionsAsync("docA", ct));
+        Assert.Empty(await _store.GetDocumentContributionsAsync("never-ingested", ct));
+        Assert.Single(await _store.GetDocumentContributionsAsync("docB", ct));
+        await Assert.ThrowsAsync<ArgumentException>(() => _store.GetDocumentContributionsAsync("", ct));
+    }
+
+    /// <remarks>
+    /// A file from before contributions kept their type has the column added empty. The entity
+    /// row's type is its last writer's, so only that document reports it; an earlier contributor,
+    /// which may have written the entity through a mind map, reports no type.
+    /// </remarks>
+    [Fact]
+    public async Task AContributionStoredWithoutItsTypeReportsTheEntityRowsTypeOnlyForTheRowsSource()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var file = Path.Combine(Path.GetTempPath(), $"ragnet-contributions-{Guid.NewGuid():N}.db");
+        try
+        {
+            await using (var store = new SqliteGraphStore(file))
+            {
+                await store.AddEntitiesAsync(
+                    [new GraphEntity("Acme", "mind_map_node", "a node") { SourceDocumentId = "docA", SourceChunkIds = ["docA_0"] }], ct);
+                await store.AddEntitiesAsync([Entity("Acme", "from docB", "docB")], ct);
+            }
+
+            await using (var connection = new SqliteConnection($"Data Source={file}"))
+            {
+                await connection.OpenAsync(ct);
+                await using var cmd = connection.CreateCommand();
+                cmd.CommandText = "UPDATE entity_contributions SET type = NULL";
+                Assert.Equal(2, await cmd.ExecuteNonQueryAsync(ct));
+            }
+
+            await using (var store = new SqliteGraphStore(file))
+            {
+                Assert.Equal([new GraphContribution("Acme", null)], await store.GetDocumentContributionsAsync("docA", ct));
+                Assert.Equal([new GraphContribution("Acme", "Organization")], await store.GetDocumentContributionsAsync("docB", ct));
+            }
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            if (File.Exists(file))
+            {
+                File.Delete(file);
+            }
+        }
+    }
+
     /// <summary>Writes the schema and rows the store wrote between #1111 and #1112.</summary>
     private static async Task WriteLegacyDatabaseAsync(string file)
     {
