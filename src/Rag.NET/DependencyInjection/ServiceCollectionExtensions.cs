@@ -328,6 +328,7 @@ public static class ServiceCollectionExtensions
         {
             Pipeline = sp.GetRequiredService<Pipeline<RetrievalContext, IReadOnlyList<SearchResult>>>(),
             Logger   = sp.GetService<ILogger<PipelineRetriever>>(),
+            CallBudgets = sp.GetService<CallBudgetOptions>(),
         });
 
         // Register as concrete type so WireTagRetrieval can resolve it for stacking
@@ -359,6 +360,7 @@ public static class ServiceCollectionExtensions
             {
                 Pipeline = sp.GetRequiredService<Pipeline<RetrievalContext, IReadOnlyList<SearchResult>>>(),
                 Logger   = sp.GetService<ILogger<PipelineRetriever>>(),
+            CallBudgets = sp.GetService<CallBudgetOptions>(),
             });
         }
 
@@ -397,6 +399,7 @@ public static class ServiceCollectionExtensions
             {
                 Pipeline = sp.GetRequiredService<Pipeline<RetrievalContext, IReadOnlyList<SearchResult>>>(),
                 Logger   = sp.GetService<ILogger<PipelineRetriever>>(),
+            CallBudgets = sp.GetService<CallBudgetOptions>(),
             });
         }
 

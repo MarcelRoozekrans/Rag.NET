@@ -236,6 +236,27 @@ public sealed class CallBudgetChatClientTests
     }
 
     [Fact]
+    public async Task Stream_AddsEveryUsageReport()
+    {
+        var inner = Substitute.For<IChatClient>();
+        inner.GetStreamingResponseAsync(Arg.Any<IEnumerable<ChatMessage>>(), Arg.Any<ChatOptions?>(), Arg.Any<CancellationToken>())
+            .Returns(_ => YieldUpdates(
+                new ChatResponseUpdate { Contents = [new UsageContent(new UsageDetails { TotalTokenCount = 8 })] },
+                new ChatResponseUpdate { Contents = [new UsageContent(new UsageDetails { TotalTokenCount = 8 })] }));
+        var sut = new CallBudgetChatClient(inner, new CallBudgetOptions { MaxTokensPerQuery = 12 });
+
+        using (LlmCallScope.BeginQuery())
+        {
+            await foreach (var _ in sut.GetStreamingResponseAsync(Messages("a"), cancellationToken: Ct))
+            {
+            }
+
+            Assert.Equal(16, LlmCallScope.Current!.TokensSpent);
+            await Assert.ThrowsAsync<CallBudgetExhaustedException>(() => sut.GetResponseAsync(Messages("b"), cancellationToken: Ct));
+        }
+    }
+
+    [Fact]
     public async Task FailedCall_StillCounts()
     {
         var inner = Substitute.For<IChatClient>();

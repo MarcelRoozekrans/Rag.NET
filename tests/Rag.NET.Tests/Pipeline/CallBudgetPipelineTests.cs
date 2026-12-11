@@ -157,6 +157,32 @@ public sealed class CallBudgetPipelineTests
         Assert.Equal(0, chat.Calls);
     }
 
+    public static TheoryData<string> DecoratedRetrievers => ["deep-research", "time-weighting", "tag-retrieval"];
+
+    [Theory]
+    [MemberData(nameof(DecoratedRetrievers))]
+    public async Task PerCallOverride_ThroughADecoratedRetriever_IsHonoured(string decorator)
+    {
+        var chat = new CountingChatClient("variant one\nvariant two");
+        await using var sp = BuildQueryPipeline(chat, rag =>
+        {
+            switch (decorator)
+            {
+                case "deep-research": ((RagBuilder)rag).UseDeepResearch(new DeepResearchOptions { MaxDepth = 1 }); break;
+                case "time-weighting": ((RagBuilder)rag).UseTimeWeighting(new TimeWeightedOptions()); break;
+                default: ((RagBuilder)rag).UseTagRetrieval(new TagRetrievalOptions()); break;
+            }
+
+            rag.UseCallBudgets(b => b.MaxCallsPerQuery = 10);
+        });
+
+        var result = await sp.GetRequiredService<IRagPipeline>().RetrieveAsync(
+            "q", HydeAndMultiQuery with { MaxLlmCalls = 0 }, Ct);
+
+        Assert.True(result.IsSuccess, result.IsSuccess ? "" : result.Error.ToString());
+        Assert.Equal(0, chat.Calls);
+    }
+
     [Fact]
     public async Task PerCallOverride_WithoutUseCallBudgets_FailsValidation()
     {

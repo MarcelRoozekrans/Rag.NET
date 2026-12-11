@@ -12,7 +12,8 @@ namespace Rag.NET.Security;
 /// Runs after <see cref="PiiChunkSanitiser"/> when both are registered.
 /// Falls back to <see cref="PiiChunkSanitiser"/> (default options) on LLM failure.
 /// Returns original (or regex-sanitised) text on failure. A deliberate refusal
-/// (<see cref="CallRefusedException"/>) and cancellation propagate instead.
+/// (<see cref="CallRefusedException"/>) and cancellation propagate instead, except a refusal
+/// that allows degradation, a spent per-operation call budget, which takes the regex fallback (#1106).
 /// </summary>
 public sealed partial class LlmPiiChunkSanitiser(
     IChatClient chatClient,

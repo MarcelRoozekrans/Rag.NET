@@ -306,8 +306,9 @@ public static class RagBuilderExtensions
     /// </para>
     /// <para>
     /// It works with or without <c>UseCostBudgeting</c>, so it caps a local model too. Each call
-    /// through the decorator counts, so a retry decorator registered before this call spends a call
-    /// per attempt. Same ordering rule as <c>UseCostBudgeting</c>: register the chat client first;
+    /// through the decorator counts once: retries and fallbacks registered before this call sit
+    /// inside it and spend one call between them, and a retry registered after it spends a call per
+    /// attempt. Same ordering rule as <c>UseCostBudgeting</c>: register the chat client first;
     /// one registered afterwards makes resolving the pipeline throw. Idempotent, first wins.
     /// </para>
     /// </remarks>

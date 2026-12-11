@@ -79,8 +79,9 @@ public sealed partial class CallBudgetChatClient : IChatClient
         {
             foreach (var content in update.Contents)
             {
+                // Each report adds to the total, as ChatResponseExtensions aggregates updates.
                 if (content is UsageContent reported)
-                    usage = reported.Details;
+                    (usage ??= new UsageDetails()).Add(reported.Details);
             }
 
             text.Append(update.Text);

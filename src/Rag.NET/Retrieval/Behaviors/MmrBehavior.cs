@@ -47,7 +47,11 @@ public sealed class MmrBehavior : IRetrievalBehavior
         catch (Exception ex)
         {
             RagPipelineLog.MmrSelectionFailed(ctx.Logger, ctx.Query, ex);
-            return candidates;
+
+            // The fallback still answers at most TopK, as a successful selection does.
+            return candidates.Count <= ctx.Options.TopK
+                ? candidates
+                : candidates.Take(ctx.Options.TopK).ToList().AsReadOnly();
         }
     }
 }

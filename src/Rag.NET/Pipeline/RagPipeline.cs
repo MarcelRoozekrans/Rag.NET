@@ -160,8 +160,14 @@ public sealed class RagPipeline(
         Result<IReadOnlyList<SearchResult>, RagError> retrievalResult;
         using (CallBudgetTelemetry.BeginQuery(retrievalOptions))
         {
-            retrievalResult = await retriever.RetrieveAsync(query, retrievalOptions, cancellationToken).ConfigureAwait(false);
-            CallBudgetTelemetry.Tag(activity);
+            try
+            {
+                retrievalResult = await retriever.RetrieveAsync(query, retrievalOptions, cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                CallBudgetTelemetry.Tag(activity);
+            }
         }
 
         if (!retrievalResult.IsSuccess)

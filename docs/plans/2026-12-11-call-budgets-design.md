@@ -114,8 +114,9 @@ Before each call, `GetResponseAsync` or `GetStreamingResponseAsync`:
   when it completes.
 
 Embedding calls are not counted: the issue is about chat fan-out, and embedding is per chunk by
-design. Each attempt through the decorator counts, so a retry decorator registered inside it spends
-a call per attempt; this is documented. Resilience decorators already treat any
+design. Each call through the decorator counts once: retries and fallbacks registered before
+`UseCallBudgets` sit inside it and spend one call between them, and a retry registered after it
+spends a call per attempt; this is documented. Resilience decorators already treat any
 `CallRefusedException` as non-transient, so a refusal is never retried or handed to a fallback
 provider.
 

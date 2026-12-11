@@ -157,7 +157,7 @@ public class RefusalPropagationTests
     }
 
     [Fact]
-    public async Task Mmr_EmbedderSpentCallBudget_ReturnsCandidates()
+    public async Task Mmr_EmbedderSpentCallBudget_ReturnsCandidatesUpToTopK()
     {
         var sut = new MmrBehavior { Embedder = RefusingEmbedder(SpentCallBudget) };
         var ctx = new RetrievalContext { Query = "q", Options = new RetrievalOptions { UseMmr = true, TopK = 1 } };
@@ -165,7 +165,7 @@ public class RefusalPropagationTests
         var results = await sut.HandleAsync(
             ctx, TestContext.Current.CancellationToken, NextReturning(MakeResult("a"), MakeResult("b")));
 
-        Assert.Equal(2, results.Count);
+        Assert.Single(results);
     }
 
     [Fact]

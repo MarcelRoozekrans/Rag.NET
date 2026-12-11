@@ -84,7 +84,8 @@ public sealed partial class MindMapExtractor
     /// nodes are written as GraphEntity (Type = "mind_map_node") and edges as GraphRelationship
     /// (Description = "has_subtopic"), all tagged with <paramref name="documentId"/>.
     /// Returns an empty root node on LLM or parse failure. A deliberate refusal
-    /// (<see cref="CallRefusedException"/>) and cancellation propagate instead.
+    /// (<see cref="CallRefusedException"/>) and cancellation propagate instead, except a refusal
+    /// that allows degradation, a spent per-operation call budget, which returns the empty root (#1106).
     /// </summary>
     public Task<MindMapNode> ExtractAsync(string text, string documentId, CancellationToken ct) =>
         ExtractAsync(text, documentId, [], ct);

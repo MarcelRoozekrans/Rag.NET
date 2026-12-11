@@ -1150,7 +1150,7 @@ An `IRateLimiter` abstraction with a token-bucket implementation (`System.Thread
 ### Per-Operation Call Budgets
 **Package:** `Rag.NET` (core)
 
-`UseCallBudgets` caps chat calls and tokens per query and per document. Rag.NET opens an ambient `LlmCallScope` for each retrieval and each ingested document, and a chat decorator counts every call against it. A spent cap refuses the next call with `CallBudgetExhaustedException`, a refusal that allows degradation, so steps with a fallback fall back and the operation completes with fewer calls; the money budget still fails hard. Answer generation is not counted. Per-call overrides sit on `RetrievalOptions` and `IngestionOptions`, and `Strict` refuses chat calls made outside any scope.
+`UseCallBudgets` caps chat calls and tokens per query and per document. Rag.NET opens an ambient `LlmCallScope` for each retrieval and each ingested document, and a chat decorator counts every call against it. A spent cap refuses the next call with `CallBudgetExhaustedException`, a refusal that allows degradation, so steps with a fallback fall back and the operation completes with fewer calls; the money budget still fails hard. Answer generation in `AskAsync` runs in its own uncapped scope and is not counted. Per-call overrides sit on `RetrievalOptions` and `IngestionOptions`, and `Strict` refuses chat calls made outside any scope.
 
 **Why:** The money budget protects the bill, not one operation: HyDE under multi-query makes 13 calls per search, and one large document can spend the day's budget. With a local model the constraint is time, and a money budget caps nothing.
 
