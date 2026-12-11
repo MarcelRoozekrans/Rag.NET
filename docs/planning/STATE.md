@@ -1,12 +1,14 @@
-**Last updated:** 2026-12-11. **Next:** merge the #1229 PR, then a new item. **3.9.0 released** on
-2026-12-10: release PR #1236 merged as `1241d983`, and `publish-nuget` pushed all 74 packages.
-Open: #1207, remove the simulator's store-certificate override once dotnet/aspnetcore#70027 ships,
+**Last updated:** 2026-12-11. **Next:** a new item; release PR #1244, 3.9.1, waits for the
+operator. **3.9.0 released** on 2026-12-10: release PR #1236 merged as `1241d983`, and
+`publish-nuget` pushed all 74 packages. Open: #1243, a corpus tree rebuild races an ingest-time
+build, so their tree writes can interleave; serialising them needs a locking design. Open: #1207, remove the simulator's store-certificate override once dotnet/aspnetcore#70027 ships,
 blocked upstream. #1197, the GraphRAG re-index cannot detect lost graph chunks of a document whose
 entities were all merged into another document's; it needs a per-document contribution query on
 `IGraphStore`, a design decision. The other feature requests are #1104 to #1108; #1106, #1107 and
 #1108 reuse #1103's `ModelFailureHandling`.
 
-**#1229 in review**, branch `fix/1229-sparse-rebuild`, a `fix`. `RaptorTreeRebuilder` gains a
+**#1229 merged** as #1242, `91a68b0c`, on 2026-12-11, a `fix`; #1229 is closed, and release PR
+#1244 lists it under 3.9.1. `RaptorTreeRebuilder` gains a
 public constructor overload taking `ISparseEmbeddingGenerator?` and `ILogger<RaptorTreeRebuilder>?`;
 the old one stays. `UseRaptor` passes the registered generator. A rebuild generates the summaries'
 sparse vectors before any write, so a `CallRefusedException` leaves the standing tree; it writes
