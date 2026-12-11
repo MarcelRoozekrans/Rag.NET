@@ -288,6 +288,81 @@ public static class RagBuilderExtensions
         }
     }
 
+    /// <summary>Sentinel service key marking that <c>UseCallBudgets</c> has been applied.</summary>
+    internal const string CallBudgetsAppliedKey = "ragnet.callbudget.applied";
+
+    /// <summary>
+    /// Wraps the registered <see cref="IChatClient"/> with <see cref="CallBudgetChatClient"/>, which
+    /// caps chat calls and tokens per query and per document (#1106).
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Rag.NET opens an <see cref="LlmCallScope"/> for each retrieval and each document it ingests,
+    /// and the decorator counts every chat call against the current one. Once a cap is spent the
+    /// next call is refused with <see cref="CallBudgetExhaustedException"/>, and a step with a
+    /// fallback falls back: HyDE uses the raw query, metadata extraction skips, RAPTOR with
+    /// <c>OnModelFailure = Skip</c> keeps the leaves. A step with no fallback fails the operation
+    /// with <see cref="RagError.CallRefused"/>. Answer generation in <c>AskAsync</c> does not count.
+    /// </para>
+    /// <para>
+    /// It works with or without <c>UseCostBudgeting</c>, so it caps a local model too. Each call
+    /// through the decorator counts, so a retry decorator registered before this call spends a call
+    /// per attempt. Same ordering rule as <c>UseCostBudgeting</c>: register the chat client first;
+    /// one registered afterwards makes resolving the pipeline throw. Idempotent, first wins.
+    /// </para>
+    /// </remarks>
+    /// <param name="builder">The RAG builder.</param>
+    /// <param name="configure">Sets the default caps and strict mode.</param>
+    /// <typeparam name="TBuilder">The builder type.</typeparam>
+    /// <returns>The builder.</returns>
+    /// <exception cref="InvalidOperationException">No <see cref="IChatClient"/> is registered yet.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">A cap is negative.</exception>
+    public static TBuilder UseCallBudgets<TBuilder>(this TBuilder builder, Action<CallBudgetOptions> configure)
+        where TBuilder : IRagBuilder
+    {
+        ArgumentNullException.ThrowIfNull(configure);
+
+        var options = new CallBudgetOptions();
+        configure(options);
+        ThrowIfNegativeCap(options.MaxCallsPerQuery, nameof(CallBudgetOptions.MaxCallsPerQuery), nameof(configure));
+        ThrowIfNegativeCap(options.MaxTokensPerQuery, nameof(CallBudgetOptions.MaxTokensPerQuery), nameof(configure));
+        ThrowIfNegativeCap(options.MaxCallsPerDocument, nameof(CallBudgetOptions.MaxCallsPerDocument), nameof(configure));
+        ThrowIfNegativeCap(options.MaxTokensPerDocument, nameof(CallBudgetOptions.MaxTokensPerDocument), nameof(configure));
+
+        if (ContainsServiceKey(builder.Services, CallBudgetsAppliedKey))
+        {
+            return builder;
+        }
+
+        if (!ServiceDecorationHelper.IsRegistered<IChatClient>(builder.Services))
+        {
+            throw new InvalidOperationException(
+                "UseCallBudgets found no IChatClient registration to decorate. Register the chat client " +
+                "before calling UseCallBudgets: decoration wraps whatever is registered at that point.");
+        }
+
+        builder.Services.AddKeyedSingleton<object>(CallBudgetsAppliedKey, (_, _) => new object());
+        builder.Services.AddSingleton(options);
+
+        var probe = CompositionClaims.Claim<IChatClient>(builder.Services, nameof(UseCallBudgets));
+        ServiceDecorationHelper.Decorate<IChatClient>(builder.Services, (inner, sp) =>
+        {
+            probe.Applied = true;
+            return new CallBudgetChatClient(inner, options, sp.GetService<ILogger<CallBudgetChatClient>>());
+        });
+
+        return builder;
+    }
+
+    private static void ThrowIfNegativeCap(int? value, string propertyName, string paramName)
+    {
+        if (value is < 0)
+        {
+            throw new ArgumentOutOfRangeException(paramName, value,
+                $"CallBudgetOptions.{propertyName} must not be negative; 0 refuses every call.");
+        }
+    }
+
     private static bool ContainsServiceKey(IServiceCollection services, string serviceKey)
     {
         for (int i = 0; i < services.Count; i++)

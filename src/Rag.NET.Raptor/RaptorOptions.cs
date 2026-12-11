@@ -189,7 +189,10 @@ public sealed class RaptorOptions
     /// </para>
     /// <para>
     /// The caller's cancellation and a <see cref="CallRefusedException"/>, such as a spent cost
-    /// budget, propagate with either value, and so does any other exception. An explicit
+    /// budget, propagate with either value, and so does any other exception. The exception is a
+    /// refusal that allows degradation, such as a spent per-document call budget from
+    /// <c>UseCallBudgets</c>: <see cref="ModelFailureHandling.Skip"/> skips the tree for it as for a
+    /// model failure (#1106). An explicit
     /// <c>RaptorTreeRebuilder.RebuildAsync</c> always propagates: its caller asked for the tree.
     /// </para>
     /// </remarks>

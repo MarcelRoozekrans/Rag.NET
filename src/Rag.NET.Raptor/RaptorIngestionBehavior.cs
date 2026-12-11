@@ -338,7 +338,10 @@ public sealed partial class RaptorIngestionBehavior(
         {
             return await BuildTreeAsync(ctx, seed, summaryDocumentId, firstChunkIndex, activity, ct).ConfigureAwait(false);
         }
-        catch (ModelCallException ex) when (options.OnModelFailure == ModelFailureHandling.Skip)
+        // A spent per-operation call budget skips the tree as a model failure does (#1106): the
+        // refusal allows degradation. Any other refusal still propagates.
+        catch (Exception ex) when (options.OnModelFailure == ModelFailureHandling.Skip
+            && ex is ModelCallException or CallRefusedException { AllowsDegradation: true })
         {
             activity?.SetTag("raptor.skipped", true);
             LogTreeSkipped(_logger, summaryDocumentId.Value, ctx.Metadata.DocumentId.Value, ex);

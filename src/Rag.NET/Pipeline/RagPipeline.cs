@@ -76,8 +76,16 @@ public sealed class RagPipeline(
         CancellationToken cancellationToken = default)
     {
         using var activity = RagTelemetry.ActivitySource.StartActivity(QuerySpanName);
+        using var budget = CallBudgetTelemetry.BeginQuery(options);
 
-        return await retriever.RetrieveAsync(query, options, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await retriever.RetrieveAsync(query, options, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            CallBudgetTelemetry.Tag(activity);
+        }
     }
 
     public async Task<RagResponse> AskAsync(
@@ -95,6 +103,9 @@ public sealed class RagPipeline(
         var opts = options ?? new RagOptions();
         var sources = await RetrieveForAskAsync(query, opts, activity, cancellationToken).ConfigureAwait(false);
 
+        // A scope of its own, never capped: the query budget caps retrieval's fan-out, and spending
+        // it must not starve the answer (#1106).
+        using var answer = LlmCallScope.BeginAnswer();
         return await answerEngine.AskAsync(query, sources, opts, cancellationToken).ConfigureAwait(false);
     }
 
@@ -113,9 +124,27 @@ public sealed class RagPipeline(
         var opts = options ?? new RagOptions();
         var sources = await RetrieveForAskAsync(query, opts, activity, cancellationToken).ConfigureAwait(false);
 
-        await foreach (var update in answerEngine.AskStreamingAsync(query, sources, opts, cancellationToken).ConfigureAwait(false))
+        // An iterator's ambient state does not survive a yield, so the answer scope is entered
+        // again around every step of the engine's stream rather than once.
+        LlmCallScope answerScope;
+        using (LlmCallScope.BeginAnswer())
         {
-            yield return update;
+            answerScope = LlmCallScope.Current!;
+        }
+
+        var updates = answerEngine.AskStreamingAsync(query, sources, opts, cancellationToken).GetAsyncEnumerator(cancellationToken);
+        await using (updates.ConfigureAwait(false))
+        {
+            while (true)
+            {
+                using (LlmCallScope.Enter(answerScope))
+                {
+                    if (!await updates.MoveNextAsync().ConfigureAwait(false))
+                        break;
+                }
+
+                yield return updates.Current;
+            }
         }
     }
 
@@ -141,7 +170,13 @@ public sealed class RagPipeline(
             throw;
         }
 
-        var retrievalResult = await retriever.RetrieveAsync(query, retrievalOptions, cancellationToken).ConfigureAwait(false);
+        Result<IReadOnlyList<SearchResult>, RagError> retrievalResult;
+        using (CallBudgetTelemetry.BeginQuery(retrievalOptions))
+        {
+            retrievalResult = await retriever.RetrieveAsync(query, retrievalOptions, cancellationToken).ConfigureAwait(false);
+            CallBudgetTelemetry.Tag(activity);
+        }
+
         if (!retrievalResult.IsSuccess)
         {
             var message = $"Retrieval failed: {retrievalResult.Error}";

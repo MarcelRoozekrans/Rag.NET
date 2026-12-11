@@ -193,8 +193,9 @@ public sealed class FlareAnswerEngine : IAnswerEngine
             return await _scorer.ScoreAsync(sentence, partialAnswer, context, cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) { throw; }
-        // A deliberate refusal is not a model failure: it fails the query instead of degrading it (#948).
-        catch (CallRefusedException) { throw; }
+        // A deliberate refusal is not a model failure: it fails the query instead of degrading it (#948),
+        // unless it allows degradation, as a spent per-operation call budget does (#1106).
+        catch (CallRefusedException refusal) when (!refusal.AllowsDegradation) { throw; }
         catch (Exception ex)
         {
             AnswerEngineLog.FlareScorerThrew(_logger, ex);
@@ -249,8 +250,9 @@ public sealed class FlareAnswerEngine : IAnswerEngine
             return MergeSources(context, result.Value);
         }
         catch (OperationCanceledException) { throw; }
-        // A deliberate refusal is not a model failure: it fails the query instead of degrading it (#948).
-        catch (CallRefusedException) { throw; }
+        // A deliberate refusal is not a model failure: it fails the query instead of degrading it (#948),
+        // unless it allows degradation, as a spent per-operation call budget does (#1106).
+        catch (CallRefusedException refusal) when (!refusal.AllowsDegradation) { throw; }
         catch (Exception ex)
         {
             AnswerEngineLog.FlareLookaheadThrew(_logger, ex);
