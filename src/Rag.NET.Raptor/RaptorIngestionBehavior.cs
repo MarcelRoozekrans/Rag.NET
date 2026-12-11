@@ -463,18 +463,42 @@ public sealed partial class RaptorIngestionBehavior(
     /// The corpus-scope path, with the build claim handed back when the rest of the pipeline fails.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// The tree is not stored until <c>StorageBehavior</c> runs, and storage replaces the standing
     /// tree. A failure there loses the tree although the build succeeded, so the claim is kept only
     /// once the pipeline has completed; otherwise the next ingest builds it again (#1103).
+    /// </para>
+    /// <para>
+    /// <b>Under the corpus tree's lock (#1243).</b> An ingest that built a tree stores it holding
+    /// the <c>DocumentLocks.Shared</c> entry for <see cref="RaptorCorpusDocumentId.Value"/>, which
+    /// <see cref="RaptorTreeRebuilder"/> holds across its writes, so the two never interleave. The
+    /// build ran before the lock, so a rebuild or another ingest that read the leaves later may have
+    /// stored a newer tree meanwhile; then this tree is dropped and only the document is stored.
+    /// The lock is taken after the ingested document's own lock, and nothing takes them the other
+    /// way round. Ordering stops at the process.
+    /// </para>
     /// </remarks>
     private async ValueTask<IngestionResult> HandleCorpusScopeAsync(
         IngestionContext ctx, CancellationToken ct,
         Func<IngestionContext, CancellationToken, ValueTask<IngestionResult>> next)
     {
         var claim = await BuildCorpusScopeAsync(ctx, ct).ConfigureAwait(false);
+        if (claim is null)
+            return await next(ctx, ct).ConfigureAwait(false);
+
         var stored = false;
         try
         {
+            using var corpusHeld = await DocumentLocks.Shared
+                .AcquireAsync(RaptorCorpusDocumentId.Value, ct).ConfigureAwait(false);
+            if (IsSuperseded(claim.Value.Id))
+            {
+                DropCorpusTree(ctx);
+                ReleaseBuildClaim(claim.Value);
+                claim = null;
+                LogIngestTreeSuperseded(_logger, ctx.Metadata.DocumentId.Value);
+            }
+
             var result = await next(ctx, ct).ConfigureAwait(false);
             stored = true;
             if (claim is { } kept)
@@ -487,6 +511,32 @@ public sealed partial class RaptorIngestionBehavior(
             if (!stored && claim is { } held)
                 ReleaseBuildClaim(held);
         }
+    }
+
+    /// <summary>Whether a tree with a higher stamp than <paramref name="stamp"/> is already stored.</summary>
+    /// <param name="stamp">A claim's or a rebuild's stamp.</param>
+    private bool IsSuperseded(long stamp)
+    {
+        lock (_buildGate)
+        {
+            return stamp < _committedStamp;
+        }
+    }
+
+    /// <summary>
+    /// Whether a newer tree was stored while <paramref name="build"/> ran, so storing it would put
+    /// older summaries back. Read under the corpus tree's lock.
+    /// </summary>
+    /// <param name="build">What <see cref="BuildCorpusTreeNowAsync"/> built.</param>
+    internal bool IsCorpusTreeBuildSuperseded(in CorpusTreeBuild build) => IsSuperseded(build.Stamp);
+
+    /// <summary>Removes the corpus tree this ingest built from what it is about to store.</summary>
+    /// <param name="ctx">The ingest, whose own document's chunks stay.</param>
+    private static void DropCorpusTree(IngestionContext ctx)
+    {
+        _ = ctx.EmbeddedChunks.RemoveAll(static c =>
+            string.Equals(c.Chunk.DocumentId.Value, RaptorCorpusDocumentId.Value, StringComparison.Ordinal));
+        _ = ctx.AdditionalAppendOnlyPurgeIds.Remove(RaptorCorpusDocumentId.Value);
     }
 
     /// <summary>Maps stored leaves back to the embedded-chunk shape clustering runs on.</summary>
@@ -845,6 +895,13 @@ public sealed partial class RaptorIngestionBehavior(
             summary = sanitiser.Sanitise(summary, metadata);
         return summary;
     }
+
+    [LoggerMessage(
+        EventName = "raptor_corpus_tree_superseded",
+        Level = LogLevel.Information,
+        Message = "A newer RAPTOR corpus tree was stored while the ingest of '{DocumentId}' built one; " +
+                  "the older tree is dropped and the document is stored without it")]
+    private static partial void LogIngestTreeSuperseded(ILogger logger, string documentId);
 
     [LoggerMessage(
         EventName = "raptor_tree_skipped",

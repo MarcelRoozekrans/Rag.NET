@@ -410,7 +410,8 @@ public class RaptorTreeRebuilderTests
     public async Task Rebuild_KeepsItsBaseline_WhenAnIngestClaimedDuringItsWriteFails()
     {
         var ct = TestContext.Current.CancellationToken;
-        await using var leafStore = new SqliteRaptorLeafStore(":memory:");
+        await using var sqlite = new SqliteRaptorLeafStore(":memory:");
+        var leafStore = new GatedLeafStore(sqlite);
         _helpers.SetupChatClient("a summary");
         _helpers.SetupEmbedder(dims: 8);
         await leafStore.InitializeAsync(ct);
@@ -424,27 +425,22 @@ public class RaptorTreeRebuilderTests
         await leafStore.AddLeavesAsync(
             [.. TwentyLeaves().Take(10).Select((l, i) => l with { DocumentId = "doc-extra", ChunkIndex = i })], ct);
 
-        var ingestWaiting = new TaskCompletionSource();
-        var releaseIngest = new TaskCompletionSource();
+        // The ingest claims while the rebuild writes, then waits for the corpus lock the rebuild holds.
         Task? ingest = null;
         var vectorStore = Substitute.For<IVectorStore>();
         vectorStore.StoreAsync(Arg.Any<IReadOnlyList<EmbeddedChunk>>(), Arg.Any<CancellationToken>())
             .Returns(async _ =>
             {
+                var (claimed, release) = leafStore.HoldNextRead();
                 ingest = behavior.HandleAsync(
                     _helpers.CreateContext(chunkCount: 0, documentId: "doc-mid"),
                     CancellationToken.None,
-                    async (_, _) =>
-                    {
-                        ingestWaiting.SetResult();
-                        await releaseIngest.Task;
-                        throw new IOException("ingest storage failed");
-                    }).AsTask();
-                await ingestWaiting.Task;
+                    static (_, _) => throw new IOException("ingest storage failed")).AsTask();
+                await claimed;
+                release.SetResult();
             });
 
         await new RaptorTreeRebuilder(behavior, vectorStore, new InMemoryBm25Index()).RebuildAsync(ct);
-        releaseIngest.SetResult();
         await Assert.ThrowsAsync<IOException>(() => ingest!);
         var callsBefore = _helpers.ChatClient.ReceivedCalls().Count();
 
@@ -463,7 +459,8 @@ public class RaptorTreeRebuilderTests
     public async Task Ingest_RestoresTheStoredBaseline_WhenNestedClaimsFailInReverseOrder()
     {
         var ct = TestContext.Current.CancellationToken;
-        await using var leafStore = new SqliteRaptorLeafStore(":memory:");
+        await using var sqlite = new SqliteRaptorLeafStore(":memory:");
+        var leafStore = new GatedLeafStore(sqlite);
         _helpers.SetupChatClient("a summary");
         _helpers.SetupEmbedder(dims: 8);
         await leafStore.InitializeAsync(ct);
@@ -473,18 +470,13 @@ public class RaptorTreeRebuilderTests
             new RaptorOptions { TreeScope = RaptorTreeScope.Corpus, CorpusGrowthThreshold = 0.50 }, leafStore);
         await new RaptorTreeRebuilder(behavior, Substitute.For<IVectorStore>(), new InMemoryBm25Index()).RebuildAsync(ct);
 
-        var aWaiting = new TaskCompletionSource();
-        var releaseA = new TaskCompletionSource();
+        // A claims and holds at its leaf read, so B claims, builds and fails to store first.
+        var (aRead, releaseA) = leafStore.HoldNextRead();
         var a = behavior.HandleAsync(
             _helpers.CreateContext(chunkCount: 10, documentId: "doc-a"),
             CancellationToken.None,
-            async (_, _) =>
-            {
-                aWaiting.SetResult();
-                await releaseA.Task;
-                throw new IOException("A's storage failed");
-            }).AsTask();
-        await aWaiting.Task;
+            static (_, _) => throw new IOException("A's storage failed")).AsTask();
+        await aRead;
 
         await Assert.ThrowsAsync<IOException>(async () => await behavior.HandleAsync(
             _helpers.CreateContext(chunkCount: 15, documentId: "doc-b"),
@@ -502,15 +494,17 @@ public class RaptorTreeRebuilderTests
     }
 
     /// <remarks>
-    /// Ingest A claims a build at 30 leaves and completes only after a rebuild stored a tree over
-    /// 45. A's completion must not lower the baseline to 30: the next ingest at 46 leaves would
-    /// build again instead of waiting for 68.
+    /// <b>This is #1243.</b> Ingest A claims a build at 30 leaves and, while it summarises, a rebuild
+    /// stores a tree over 45. A's tree is the older one, so A must drop it instead of storing it over
+    /// the rebuild's, while its own document's chunks are still stored. Nor may A's completion lower
+    /// the baseline to 30: the next ingest at 46 leaves would build again instead of waiting for 68.
     /// </remarks>
     [Fact]
-    public async Task Ingest_KeepsANewerRebuildsBaseline_WhenItCompletesAfterTheRebuild()
+    public async Task Ingest_DropsItsOlderTree_WhenARebuildStoredANewerOneWhileItBuilt()
     {
         var ct = TestContext.Current.CancellationToken;
-        await using var leafStore = new SqliteRaptorLeafStore(":memory:");
+        await using var sqlite = new SqliteRaptorLeafStore(":memory:");
+        var leafStore = new GatedLeafStore(sqlite);
         _helpers.SetupChatClient("a summary");
         _helpers.SetupEmbedder(dims: 8);
         await leafStore.InitializeAsync(ct);
@@ -521,24 +515,28 @@ public class RaptorTreeRebuilderTests
         var rebuilder = new RaptorTreeRebuilder(behavior, Substitute.For<IVectorStore>(), new InMemoryBm25Index());
         await rebuilder.RebuildAsync(ct);
 
-        var aWaiting = new TaskCompletionSource();
-        var releaseA = new TaskCompletionSource();
+        var (aRead, releaseA) = leafStore.HoldNextRead();
+        IngestionContext? stored = null;
         var a = behavior.HandleAsync(
             _helpers.CreateContext(chunkCount: 10, documentId: "doc-a"),
             CancellationToken.None,
-            async (c, _) =>
+            (c, _) =>
             {
-                aWaiting.SetResult();
-                await releaseA.Task;
-                return new IngestionResult { DocumentId = c.Metadata.DocumentId, ChunksStored = 0 };
+                stored = c;
+                return ValueTask.FromResult(new IngestionResult { DocumentId = c.Metadata.DocumentId, ChunksStored = 0 });
             }).AsTask();
-        await aWaiting.Task;
+        await aRead;
 
         await leafStore.AddLeavesAsync(
             [.. TwentyLeaves().Take(15).Select((l, i) => l with { DocumentId = "doc-extra", ChunkIndex = i })], ct);
-        await rebuilder.RebuildAsync(ct);
+        Assert.True(await rebuilder.RebuildAsync(ct) > 0);
         releaseA.SetResult();
         await a;
+
+        Assert.NotNull(stored);
+        Assert.DoesNotContain(stored.EmbeddedChunks, c => string.Equals(c.Chunk.DocumentId.Value, RaptorCorpusDocumentId.Value, StringComparison.Ordinal));
+        Assert.DoesNotContain(RaptorCorpusDocumentId.Value, stored.AdditionalAppendOnlyPurgeIds);
+        Assert.Equal(10, stored.EmbeddedChunks.Count(c => string.Equals(c.Chunk.DocumentId.Value, "doc-a", StringComparison.Ordinal)));
 
         var callsBefore = _helpers.ChatClient.ReceivedCalls().Count();
         var next = _helpers.CreateContext(chunkCount: 1, documentId: "doc-late");
@@ -548,14 +546,51 @@ public class RaptorTreeRebuilderTests
     }
 
     /// <remarks>
-    /// Ingests A and B claim builds at 30 and 45 leaves and both store their trees. Whichever
-    /// completes first, the baseline ends at B's 45, the newer clustering, so an ingest at 46
-    /// leaves waits for 68.
+    /// <b>This is #1243.</b> A rebuild reads 20 leaves and, while it summarises, an ingest stores a
+    /// tree over 30. The rebuild's tree is the older one, so it writes nothing, dense, BM25 or
+    /// sparse, and returns zero: it stored no summaries.
     /// </remarks>
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task Ingest_KeepsTheNewestStoredBaseline_WhicheverIngestCompletesFirst(bool olderFirst)
+    [Fact]
+    public async Task Rebuild_WritesNothing_WhenAnIngestStoredANewerTreeWhileItBuilt()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var sqlite = new SqliteRaptorLeafStore(":memory:");
+        var leafStore = new GatedLeafStore(sqlite);
+        _helpers.SetupChatClient("a summary");
+        _helpers.SetupEmbedder(dims: 8);
+        await leafStore.InitializeAsync(ct);
+        await leafStore.AddLeavesAsync(TwentyLeaves(), ct);
+        var behavior = new RaptorIngestionBehavior(
+            _helpers.ChatClient, _helpers.Embedder,
+            new RaptorOptions { TreeScope = RaptorTreeScope.Corpus, CorpusGrowthThreshold = 0.50 }, leafStore);
+        await new RaptorTreeRebuilder(behavior, Substitute.For<IVectorStore>(), new InMemoryBm25Index()).RebuildAsync(ct);
+
+        var vectorStore = Substitute.For<IVectorStore, ISparseSearchable>();
+        using var bm25 = new InMemoryBm25Index();
+        var generator = SummaryTermGenerator();
+        var (rebuildRead, releaseRebuild) = leafStore.HoldNextRead();
+        var rebuild = new RaptorTreeRebuilder(behavior, vectorStore, bm25, generator, logger: null).RebuildAsync(ct);
+        await rebuildRead;
+
+        await behavior.HandleAsync(
+            _helpers.CreateContext(chunkCount: 10, documentId: "doc-a"),
+            CancellationToken.None,
+            static (c, _) => ValueTask.FromResult(new IngestionResult { DocumentId = c.Metadata.DocumentId, ChunksStored = 0 }));
+        releaseRebuild.SetResult();
+
+        Assert.Equal(0, await rebuild);
+        Assert.Empty(vectorStore.ReceivedCalls());
+        Assert.Empty(bm25.Search("summary", topK: 10));
+    }
+
+    /// <remarks>
+    /// <b>This is #1243.</b> On Pinecone a sparse upsert replaces whole records, so a rebuild's sparse
+    /// write that lands after an ingest stored a newer tree puts the older summaries back. The
+    /// ingest that claims while the rebuild writes must wait for the rebuild's last write before it
+    /// stores its own tree.
+    /// </remarks>
+    [Fact]
+    public async Task Ingest_StoresItsTreeOnlyAfterTheRebuildsSparseWrite()
     {
         var ct = TestContext.Current.CancellationToken;
         await using var leafStore = new SqliteRaptorLeafStore(":memory:");
@@ -566,33 +601,95 @@ public class RaptorTreeRebuilderTests
         var behavior = new RaptorIngestionBehavior(
             _helpers.ChatClient, _helpers.Embedder,
             new RaptorOptions { TreeScope = RaptorTreeScope.Corpus, CorpusGrowthThreshold = 0.50 }, leafStore);
+
+        var ingestStoring = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var storingDuringSparseWrite = true;
+        Task? ingest = null;
+        var vectorStore = Substitute.For<IVectorStore, ISparseSearchable>();
+        ((ISparseSearchable)vectorStore)
+            .StoreSparseAsync(Arg.Any<IReadOnlyList<(EmbeddedChunk, SparseVector)>>(), Arg.Any<CancellationToken>())
+            .Returns(async _ =>
+            {
+                ingest = behavior.HandleAsync(
+                    _helpers.CreateContext(chunkCount: 10, documentId: "doc-a"),
+                    CancellationToken.None,
+                    (c, _) =>
+                    {
+                        ingestStoring.SetResult();
+                        return ValueTask.FromResult(new IngestionResult { DocumentId = c.Metadata.DocumentId, ChunksStored = 0 });
+                    }).AsTask();
+
+                // Long enough for the ingest to build in memory and reach its store if nothing holds it.
+                var first = await Task.WhenAny(ingestStoring.Task, Task.Delay(TimeSpan.FromSeconds(2), ct));
+                storingDuringSparseWrite = first == ingestStoring.Task;
+            });
+
+        await new RaptorTreeRebuilder(behavior, vectorStore, new InMemoryBm25Index(), SummaryTermGenerator(), logger: null)
+            .RebuildAsync(ct);
+        await ingest!;
+
+        Assert.False(storingDuringSparseWrite);
+        Assert.True(ingestStoring.Task.IsCompleted);
+    }
+
+    /// <remarks>
+    /// Ingests A and B claim builds at 30 and 45 leaves. Whichever stores first, the baseline ends at
+    /// B's 45, the newer clustering, so an ingest at 46 leaves waits for 68. When B stores first, A
+    /// drops its older tree (#1243).
+    /// </remarks>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Ingest_KeepsTheNewestStoredBaseline_WhicheverIngestStoresFirst(bool olderFirst)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var sqlite = new SqliteRaptorLeafStore(":memory:");
+        var leafStore = new GatedLeafStore(sqlite);
+        _helpers.SetupChatClient("a summary");
+        _helpers.SetupEmbedder(dims: 8);
+        await leafStore.InitializeAsync(ct);
+        await leafStore.AddLeavesAsync(TwentyLeaves(), ct);
+        var behavior = new RaptorIngestionBehavior(
+            _helpers.ChatClient, _helpers.Embedder,
+            new RaptorOptions { TreeScope = RaptorTreeScope.Corpus, CorpusGrowthThreshold = 0.50 }, leafStore);
         await new RaptorTreeRebuilder(behavior, Substitute.For<IVectorStore>(), new InMemoryBm25Index()).RebuildAsync(ct);
 
-        (Task Ingest, TaskCompletionSource Release) Start(int chunks, string documentId, out Task waiting)
-        {
-            var reached = new TaskCompletionSource();
-            var release = new TaskCompletionSource();
-            waiting = reached.Task;
-            var ingest = behavior.HandleAsync(
+        Task Ingest(int chunks, string documentId, TaskCompletionSource? storing = null, Task? storeAfter = null) =>
+            behavior.HandleAsync(
                 _helpers.CreateContext(chunkCount: chunks, documentId: documentId),
                 CancellationToken.None,
                 async (c, _) =>
                 {
-                    reached.SetResult();
-                    await release.Task;
+                    storing?.SetResult();
+                    if (storeAfter is not null)
+                        await storeAfter;
                     return new IngestionResult { DocumentId = c.Metadata.DocumentId, ChunksStored = 0 };
                 }).AsTask();
-            return (ingest, release);
-        }
 
-        var a = Start(10, "doc-a", out var aWaiting);
-        await aWaiting;
-        var b = Start(15, "doc-b", out var bWaiting);
-        await bWaiting;
-        foreach (var (ingest, release) in olderFirst ? new[] { a, b } : [b, a])
+        if (olderFirst)
         {
-            release.SetResult();
-            await ingest;
+            // A sits in its store, holding the corpus lock, until B has claimed.
+            var aStoring = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var bClaimed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var a = Ingest(10, "doc-a", aStoring, bClaimed.Task);
+            await aStoring.Task;
+            var (bRead, releaseB) = leafStore.HoldNextRead();
+            var b = Ingest(15, "doc-b");
+            await bRead;
+            releaseB.SetResult();
+            bClaimed.SetResult();
+            await a;
+            await b;
+        }
+        else
+        {
+            // A claims and holds at its leaf read; B claims, builds and stores first.
+            var (aRead, releaseA) = leafStore.HoldNextRead();
+            var a = Ingest(10, "doc-a");
+            await aRead;
+            await Ingest(15, "doc-b");
+            releaseA.SetResult();
+            await a;
         }
 
         var callsBefore = _helpers.ChatClient.ReceivedCalls().Count();
