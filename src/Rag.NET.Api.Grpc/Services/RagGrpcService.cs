@@ -29,7 +29,8 @@ internal sealed class RagGrpcService(
         };
 
         using var stream = new MemoryStream(Encoding.UTF8.GetBytes(request.Content));
-        var result = await pipeline.IngestAsync(stream, metadata, cancellationToken: context.CancellationToken).ConfigureAwait(false);
+        var result = await pipeline.IngestAsync(
+            stream, metadata, ProtoOptionsMapper.ToIngestionOptions(request.Options), cancellationToken: context.CancellationToken).ConfigureAwait(false);
 
         if (!result.IsSuccess)
             throw new RpcException(new Status(ToStatusCode(result.Error), $"Ingestion failed: {result.Error}"));
