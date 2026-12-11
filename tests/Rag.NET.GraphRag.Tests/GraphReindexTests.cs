@@ -645,6 +645,7 @@ public sealed class GraphReindexTests
     /// A merged entity keeps every contributor's chunk ids but takes its type and source document
     /// from its last write. "Acme" was written by extraction last, and a mind map of "maponly" also
     /// named it; "Topic" was extracted from "hidden" and then written by a mind map of "mapped".
+    /// Each document's own contributions decide, so "hidden" fails although no row names it (#1197).
     /// </remarks>
     [Fact]
     public async Task MissingGraphChunksFailOnlyADocumentKnownToHaveThem()
@@ -657,9 +658,36 @@ public sealed class GraphReindexTests
 
         Assert.Null(await sut.PrepareDocumentAsync("mapped", embedding, ct));
         Assert.Null(await sut.PrepareDocumentAsync("maponly", embedding, ct));
-        Assert.Null(await sut.PrepareDocumentAsync("hidden", embedding, ct));
         Assert.Null(await sut.PrepareDocumentAsync("unknown", embedding, ct));
-        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => sut.PrepareDocumentAsync("extracted", embedding, ct));
+        Assert.Null(await sut.PrepareDocumentAsync("untyped", embedding, ct));
+        foreach (var documentId in new[] { "extracted", "hidden" })
+        {
+            var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => sut.PrepareDocumentAsync(documentId, embedding, ct));
+            Assert.Contains("Re-ingest", ex.Message, StringComparison.Ordinal);
+        }
+    }
+
+    /// <remarks>
+    /// #1197: "doc-a" and "doc-b" both extract "Acme", and the merged row names "doc-b" as its
+    /// source. "doc-a" still contributed an extracted entity, so once its graph chunks are gone the
+    /// re-index has to fail it, not stamp it current without them.
+    /// </remarks>
+    [Fact]
+    public async Task MissingGraphChunksFailADocumentWhoseEntitiesWereAllMergedIntoAnothersRow()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var fixture = await IngestAsync(
+            extraction: """{"entities":[{"name":"Acme","type":"Organization","description":"Makes anvils"}],"relationships":[]}""",
+            documentIds: ["doc-a", "doc-b"]);
+        var acme = Assert.Single((await fixture.Provider.GetRequiredService<IGraphStore>().GetFullGraphAsync(ct)).Entities);
+        Assert.Equal("doc-b", acme.SourceDocumentId);
+        await fixture.Chunks.DeleteByDocumentIdAsync("doc-a", ct);
+        fixture.Embedder.Model = "b";
+        var embedding = new ReindexEmbedding(fixture.Embedder, ModelB, purposes: null, batchSize: 100);
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            fixture.Provider.GetRequiredService<GraphChunkReembedder>().PrepareDocumentAsync("doc-a", embedding, ct));
+
         Assert.Contains("Re-ingest", ex.Message, StringComparison.Ordinal);
     }
 
@@ -709,6 +737,16 @@ public sealed class GraphReindexTests
             ],
             [],
             []));
+        graph.GetDocumentContributionsAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(call =>
+            (IReadOnlyList<GraphContribution>)(call.Arg<string>() switch
+            {
+                "mapped" => [new GraphContribution("Topic", "mind_map_node")],
+                "hidden" => [new GraphContribution("Topic", "Concept")],
+                "extracted" => [new GraphContribution("Acme", "Organization")],
+                "maponly" => [new GraphContribution("Acme", "mind_map_node")],
+                "untyped" => [new GraphContribution("Acme", null)],
+                _ => [],
+            }));
         return graph;
     }
 

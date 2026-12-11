@@ -340,6 +340,35 @@ public sealed class GraphStoreBatchReadTests
     }
 
     /// <remarks>
+    /// The default reads only the source document id each row keeps, so the two agree for the last
+    /// writer of every entity and differ only where the override is the point: an earlier
+    /// contributor of a merged entity, which the default cannot see (#1197).
+    /// </remarks>
+    [Fact]
+    public async Task TheContributionDefaultAgreesWithTheOverrideForTheLastWriterAndMissesEarlierOnes()
+    {
+        await using var store = new SqliteGraphStore(":memory:");
+        var ct = TestContext.Current.CancellationToken;
+        await store.AddEntitiesAsync(
+        [
+            new GraphEntity("Acme", "Organization", "from docA") { SourceDocumentId = "docA", SourceChunkIds = ["docA_0"] },
+            new GraphEntity("Alpha", "Field", "only docA") { SourceDocumentId = "docA", SourceChunkIds = ["docA_1"] },
+        ], ct);
+        await store.AddEntitiesAsync(
+            [new GraphEntity("Acme", "Organization", "from docB") { SourceDocumentId = "docB", SourceChunkIds = ["docB_0"] }], ct);
+
+        IGraphStore viaDefaults = new DefaultShim(store);
+
+        Assert.Equal(
+            await store.GetDocumentContributionsAsync("docB", ct),
+            await viaDefaults.GetDocumentContributionsAsync("docB", ct));
+        Assert.Equal([new GraphContribution("Alpha", "Field")], await viaDefaults.GetDocumentContributionsAsync("docA", ct));
+        Assert.Equal(2, (await store.GetDocumentContributionsAsync("docA", ct)).Count);
+        Assert.Empty(await viaDefaults.GetDocumentContributionsAsync("unknown", ct));
+        await Assert.ThrowsAsync<ArgumentException>(() => viaDefaults.GetDocumentContributionsAsync("", ct));
+    }
+
+    /// <remarks>
     /// #1111: two relationships with the same endpoints and description from different chunks are
     /// two relationships. The default batch read collapsed them, so the access check saw only one
     /// set of source chunks; it now agrees with the SQLite read, which returns every row.

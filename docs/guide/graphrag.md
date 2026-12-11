@@ -384,12 +384,13 @@ keeps one copy. Either way, a lookup that missed some chunks would let the delet
 them. The exception is `ReembedAllAsync` on a graph
 chunk store shared with the documents, described below. With a store that cannot read back every chunk,
 such as a federation with a member that cannot, each stale document fails and its graph chunks are
-left as they are. A document that is the source of an extracted entity, but whose graph chunks
-cannot be read, fails with a message to re-ingest it, instead of being stamped current without them;
-that is the state a write that failed after its delete leaves behind. A document whose extracted
-entities were all merged into entities another document wrote last is not recognised this way: the
-graph records only the last writer as an entity's source, so after such a failed write it is stamped
-current without its graph chunks, until you re-ingest it (#1197).
+left as they are. A document that contributed an extracted entity, but whose graph chunks cannot
+be read, fails with a message to re-ingest it, instead of being stamped current without them; that
+is the state a write that failed after its delete leaves behind. Whether a document contributed one
+comes from `IGraphStore.GetDocumentContributionsAsync`, which `SqliteGraphStore` answers per
+document, so a document whose entities were all merged into rows another document wrote last is
+recognised too (#1197). Other `IGraphStore` implementations get a default that matches an entity's
+source document, which names only its last writer; override it to recognise such a document.
 
 **After upgrading, once:** if you ran `ReindexStaleAsync` after a model switch or a purpose-profile
 change on an earlier release, your documents are stamped current while their graph chunks hold the

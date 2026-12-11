@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -44,8 +43,9 @@ namespace Rag.NET.GraphRag;
 /// already removed a document's graph chunks, and deleting again would remove its new chunks.
 /// </para>
 /// <para>
-/// <b>Missing graph chunks fail the document.</b> A document the graph names as a source of a
-/// GraphRAG entity has entity chunks. When none can be read, because a write after a delete failed
+/// <b>Missing graph chunks fail the document.</b> A document that contributed an extracted entity
+/// to the graph, by <see cref="IGraphStore.GetDocumentContributionsAsync"/>, has entity chunks, also
+/// when the merged entity names another document as its source. When none can be read, because a write after a delete failed
 /// or the store cannot read them back, returning nothing would let the run stamp the document
 /// current with its graph chunks gone. The document fails instead, with a message to re-ingest it.
 /// </para>
@@ -62,9 +62,6 @@ public sealed partial class GraphChunkReembedder : IReindexParticipant
     private readonly EmbeddingVersioningOptions? _versioning;
     private readonly ILogger _logger;
     private readonly IVectorStore? _documentStore;
-
-    /// <summary>The graph's sources, read once per run, and only when a document has no graph chunks.</summary>
-    private readonly ConditionalWeakTable<ReindexEmbedding, Task<GraphSources>> _sources = new();
 
     /// <summary>Creates the re-embedder; <c>UseGraphRag</c> registers one.</summary>
     /// <param name="chunkStore">The graph's chunk store.</param>
@@ -117,12 +114,11 @@ public sealed partial class GraphChunkReembedder : IReindexParticipant
         var chunks = await ReadAsync(Lookup(), documentId, cancellationToken).ConfigureAwait(false);
         if (chunks.Count == 0)
         {
-            var sources = await _sources.GetValue(embedding, _ => ReadSourcesAsync(cancellationToken)).ConfigureAwait(false);
-            if (sources.WithEntities.Contains(documentId))
+            if (await ExtractedEntitiesAsync(documentId, cancellationToken).ConfigureAwait(false))
             {
                 throw new InvalidOperationException(
                     $"GraphRAG's chunk store holds no entity or relationship chunks for document '{documentId}', "
-                    + "although the graph names it as the source of an entity. They were lost, or the store cannot "
+                    + "although the graph records entities extracted from it. They were lost, or the store cannot "
                     + "read them back by key. Re-ingest the document to write them again.");
             }
 
@@ -190,8 +186,8 @@ public sealed partial class GraphChunkReembedder : IReindexParticipant
         var reindexed = new List<string>();
         var failed = new List<(string DocumentId, string Error)>();
 
-        var sources = await _sources.GetValue(embedding, _ => ReadSourcesAsync(cancellationToken)).ConfigureAwait(false);
-        foreach (var documentId in sources.All.Order(StringComparer.Ordinal))
+        var sources = await ReadSourcesAsync(cancellationToken).ConfigureAwait(false);
+        foreach (var documentId in sources.Order(StringComparer.Ordinal))
         {
             cancellationToken.ThrowIfCancellationRequested();
             try
@@ -427,29 +423,32 @@ public sealed partial class GraphChunkReembedder : IReindexParticipant
     }
 
     /// <summary>
-    /// Reads which documents the graph names: every one an entity or relationship records, and those
-    /// known to have entity chunks.
+    /// Whether the graph records an entity extracted from the document, which then has entity chunks.
     /// </summary>
     /// <remarks>
-    /// A merged entity keeps the chunk ids of every document that contributed, extraction and mind
-    /// maps alike, but its type and source document id come from its last write. So every recorded
-    /// document is a candidate, and a document counts as having entity chunks only when it is the
-    /// source document of an entity that is not a mind-map node: that write was extraction's. A
-    /// document known only through merged chunk ids is not assumed to have chunks.
+    /// Asks the graph store per document (#1197): a merged entity takes its type and source document
+    /// from its last write, so the full graph loses every earlier contributor. A contribution counts
+    /// when its type is known and is not a mind-map node's, as mind maps write no graph chunks.
     /// </remarks>
-    private async Task<GraphSources> ReadSourcesAsync(CancellationToken ct)
+    private async Task<bool> ExtractedEntitiesAsync(string documentId, CancellationToken ct)
+    {
+        var contributions = await _graphStore.GetDocumentContributionsAsync(documentId, ct).ConfigureAwait(false);
+        return contributions.Any(c => c.Type is not null && !string.Equals(c.Type, MindMapNodeType, StringComparison.Ordinal));
+    }
+
+    /// <summary>Reads which documents the graph names: every one an entity or relationship records.</summary>
+    /// <remarks>
+    /// A merged entity keeps the chunk ids of every document that contributed, extraction and mind
+    /// maps alike, while its source document id names only its last writer, so both are read.
+    /// </remarks>
+    private async Task<HashSet<string>> ReadSourcesAsync(CancellationToken ct)
     {
         var graph = await _graphStore.GetFullGraphAsync(ct).ConfigureAwait(false);
         var all = new HashSet<string>(StringComparer.Ordinal);
-        var withEntities = new HashSet<string>(StringComparer.Ordinal);
         foreach (var entity in graph.Entities)
         {
             AddSource(all, entity.SourceDocumentId);
             AddChunkSources(all, entity.SourceChunkIds);
-            if (!string.Equals(entity.Type, MindMapNodeType, StringComparison.Ordinal))
-            {
-                AddSource(withEntities, entity.SourceDocumentId);
-            }
         }
 
         foreach (var relationship in graph.Relationships)
@@ -458,7 +457,7 @@ public sealed partial class GraphChunkReembedder : IReindexParticipant
             AddChunkSources(all, relationship.SourceChunkIds);
         }
 
-        return new GraphSources(all, withEntities);
+        return all;
     }
 
     private static void AddChunkSources(HashSet<string> sources, IReadOnlyList<string> chunkIds)
@@ -482,11 +481,6 @@ public sealed partial class GraphChunkReembedder : IReindexParticipant
 
     /// <summary>The entity type mind-map nodes are written with; mind maps write no graph chunks.</summary>
     private const string MindMapNodeType = "mind_map_node";
-
-    /// <summary>The documents the graph names.</summary>
-    /// <param name="All">Every document an entity or relationship records, by source id or chunk id.</param>
-    /// <param name="WithEntities">The source documents of extracted entities, which have entity chunks.</param>
-    private sealed record GraphSources(HashSet<string> All, HashSet<string> WithEntities);
 
     /// <summary>
     /// Replaces graph chunks: everything under <paramref name="replaced"/>, when given, then only
