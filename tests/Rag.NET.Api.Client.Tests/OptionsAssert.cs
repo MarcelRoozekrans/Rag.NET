@@ -123,6 +123,18 @@ internal static class OptionsAssert
         MaxLlmTokens = 5,
     };
 
+    /// <summary>An <see cref="IngestionOptions"/> with every field away from its default.</summary>
+    public static IngestionOptions FullIngestion() => new()
+    {
+        Overwrite = true,
+        MaxDegreeOfParallelism = 4,
+        StopOnFirstError = true,
+        EmbedBatchSize = 7,
+        MaxConcurrentEmbeddingBatches = 3,
+        MaxLlmCalls = 0,
+        MaxLlmTokens = 5,
+    };
+
     /// <summary>A <see cref="RagOptions"/> with every carried field set, retrieval in the full form.</summary>
     public static RagOptions FullAsk() => new()
     {
