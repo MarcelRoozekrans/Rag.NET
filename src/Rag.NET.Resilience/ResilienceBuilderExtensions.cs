@@ -130,7 +130,7 @@ public static class ResilienceBuilderExtensions
             ServiceDecorationHelper.Decorate<IEmbeddingGenerator<string, Embedding<float>>>(
                 builder.Services, (inner, sp) =>
                 {
-                    embeddingProbe.Applied = true;
+                    embeddingProbe.MarkApplied(sp);
                     return new ResilientEmbeddingGenerator(inner, ResolvePipeline(sp));
                 });
         }
@@ -140,7 +140,7 @@ public static class ResilienceBuilderExtensions
             ServiceDecorationHelper.Decorate<IVectorStore>(
                 builder.Services, (inner, sp) =>
                 {
-                    storeProbe.Applied = true;
+                    storeProbe.MarkApplied(sp);
                     return ResilientVectorStore.Create(inner, ResolvePipeline(sp));
                 });
         }
@@ -273,7 +273,7 @@ public static class ResilienceBuilderExtensions
 
         builder.Services.AddSingleton<IChatClient>(sp =>
         {
-            probe.Applied = true;
+            probe.MarkApplied(sp);
             var chain = new List<IChatClient>(options.Clients.Count);
             foreach (var factory in options.Clients)
             {
@@ -360,7 +360,7 @@ public static class ResilienceBuilderExtensions
                 (_, _) => new TokenBucketRateLimiterAdapter(chatRpm, "chat", maxQueuedRequests));
             ServiceDecorationHelper.Decorate<IChatClient>(builder.Services, (inner, sp) =>
             {
-                probe.Applied = true;
+                probe.MarkApplied(sp);
                 return new RateLimitedChatClient(inner, sp.GetRequiredKeyedService<IRateLimiter>(ChatRateLimiterKey));
             });
         }
@@ -374,7 +374,7 @@ public static class ResilienceBuilderExtensions
                 (_, _) => new TokenBucketRateLimiterAdapter(embeddingRpm, "embedding", maxQueuedRequests));
             ServiceDecorationHelper.Decorate<IEmbeddingGenerator<string, Embedding<float>>>(builder.Services, (inner, sp) =>
             {
-                probe.Applied = true;
+                probe.MarkApplied(sp);
                 return new RateLimitedEmbeddingGenerator(inner, sp.GetRequiredKeyedService<IRateLimiter>(EmbeddingRateLimiterKey));
             });
         }

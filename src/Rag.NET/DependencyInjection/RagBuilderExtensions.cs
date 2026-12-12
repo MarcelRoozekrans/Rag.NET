@@ -245,7 +245,7 @@ public static class RagBuilderExtensions
         {
             ServiceDecorationHelper.Decorate<IChatClient>(services, (inner, sp) =>
             {
-                chatProbe.Applied = true;
+                chatProbe.MarkApplied(sp);
                 return new CostTrackingChatClient(inner, sp.GetRequiredService<ICostLedger>(), options,
                     sp.GetService<ILogger<CostTrackingChatClient>>());
             });
@@ -255,7 +255,7 @@ public static class RagBuilderExtensions
         {
             ServiceDecorationHelper.Decorate<IEmbeddingGenerator<string, Embedding<float>>>(services, (inner, sp) =>
             {
-                embeddingProbe.Applied = true;
+                embeddingProbe.MarkApplied(sp);
                 return new CostTrackingEmbeddingGenerator(inner, sp.GetRequiredService<ICostLedger>(), options,
                     sp.GetService<ILogger<CostTrackingEmbeddingGenerator>>());
             });
@@ -348,7 +348,7 @@ public static class RagBuilderExtensions
         var probe = CompositionClaims.Claim<IChatClient>(builder.Services, nameof(UseCallBudgets));
         ServiceDecorationHelper.Decorate<IChatClient>(builder.Services, (inner, sp) =>
         {
-            probe.Applied = true;
+            probe.MarkApplied(sp);
             return new CallBudgetChatClient(inner, options, sp.GetService<ILogger<CallBudgetChatClient>>());
         });
 

@@ -43,10 +43,10 @@ internal sealed class CompositionClaimRegistry(IServiceCollection services)
             var claim = _claims[i];
 
             // Resolving is what runs the decorator factory, so the probe is only meaningful after.
-            if (claim.Probe.Applied || !IsResolvableFromTheRoot(claim.Surface))
+            if (claim.Probe.IsApplied(serviceProvider) || !IsResolvableFromTheRoot(claim.Surface))
                 continue;
 
-            if (serviceProvider.GetService(claim.Surface) is null || claim.Probe.Applied)
+            if (serviceProvider.GetService(claim.Surface) is null || claim.Probe.IsApplied(serviceProvider))
                 continue;
 
             throw new InvalidOperationException(Describe(claim));
