@@ -567,13 +567,16 @@ public class PgVectorStoreTests : IAsyncLifetime
     [Fact]
     public async Task SearchAsync_MetadataFilterOverTheHnswIndex_StillReturnsItsMatches()
     {
-        // pgvector applies the metadata filter AFTER the index has chosen its candidates, and
-        // hnsw.iterative_scan defaults to off — so a selective filter can discard every candidate
-        // and return nothing. The planner only picks the index for this shape at much larger
-        // scales, so the database forces it: the point under test is what happens WHEN the index
-        // is used, not when the planner decides to use it.
+        // pgvector applies the metadata filter AFTER the index has chosen its candidates, and with
+        // hnsw.iterative_scan off a selective filter can discard every candidate and return
+        // nothing. It defaulted to off before pgvector 1.0 and a server can still be configured
+        // that way, so the database pins it off: the store must not depend on the server default.
+        // The planner only picks the index for this shape at much larger scales, so the database
+        // forces it too: the point under test is what happens WHEN the index is used, not when
+        // the planner decides to use it.
         var connectionString = await CreateDatabaseAsync("hnsw_filter");
         await ExecuteAsync(_postgres.GetConnectionString(), "ALTER DATABASE hnsw_filter SET enable_seqscan = off");
+        await ExecuteAsync(_postgres.GetConnectionString(), "ALTER DATABASE hnsw_filter SET hnsw.iterative_scan = off");
 
         using var store = new PgVectorStore(connectionString, vectorDimensions: 3);
         await store.InitializeAsync(TestContext.Current.CancellationToken);
