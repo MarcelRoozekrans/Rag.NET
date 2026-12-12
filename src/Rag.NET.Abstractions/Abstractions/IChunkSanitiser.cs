@@ -7,7 +7,9 @@ namespace Rag.NET.Abstractions;
 /// Implementations should replace injection patterns with [REDACTED] and log a warning.
 /// Must not throw on a failure, such as a failed model call: return the original text instead.
 /// Cancellation and a deliberate refusal (<see cref="CallRefusedException"/>, such as a spent
-/// cost budget) propagate, so the document fails rather than being stored unsanitised.
+/// cost budget) propagate, so the document fails rather than being stored unsanitised. A refusal
+/// whose <see cref="CallRefusedException.AllowsDegradation"/> is <see langword="true"/>, a spent
+/// per-operation call budget, may take the same fallback as a failed call instead (#1106).
 /// </summary>
 public interface IChunkSanitiser
 {

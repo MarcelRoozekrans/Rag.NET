@@ -20,6 +20,21 @@ message IngestRequest {
   string file_name    = 3;
   string content_type = 4;
   map<string,string> tags = 5;
+  // Left out means the in-process defaults, as a caller passing no IngestionOptions gets.
+  IngestionOptionsProto options = 6;
+}
+
+// IngestionOptions. Every field is optional: one that is left out takes the in-process default.
+// max_degree_of_parallelism and stop_on_first_error steer a provider run; Ingest takes one
+// document and ignores them, as the in-process IngestAsync does.
+message IngestionOptionsProto {
+  optional bool  overwrite                        = 1;
+  optional int32 max_degree_of_parallelism        = 2;
+  optional bool  stop_on_first_error              = 3;
+  optional int32 embed_batch_size                 = 4;
+  optional int32 max_concurrent_embedding_batches = 5;
+  optional int32 max_llm_calls                    = 6;
+  optional int32 max_llm_tokens                   = 7;
 }
 
 message IngestResponse {
@@ -110,6 +125,8 @@ message RetrievalOptionsProto {
   optional bool   use_parent_document               = 25;
   optional bool   use_tag_retrieval                 = 26;
   optional bool   use_time_weighting                = 27;
+  optional int32  max_llm_calls                     = 28;
+  optional int32  max_llm_tokens                    = 29;
 }
 
 message EnsembleOptionsProto {

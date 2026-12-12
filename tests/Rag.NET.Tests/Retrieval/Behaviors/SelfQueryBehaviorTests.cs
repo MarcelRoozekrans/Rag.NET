@@ -1,6 +1,7 @@
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using NSubstitute;
+using NSubstitute.ExceptionExtensions;
 using Rag.NET.Models;
 using Rag.NET.Models.Options;
 using Rag.NET.Retrieval;
@@ -175,6 +176,49 @@ public class SelfQueryBehaviorTests
         Assert.Null(getCapture()!.Options.Filter);
         Assert.Null(getCapture()!.Options.EmbeddingTextOverride);
         Assert.Contains(fakeLogger.Entries, e => e.Level == LogLevel.Warning);
+    }
+
+    // ── A spent call budget turns self-query off; any other refusal fails the query ──
+
+    [Fact]
+    public async Task WhenCallBudgetIsSpent_OriginalContextPassedToNext()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var chatClient = Substitute.For<IChatClient>();
+        chatClient.GetResponseAsync(Arg.Any<IEnumerable<ChatMessage>>(), Arg.Any<ChatOptions?>(), Arg.Any<CancellationToken>())
+            .ThrowsAsync(new CallBudgetExhaustedException(LlmCallScopeKind.Query, CallBudgetLimit.Calls, 1, 1));
+
+        var fakeLogger = new FakeLogger();
+        var sut = new SelfQueryBehavior { ChatClient = chatClient, SelfQueryOptions = new SelfQueryOptions() };
+        var ctx = MakeCtx() with { Logger = fakeLogger };
+        var (next, getCapture) = CapturingNext();
+
+        await sut.HandleAsync(ctx, ct, next);
+
+        var captured = getCapture();
+        Assert.NotNull(captured);
+        Assert.False(captured.Options.UseSelfQuery);
+        Assert.Null(captured.Options.Filter);
+        Assert.Null(captured.Options.EmbeddingTextOverride);
+        Assert.Contains(fakeLogger.Entries, e => e.Level == LogLevel.Warning);
+    }
+
+    [Fact]
+    public async Task WhenMoneyBudgetRefuses_RefusalPropagates()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var refusal = new BudgetExceededException(CostWindow.Day, 1m, 1m);
+        var chatClient = Substitute.For<IChatClient>();
+        chatClient.GetResponseAsync(Arg.Any<IEnumerable<ChatMessage>>(), Arg.Any<ChatOptions?>(), Arg.Any<CancellationToken>())
+            .ThrowsAsync(refusal);
+        var sut = new SelfQueryBehavior { ChatClient = chatClient, SelfQueryOptions = new SelfQueryOptions() };
+        var (next, getCapture) = CapturingNext();
+
+        var ex = await Assert.ThrowsAsync<BudgetExceededException>(
+            async () => await sut.HandleAsync(MakeCtx(), ct, next));
+
+        Assert.Same(refusal, ex);
+        Assert.Null(getCapture());
     }
 
     private sealed class FakeLogger : ILogger

@@ -57,4 +57,18 @@ public sealed class IngestionOptions
 
     /// <summary>Maximum embedding batches in flight concurrently per document. Default 2.</summary>
     [GreaterThan(0)] public int MaxConcurrentEmbeddingBatches { get; init; } = 2;
+
+    /// <summary>
+    /// Chat calls each document's ingestion may make, replacing
+    /// <c>CallBudgetOptions.MaxCallsPerDocument</c> for this call (#1106). <see langword="null"/>
+    /// keeps the registered cap. Requires <c>UseCallBudgets</c>: without it nothing enforces the
+    /// cap, so the call fails validation.
+    /// </summary>
+    public int? MaxLlmCalls { get; init; }
+
+    /// <summary>
+    /// Input and output tokens each document's ingestion may spend, replacing
+    /// <c>CallBudgetOptions.MaxTokensPerDocument</c> for this call. Same rules as <see cref="MaxLlmCalls"/>.
+    /// </summary>
+    public int? MaxLlmTokens { get; init; }
 }

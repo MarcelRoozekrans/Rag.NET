@@ -131,8 +131,9 @@ public static class ContainerEntryDispatcher
             throw;
         }
         // A deliberate refusal is not an entry that failed: it fails the container instead of
-        // dropping the entry and reporting success (#938).
-        catch (CallRefusedException)
+        // dropping the entry and reporting success (#938), unless it allows degradation, as a
+        // spent per-operation call budget does (#1106).
+        catch (CallRefusedException refusal) when (!refusal.AllowsDegradation)
         {
             throw;
         }
@@ -180,8 +181,9 @@ public static class ContainerEntryDispatcher
             throw;
         }
         // A deliberate refusal is not an entry that failed: it fails the container instead of
-        // dropping the entry and reporting success (#938).
-        catch (CallRefusedException)
+        // dropping the entry and reporting success (#938), unless it allows degradation, as a
+        // spent per-operation call budget does (#1106).
+        catch (CallRefusedException refusal) when (!refusal.AllowsDegradation)
         {
             throw;
         }

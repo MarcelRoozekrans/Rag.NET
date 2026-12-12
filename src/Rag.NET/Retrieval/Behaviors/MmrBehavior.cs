@@ -41,12 +41,17 @@ public sealed class MmrBehavior : IRetrievalBehavior
             return selected;
         }
         catch (OperationCanceledException) { throw; }
-        // A deliberate refusal is not a model failure: it fails the query instead of degrading it (#948).
-        catch (CallRefusedException) { throw; }
+        // A deliberate refusal is not a model failure: it fails the query instead of degrading it (#948),
+        // unless it allows degradation, as a spent per-operation call budget does (#1106).
+        catch (CallRefusedException refusal) when (!refusal.AllowsDegradation) { throw; }
         catch (Exception ex)
         {
             RagPipelineLog.MmrSelectionFailed(ctx.Logger, ctx.Query, ex);
-            return candidates;
+
+            // The fallback still answers at most TopK, as a successful selection does.
+            return candidates.Count <= ctx.Options.TopK
+                ? candidates
+                : candidates.Take(ctx.Options.TopK).ToList().AsReadOnly();
         }
     }
 }

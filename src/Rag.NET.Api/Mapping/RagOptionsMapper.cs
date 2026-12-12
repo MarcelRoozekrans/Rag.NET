@@ -15,6 +15,7 @@ internal static class RagOptionsMapper
     private static readonly RetrievalOptions RetrievalDefaults = new();
     private static readonly EnsembleOptions EnsembleDefaults = new();
     private static readonly MapReduceOptions MapReduceDefaults = new();
+    private static readonly IngestionOptions IngestionDefaults = new();
 
     /// <summary>
     /// Returns why the request's options are rejected, or <see langword="null"/> when they are
@@ -129,6 +130,28 @@ internal static class RagOptionsMapper
             UseParentDocument = options.UseParentDocument ?? d.UseParentDocument,
             UseTagRetrieval = options.UseTagRetrieval ?? d.UseTagRetrieval,
             UseTimeWeighting = options.UseTimeWeighting ?? d.UseTimeWeighting,
+            MaxLlmCalls = options.MaxLlmCalls,
+            MaxLlmTokens = options.MaxLlmTokens,
+        };
+    }
+
+    /// <summary>The <see cref="IngestionOptions"/> for a request; <see langword="null"/> when it sent none.</summary>
+    /// <param name="options">The request's ingestion options.</param>
+    internal static IngestionOptions? ToIngestionOptions(IngestionOptionsDto? options)
+    {
+        if (options is null)
+            return null;
+
+        var d = IngestionDefaults;
+        return new IngestionOptions
+        {
+            Overwrite = options.Overwrite ?? d.Overwrite,
+            MaxDegreeOfParallelism = options.MaxDegreeOfParallelism ?? d.MaxDegreeOfParallelism,
+            StopOnFirstError = options.StopOnFirstError ?? d.StopOnFirstError,
+            EmbedBatchSize = options.EmbedBatchSize ?? d.EmbedBatchSize,
+            MaxConcurrentEmbeddingBatches = options.MaxConcurrentEmbeddingBatches ?? d.MaxConcurrentEmbeddingBatches,
+            MaxLlmCalls = options.MaxLlmCalls,
+            MaxLlmTokens = options.MaxLlmTokens,
         };
     }
 

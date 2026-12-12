@@ -181,7 +181,7 @@ public class PersistentConversationMemoryTests
             sut.StoreAsync("Hello", "Hi there", new SessionId("session-1"), cts.Token));
     }
 
-    private static IEmbeddingGenerator<string, Embedding<float>> RefusingEmbedder(BudgetExceededException refusal)
+    private static IEmbeddingGenerator<string, Embedding<float>> RefusingEmbedder(CallRefusedException refusal)
     {
         var embedder = Substitute.For<IEmbeddingGenerator<string, Embedding<float>>>();
         embedder
@@ -215,5 +215,36 @@ public class PersistentConversationMemoryTests
             "Hello", "Hi there", new SessionId("s1"), TestContext.Current.CancellationToken));
 
         Assert.Same(refusal, ex);
+    }
+
+    [Fact]
+    public async Task ProcessAsync_SearchEmbeddingSpentCallBudget_CallsInnerWithOriginalHistory()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var spent = new CallBudgetExhaustedException(LlmCallScopeKind.Query, CallBudgetLimit.Calls, 1, 1);
+        var inner = PassthroughInner();
+        var sut = new PersistentConversationMemory(
+            inner, Substitute.For<IVectorStore>(), RefusingEmbedder(spent), new PersistentMemoryOptions());
+
+        var history = new[] { new ChatMessage(ChatRole.User, "Hello") };
+        var result = await sut.ProcessAsync(history, ct);
+
+        Assert.DoesNotContain(result, m => m.Role == ChatRole.System);
+        await inner.Received(1).ProcessAsync(history, ct);
+    }
+
+    [Fact]
+    public async Task StoreAsync_EmbeddingSpentCallBudget_NonFatal_DoesNotStore()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var vectorStore = Substitute.For<IVectorStore>();
+        var sut = new PersistentConversationMemory(
+            Substitute.For<IConversationMemory>(), vectorStore,
+            RefusingEmbedder(new CallBudgetExhaustedException(LlmCallScopeKind.Query, CallBudgetLimit.Calls, 1, 1)),
+            new PersistentMemoryOptions());
+
+        await sut.StoreAsync("Hello", "Hi there", new SessionId("s1"), ct);
+
+        await vectorStore.DidNotReceive().StoreAsync(Arg.Any<IReadOnlyList<EmbeddedChunk>>(), Arg.Any<CancellationToken>());
     }
 }

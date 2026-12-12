@@ -58,6 +58,19 @@ internal static class RagOptionsWire
         };
     }
 
+    internal static IngestionOptionsDto? ToDto(IngestionOptions? options) => options is null
+        ? null
+        : new IngestionOptionsDto
+        {
+            Overwrite = options.Overwrite,
+            MaxDegreeOfParallelism = options.MaxDegreeOfParallelism,
+            StopOnFirstError = options.StopOnFirstError,
+            EmbedBatchSize = options.EmbedBatchSize,
+            MaxConcurrentEmbeddingBatches = options.MaxConcurrentEmbeddingBatches,
+            MaxLlmCalls = options.MaxLlmCalls,
+            MaxLlmTokens = options.MaxLlmTokens,
+        };
+
     internal static RetrievalOptionsDto? ToDto(RetrievalOptions? options)
     {
         if (options is null)
@@ -101,6 +114,8 @@ internal static class RagOptionsWire
             UseParentDocument = options.UseParentDocument,
             UseTagRetrieval = options.UseTagRetrieval,
             UseTimeWeighting = options.UseTimeWeighting,
+            MaxLlmCalls = options.MaxLlmCalls,
+            MaxLlmTokens = options.MaxLlmTokens,
         };
     }
 }

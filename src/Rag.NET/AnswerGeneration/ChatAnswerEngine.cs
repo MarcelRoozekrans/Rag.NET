@@ -55,6 +55,8 @@ public sealed class ChatAnswerEngine(
         RagOptions? options = null,
         CancellationToken cancellationToken = default)
     {
+        // An uncapped call scope, or the caller's, so UseCallBudgets with Strict lets this through (#1106).
+        using var budget = LlmCallScope.BeginUncapped();
         var opts = options ?? new RagOptions();
 
         using var activity = RagTelemetry.ActivitySource.StartActivity("ragnet.ask");
@@ -89,11 +91,25 @@ public sealed class ChatAnswerEngine(
         }
     }
 
-    public async IAsyncEnumerable<RagStreamingUpdate> AskStreamingAsync(
+    /// <remarks>
+    /// Runs in an uncapped call scope, or the caller's, so <c>UseCallBudgets</c> with <c>Strict</c>
+    /// lets a direct call through (#1106).
+    /// </remarks>
+    public IAsyncEnumerable<RagStreamingUpdate> AskStreamingAsync(
         string query,
         IReadOnlyList<SearchResult> sources,
         RagOptions? options = null,
-        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        LlmCallScope.StreamWithin(
+            LlmCallScope.BeginUncapped,
+            ct => AskStreamingCoreAsync(query, sources, options, ct),
+            cancellationToken);
+
+    private async IAsyncEnumerable<RagStreamingUpdate> AskStreamingCoreAsync(
+        string query,
+        IReadOnlyList<SearchResult> sources,
+        RagOptions? options,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var opts = options ?? new RagOptions();
 

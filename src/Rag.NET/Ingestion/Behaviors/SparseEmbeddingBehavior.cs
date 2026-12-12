@@ -45,8 +45,9 @@ public sealed class SparseEmbeddingBehavior : IIngestionBehavior
         {
             throw;
         }
-        // A deliberate refusal is not a model failure: it fails the document instead of degrading it (#938).
-        catch (CallRefusedException)
+        // A deliberate refusal is not a model failure: it fails the document instead of degrading it (#938),
+        // unless it allows degradation, as a spent per-operation call budget does (#1106).
+        catch (CallRefusedException refusal) when (!refusal.AllowsDegradation)
         {
             throw;
         }

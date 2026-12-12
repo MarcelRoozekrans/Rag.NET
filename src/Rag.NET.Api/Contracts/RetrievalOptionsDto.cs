@@ -92,4 +92,13 @@ public sealed record RetrievalOptionsDto
 
     /// <summary>Mirrors <c>RetrievalOptions.UseTimeWeighting</c>.</summary>
     public bool? UseTimeWeighting { get; init; }
+
+    /// <summary>
+    /// Mirrors <c>RetrievalOptions.MaxLlmCalls</c>. Left out means the server's registered default;
+    /// 0 means no chat calls.
+    /// </summary>
+    public int? MaxLlmCalls { get; init; }
+
+    /// <summary>Mirrors <c>RetrievalOptions.MaxLlmTokens</c>. Same rules as <c>MaxLlmCalls</c>.</summary>
+    public int? MaxLlmTokens { get; init; }
 }

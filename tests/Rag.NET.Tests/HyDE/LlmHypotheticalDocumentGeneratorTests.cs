@@ -266,4 +266,40 @@ public class LlmHypotheticalDocumentGeneratorTests
 
         Assert.Same(refusal, ex);
     }
+
+    // ── A spent call budget is a partial failure: the surviving hypotheses are kept (#1106) ──
+
+    [Fact]
+    public async Task GenerateManyAsync_SpentCallBudget_ReturnsSurvivors()
+    {
+        var spent = new CallBudgetExhaustedException(LlmCallScopeKind.Query, CallBudgetLimit.Calls, 1, 1);
+        var callCount = 0;
+        _chatClient
+            .GetResponseAsync(Arg.Any<IEnumerable<ChatMessage>>(), Arg.Any<ChatOptions?>(), Arg.Any<CancellationToken>())
+            .Returns(_ =>
+            {
+                var n = Interlocked.Increment(ref callCount);
+                if (n == 2)
+                    return Task.FromException<ChatResponse>(spent);
+                return Task.FromResult(new ChatResponse([new ChatMessage(ChatRole.Assistant, $"hypothesis-{n}")]));
+            });
+
+        var sut = new LlmHypotheticalDocumentGenerator(_chatClient, new HydeOptions());
+
+        var docs = await sut.GenerateManyAsync("what is rag?", 3, TestContext.Current.CancellationToken);
+
+        Assert.Equal(2, docs.Count);
+    }
+
+    [Fact]
+    public async Task DefaultGenerateManyAsync_SpentCallBudget_ReturnsSurvivors()
+    {
+        var spent = new CallBudgetExhaustedException(LlmCallScopeKind.Query, CallBudgetLimit.Calls, 1, 1);
+        Rag.NET.Abstractions.IHypotheticalDocumentGenerator sut =
+            new SingleDocOnlyGenerator(n => n == 2 ? throw spent : $"seq-doc-{n}");
+
+        var docs = await sut.GenerateManyAsync("what is rag?", 3, TestContext.Current.CancellationToken);
+
+        Assert.Equal(["seq-doc-1", "seq-doc-3"], docs);
+    }
 }

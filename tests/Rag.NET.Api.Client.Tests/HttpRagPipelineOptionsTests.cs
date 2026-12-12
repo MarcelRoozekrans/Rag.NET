@@ -20,7 +20,7 @@ using ZeroAlloc.Specification;
 namespace Rag.NET.Api.Client.Tests;
 
 /// <summary>
-/// The HTTP client carries the full <see cref="RagOptions"/> and <see cref="RetrievalOptions"/> to
+/// The HTTP client carries the full <see cref="RagOptions"/>, <see cref="RetrievalOptions"/> and <see cref="IngestionOptions"/> to
 /// the server, which hands its pipeline options equivalent to the caller's, defaults included (#944).
 /// </summary>
 public sealed class HttpRagPipelineOptionsTests : IDisposable
@@ -29,6 +29,7 @@ public sealed class HttpRagPipelineOptionsTests : IDisposable
     private readonly IRagMediator _mediator = Substitute.For<IRagMediator>();
     private readonly List<RagOptions?> _askOptions = [];
     private readonly List<RetrievalOptions?> _retrieveOptions = [];
+    private readonly List<IngestionOptions?> _ingestOptions = [];
     private readonly TestServer _server;
     private readonly TestServer _strictServer;
 
@@ -42,6 +43,9 @@ public sealed class HttpRagPipelineOptionsTests : IDisposable
         _mediator.Send(Arg.Do<RetrieveQuery>(q => _retrieveOptions.Add(q.Options)), Arg.Any<CancellationToken>())
             .Returns(_ => new ValueTask<Result<IReadOnlyList<SearchResult>, RagError>>(
                 Result<IReadOnlyList<SearchResult>, RagError>.Success((IReadOnlyList<SearchResult>)Array.Empty<SearchResult>())));
+        _mediator.Send(Arg.Do<IngestCommand>(c => _ingestOptions.Add(c.Options)), Arg.Any<CancellationToken>())
+            .Returns(_ => new ValueTask<Result<IngestionResult, RagError>>(
+                Result<IngestionResult, RagError>.Success(new IngestionResult { DocumentId = new DocumentId("doc"), ChunksStored = 1 })));
 #pragma warning restore EPS06
 
         _server = CreateServer(allowPromptOverrides: true);
@@ -82,6 +86,21 @@ public sealed class HttpRagPipelineOptionsTests : IDisposable
     }
 
     [Fact]
+    public async Task RetrieveAsync_CarriesTheCallBudgetCaps_AndLeavesAnUnsetCapNull()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var client = Client(_server);
+
+        Assert.True((await client.RetrieveAsync("q", new RetrievalOptions { MaxLlmCalls = 0, MaxLlmTokens = 5 }, ct)).IsSuccess);
+        Assert.True((await client.RetrieveAsync("q", new RetrievalOptions { TopK = 3 }, ct)).IsSuccess);
+
+        Assert.Equal(0, _retrieveOptions[0]!.MaxLlmCalls);
+        Assert.Equal(5, _retrieveOptions[0]!.MaxLlmTokens);
+        Assert.Null(_retrieveOptions[1]!.MaxLlmCalls);
+        Assert.Null(_retrieveOptions[1]!.MaxLlmTokens);
+    }
+
+    [Fact]
     public async Task RetrieveAsync_CarriesEveryRetrievalOption()
     {
         var options = OptionsAssert.FullRetrieval();
@@ -89,6 +108,39 @@ public sealed class HttpRagPipelineOptionsTests : IDisposable
         Assert.True((await Client(_server).RetrieveAsync("q", options, TestContext.Current.CancellationToken)).IsSuccess);
 
         OptionsAssert.Equivalent(options, Assert.Single(_retrieveOptions));
+    }
+
+    [Fact]
+    public async Task IngestAsync_CarriesTheIngestionOptions()
+    {
+        var options = OptionsAssert.FullIngestion();
+
+        Assert.True((await Client(_server).IngestAsync(Document(), Metadata(), options,
+            cancellationToken: TestContext.Current.CancellationToken)).IsSuccess);
+
+        OptionsAssert.Equivalent(options, Assert.Single(_ingestOptions));
+    }
+
+    [Fact]
+    public async Task IngestAsync_NoOptions_AndDefaultOptions_ReachThePipelineAsTheyWouldInProcess()
+    {
+        var client = Client(_server);
+        var ct = TestContext.Current.CancellationToken;
+
+        Assert.True((await client.IngestAsync(Document(), Metadata(), null, cancellationToken: ct)).IsSuccess);
+        Assert.True((await client.IngestAsync(Document(), Metadata(), new IngestionOptions(), cancellationToken: ct)).IsSuccess);
+
+        Assert.Null(_ingestOptions[0]);
+        OptionsAssert.Equivalent(new IngestionOptions(), _ingestOptions[1]);
+    }
+
+    [Fact]
+    public async Task AnEmptyIngestionOptionsObject_MapsToThePipelinesDefaults()
+    {
+        using var response = await PostJsonAsync(_server, "/rag/ingest", """{"content":"text","options":{}}""");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        OptionsAssert.Equivalent(new IngestionOptions(), Assert.Single(_ingestOptions));
     }
 
     /// <summary>
@@ -217,6 +269,10 @@ public sealed class HttpRagPipelineOptionsTests : IDisposable
     }
 
     private static HttpRagPipeline Client(TestServer server) => new(server.CreateClient());
+
+    private static MemoryStream Document() => new("text"u8.ToArray());
+
+    private static DocumentMetadata Metadata() => new() { DocumentId = new DocumentId("doc"), FileName = "doc.txt" };
 
     private TestServer CreateServer(bool allowPromptOverrides)
     {

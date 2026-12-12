@@ -114,6 +114,8 @@ public sealed class MapReduceAnswerEngine(
         RagOptions? options = null,
         CancellationToken cancellationToken = default)
     {
+        // An uncapped call scope, or the caller's, so UseCallBudgets with Strict lets this through (#1106).
+        using var budget = LlmCallScope.BeginUncapped();
         var opts = options ?? new RagOptions();
         var mrOpts = opts.MapReduceOptions ?? new MapReduceOptions();
         var chatOptions = BuildChatOptions(opts);
@@ -210,8 +212,9 @@ public sealed class MapReduceAnswerEngine(
         {
             throw;
         }
-        // A deliberate refusal is not a model failure: it fails the query instead of degrading it (#948).
-        catch (CallRefusedException) { throw; }
+        // A deliberate refusal is not a model failure: it fails the query instead of degrading it (#948),
+        // unless it allows degradation, as a spent per-operation call budget does (#1106).
+        catch (CallRefusedException refusal) when (!refusal.AllowsDegradation) { throw; }
         catch (Exception ex)
         {
             AnswerEngineLog.MapReduceMapFailed(logger, source.Chunk.DocumentId.ToString(), ex);

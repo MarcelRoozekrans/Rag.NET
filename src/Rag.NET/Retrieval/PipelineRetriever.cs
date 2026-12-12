@@ -21,13 +21,21 @@ public sealed class PipelineRetriever : IRetriever
     [Inject] public Pipeline<RetrievalContext, IReadOnlyList<SearchResult>> Pipeline { get; set; } = null!;
     [Inject(Required = false)] public ILogger<PipelineRetriever>? Logger { get; set; }
 
+    /// <summary>Registered by <c>UseCallBudgets</c>; a per-call cap without it fails validation (#1106).</summary>
+    /// <remarks>
+    /// <c>RetrieveAsync</c> joins the query scope <c>RagPipeline</c> or a deep-research parent
+    /// opened, else opens one, so a retrieval through <c>IRetriever</c> alone is budgeted too.
+    /// </remarks>
+    [Inject(Required = false)] public CallBudgetOptions? CallBudgets { get; set; }
+
     public async Task<Result<IReadOnlyList<SearchResult>, RagError>> RetrieveAsync(
         string query,
         RetrievalOptions? options = null,
         CancellationToken cancellationToken = default)
     {
-        if (options is not null && Validate(options) is { } invalid)
+        if (options is not null && Validate(options, CallBudgets) is { } invalid)
             return Result<IReadOnlyList<SearchResult>, RagError>.Failure(invalid);
+        using var budget = LlmCallScope.BeginQuery(options?.MaxLlmCalls, options?.MaxLlmTokens);
 
         var resolvedOptions = options ?? new RetrievalOptions();
         var ctx = new RetrievalContext
@@ -79,6 +87,7 @@ public sealed class PipelineRetriever : IRetriever
         }
         finally
         {
+            CallBudgetTelemetry.Tag(activity);
             sw.Stop();
             RagTelemetry.RetrieveDuration.Record(sw.Elapsed.TotalMilliseconds);
         }
@@ -103,16 +112,16 @@ public sealed class PipelineRetriever : IRetriever
     /// <c>ValidationFailure</c> is a non-readonly struct, so enumerating the span by value
     /// trips EPS06.
     /// </summary>
-    private static RagError? Validate(RetrievalOptions options)
+    private static RagError? Validate(RetrievalOptions options, CallBudgetOptions? budgets)
     {
         var result = OptionsValidator.Validate(options);
-        if (result.IsValid)
+        var mapped = CallBudgetTelemetry.Validate(options.MaxLlmCalls, options.MaxLlmTokens, budgets);
+        if (result.IsValid && mapped.Count == 0)
             return null;
 
         var failures = result.Failures;
-        var mapped = new Models.ValidationFailure[failures.Length];
         for (var i = 0; i < failures.Length; i++)
-            mapped[i] = new Models.ValidationFailure(failures[i].PropertyName, failures[i].ErrorMessage);
+            mapped.Add(new Models.ValidationFailure(failures[i].PropertyName, failures[i].ErrorMessage));
         return new RagError.ValidationFailed(mapped);
     }
 

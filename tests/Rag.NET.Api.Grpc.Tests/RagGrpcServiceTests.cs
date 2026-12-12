@@ -150,6 +150,60 @@ public sealed class RagGrpcServiceTests : IAsyncLifetime
     }
 
     /// <summary>
+    /// A request the pipeline rejects as invalid, such as a negative call cap in the ingest options,
+    /// is InvalidArgument, as the REST API answers 422 or 400, rather than Internal.
+    /// </summary>
+    [Fact]
+    public async Task Ingest_AValidationFailure_IsInvalidArgument()
+    {
+        _pipeline.IngestAsync(Arg.Any<Stream>(), Arg.Is<DocumentMetadata>(m => m.DocumentId.Value == "invalid"),
+                Arg.Any<IngestionOptions?>(), Arg.Any<IProgress<IngestionProgress>?>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult(Result<IngestionResult, RagError>.Failure(
+                new RagError.ValidationFailed([new ValidationFailure("MaxLlmCalls", "MaxLlmCalls must not be negative.")]))));
+        var client = new RagService.RagServiceClient(_channel);
+
+        var ex = await Assert.ThrowsAsync<RpcException>(async () =>
+            await client.IngestAsync(
+                new IngestRequest { Content = "text", DocumentId = "invalid", Options = new IngestionOptionsProto { MaxLlmCalls = -1 } },
+                cancellationToken: TestContext.Current.CancellationToken));
+
+        Assert.Equal(StatusCode.InvalidArgument, ex.StatusCode);
+        Assert.Contains("MaxLlmCalls", ex.Status.Detail, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Ingest_NoParserForTheContentType_IsInvalidArgument()
+    {
+        _pipeline.IngestAsync(Arg.Any<Stream>(), Arg.Is<DocumentMetadata>(m => m.DocumentId.Value == "unparsable"),
+                Arg.Any<IngestionOptions?>(), Arg.Any<IProgress<IngestionProgress>?>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult(Result<IngestionResult, RagError>.Failure(new RagError.NoParserFound("application/x-unknown"))));
+        var client = new RagService.RagServiceClient(_channel);
+
+        var ex = await Assert.ThrowsAsync<RpcException>(async () =>
+            await client.IngestAsync(
+                new IngestRequest { Content = "text", DocumentId = "unparsable", ContentType = "application/x-unknown" },
+                cancellationToken: TestContext.Current.CancellationToken));
+
+        Assert.Equal(StatusCode.InvalidArgument, ex.StatusCode);
+    }
+
+    [Fact]
+    public async Task Retrieve_AValidationFailure_IsInvalidArgument()
+    {
+        _pipeline.RetrieveAsync("invalid", Arg.Any<RetrievalOptions?>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult(Result<IReadOnlyList<SearchResult>, RagError>.Failure(
+                new RagError.ValidationFailed([new ValidationFailure("TopK", "TopK must be greater than 0.")]))));
+        var client = new RagService.RagServiceClient(_channel);
+
+        var ex = await Assert.ThrowsAsync<RpcException>(async () =>
+            await client.RetrieveAsync(
+                new RetrieveRequest { Query = "invalid" },
+                cancellationToken: TestContext.Current.CancellationToken));
+
+        Assert.Equal(StatusCode.InvalidArgument, ex.StatusCode);
+    }
+
+    /// <summary>
     /// AskAsync reports a refusal by throwing: the refusal itself, or an InvalidOperationException
     /// around it when retrieval was refused. Ask and AskStream answer ResourceExhausted for either.
     /// </summary>

@@ -53,6 +53,25 @@ internal static class ProtoOptionsWire
         return proto;
     }
 
+    internal static IngestionOptionsProto? ToProto(IngestionOptions? options)
+    {
+        if (options is null)
+            return null;
+
+        var proto = new IngestionOptionsProto
+        {
+            Overwrite = options.Overwrite,
+            MaxDegreeOfParallelism = options.MaxDegreeOfParallelism,
+            StopOnFirstError = options.StopOnFirstError,
+            EmbedBatchSize = options.EmbedBatchSize,
+            MaxConcurrentEmbeddingBatches = options.MaxConcurrentEmbeddingBatches,
+        };
+
+        if (options.MaxLlmCalls is { } maxLlmCalls) proto.MaxLlmCalls = maxLlmCalls;
+        if (options.MaxLlmTokens is { } maxLlmTokens) proto.MaxLlmTokens = maxLlmTokens;
+        return proto;
+    }
+
     internal static RetrievalOptionsProto? ToProto(RetrievalOptions? options)
     {
         if (options is null)
@@ -89,6 +108,8 @@ internal static class ProtoOptionsWire
         if (options.MaxContextTokens is { } maxTokens) proto.MaxContextTokens = maxTokens;
         if (options.MmrCandidateCount is { } mmrCandidates) proto.MmrCandidateCount = mmrCandidates;
         if (options.CandidateCount is { } candidates) proto.CandidateCount = candidates;
+        if (options.MaxLlmCalls is { } maxLlmCalls) proto.MaxLlmCalls = maxLlmCalls;
+        if (options.MaxLlmTokens is { } maxLlmTokens) proto.MaxLlmTokens = maxLlmTokens;
         AddFilter(proto.MetadataFilter, options.MetadataFilter);
         return proto;
     }

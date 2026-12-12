@@ -25,7 +25,8 @@ public sealed class GrpcRagPipeline(RagService.RagServiceClient grpcClient) : IR
             Content = content,
             DocumentId = metadata.DocumentId,
             FileName = metadata.FileName,
-            ContentType = metadata.ContentType ?? string.Empty
+            ContentType = metadata.ContentType ?? string.Empty,
+            Options = ProtoOptionsWire.ToProto(options),
         };
 
         // The gRPC wire format still carries tags as strings (ToString is lossless as text but

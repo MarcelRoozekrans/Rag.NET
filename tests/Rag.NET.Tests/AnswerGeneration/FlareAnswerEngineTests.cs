@@ -450,4 +450,51 @@ public class FlareAnswerEngineTests
 
         Assert.Same(refusal, ex);
     }
+
+    // ── A spent call budget degrades like a failed step (#1106) ──
+
+    [Fact]
+    public async Task AskAsync_ScorerSpentCallBudget_TreatedAsConfident()
+    {
+        var sources = new List<SearchResult> { MakeSource("ctx") };
+        ScriptChat("A fact.", "<DONE>");
+        _scorer.ThrowThis = new CallBudgetExhaustedException(LlmCallScopeKind.Query, CallBudgetLimit.Calls, 1, 1);
+
+        var result = await CreateSut().AskAsync("q", sources, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal("A fact.", result.Answer);
+        _ = await _retriever.DidNotReceive().RetrieveAsync(
+            Arg.Any<string>(), Arg.Any<RetrievalOptions?>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task AskAsync_LookaheadSpentCallBudgetThrown_KeepsSentence()
+    {
+        var sources = new List<SearchResult> { MakeSource("ctx") };
+        ScriptChat("Fact one.", "<DONE>");
+        _scorer.Script(0.0, 0.9);
+        _retriever.RetrieveAsync(Arg.Any<string>(), Arg.Any<RetrievalOptions?>(), Arg.Any<CancellationToken>())
+            .ThrowsAsync(new CallBudgetExhaustedException(LlmCallScopeKind.Query, CallBudgetLimit.Calls, 1, 1));
+
+        var result = await CreateSut().AskAsync("q", sources, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal("Fact one.", result.Answer);
+        Assert.Same(sources, result.Sources);
+    }
+
+    [Fact]
+    public async Task AskAsync_LookaheadSpentCallBudgetReturnedAsFailure_KeepsSentence()
+    {
+        var sources = new List<SearchResult> { MakeSource("ctx") };
+        var spent = new CallBudgetExhaustedException(LlmCallScopeKind.Query, CallBudgetLimit.Calls, 1, 1);
+        ScriptChat("Fact one.", "<DONE>");
+        _scorer.Script(0.0, 0.9);
+        _retriever.RetrieveAsync(Arg.Any<string>(), Arg.Any<RetrievalOptions?>(), Arg.Any<CancellationToken>())
+            .Returns(Result<IReadOnlyList<SearchResult>, RagError>.Failure(new RagError.CallRefused(spent)));
+
+        var result = await CreateSut().AskAsync("q", sources, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal("Fact one.", result.Answer);
+        Assert.Same(sources, result.Sources);
+    }
 }

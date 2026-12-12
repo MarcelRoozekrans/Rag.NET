@@ -289,4 +289,22 @@ public class CorrectiveRagBehaviorTests
 
         Assert.Same(refusal, ex);
     }
+
+    [Fact]
+    public async Task HandleAsync_LlmScoringSpentCallBudget_FallsBackToHeuristic()
+    {
+        var webSearch = Substitute.For<IWebSearch>();
+        var chatClient = Substitute.For<IChatClient>();
+        chatClient.GetResponseAsync(Arg.Any<IEnumerable<ChatMessage>>(), Arg.Any<ChatOptions?>(), Arg.Any<CancellationToken>())
+            .ThrowsAsync(new CallBudgetExhaustedException(LlmCallScopeKind.Query, CallBudgetLimit.Calls, 1, 1));
+        var sut = new CorrectiveRagBehavior { WebSearch = webSearch, ChatClient = chatClient };
+        var results = new List<SearchResult> { MakeResult("doc-1", 0, 0.9, text: "specific topic content") };
+        var ctx = MakeCtx(new RetrievalOptions { UseCrag = true, CragScoreThreshold = 0.5f }, query: "specific topic");
+
+        await sut.HandleAsync(ctx, TestContext.Current.CancellationToken, NextReturning(results));
+
+        // High heuristic relevance: no web search
+        await webSearch.DidNotReceive().SearchAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<CancellationToken>());
+        Assert.Equal("false", ctx.Extensions["crag_triggered"]);
+    }
 }

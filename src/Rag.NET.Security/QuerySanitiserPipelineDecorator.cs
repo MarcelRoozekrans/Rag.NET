@@ -91,6 +91,9 @@ public sealed class QuerySanitiserPipelineDecorator(
 
     private string SanitiseQuery(string query)
     {
+        // An LLM sanitiser calls the model before RagPipeline opens a query scope, so it runs in an
+        // uncapped scope, or the caller's, and UseCallBudgets with Strict lets it through (#1106).
+        using var budget = LlmCallScope.BeginUncapped();
         foreach (var s in sanitisers)
             query = s.Sanitise(query);
         return query;

@@ -19,7 +19,7 @@ using ZeroAlloc.Specification;
 namespace Rag.NET.Api.Grpc.Client.Tests;
 
 /// <summary>
-/// The gRPC client carries the full <see cref="RagOptions"/> and <see cref="RetrievalOptions"/> to
+/// The gRPC client carries the full <see cref="RagOptions"/>, <see cref="RetrievalOptions"/> and <see cref="IngestionOptions"/> to
 /// the server, which hands its pipeline options equivalent to the caller's, defaults included (#944).
 /// </summary>
 public sealed class GrpcRagPipelineOptionsTests : IAsyncDisposable
@@ -27,6 +27,7 @@ public sealed class GrpcRagPipelineOptionsTests : IAsyncDisposable
     private readonly IRagPipeline _serverPipeline = Substitute.For<IRagPipeline>();
     private readonly List<RagOptions?> _askOptions = [];
     private readonly List<RetrievalOptions?> _retrieveOptions = [];
+    private readonly List<IngestionOptions?> _ingestOptions = [];
     private readonly TestServer _server;
     private readonly TestServer _strictServer;
     private readonly GrpcChannel _channel;
@@ -41,6 +42,10 @@ public sealed class GrpcRagPipelineOptionsTests : IAsyncDisposable
         _serverPipeline.RetrieveAsync(Arg.Any<string>(), Arg.Do<RetrievalOptions?>(_retrieveOptions.Add), Arg.Any<CancellationToken>())
             .Returns(Task.FromResult(Result<IReadOnlyList<SearchResult>, RagError>.Success(
                 (IReadOnlyList<SearchResult>)Array.Empty<SearchResult>())));
+        _serverPipeline.IngestAsync(Arg.Any<Stream>(), Arg.Any<DocumentMetadata>(), Arg.Do<IngestionOptions?>(_ingestOptions.Add),
+                Arg.Any<IProgress<IngestionProgress>?>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult(Result<IngestionResult, RagError>.Success(
+                new IngestionResult { DocumentId = new DocumentId("doc"), ChunksStored = 1 })));
 
         (_server, _channel) = CreateServer(allowPromptOverrides: true);
         (_strictServer, _strictChannel) = CreateServer(allowPromptOverrides: false);
@@ -82,6 +87,21 @@ public sealed class GrpcRagPipelineOptionsTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task RetrieveAsync_CarriesTheCallBudgetCaps_AndLeavesAnUnsetCapNull()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var client = Client(_channel);
+
+        Assert.True((await client.RetrieveAsync("q", new RetrievalOptions { MaxLlmCalls = 0, MaxLlmTokens = 5 }, ct)).IsSuccess);
+        Assert.True((await client.RetrieveAsync("q", new RetrievalOptions { TopK = 3 }, ct)).IsSuccess);
+
+        Assert.Equal(0, _retrieveOptions[0]!.MaxLlmCalls);
+        Assert.Equal(5, _retrieveOptions[0]!.MaxLlmTokens);
+        Assert.Null(_retrieveOptions[1]!.MaxLlmCalls);
+        Assert.Null(_retrieveOptions[1]!.MaxLlmTokens);
+    }
+
+    [Fact]
     public async Task RetrieveAsync_CarriesEveryRetrievalOption()
     {
         var options = OptionsAssert.FullRetrieval();
@@ -89,6 +109,41 @@ public sealed class GrpcRagPipelineOptionsTests : IAsyncDisposable
         Assert.True((await Client(_channel).RetrieveAsync("q", options, TestContext.Current.CancellationToken)).IsSuccess);
 
         OptionsAssert.Equivalent(options, Assert.Single(_retrieveOptions));
+    }
+
+    [Fact]
+    public async Task IngestAsync_CarriesTheIngestionOptions()
+    {
+        var options = OptionsAssert.FullIngestion();
+
+        Assert.True((await Client(_channel).IngestAsync(Document(), Metadata(), options,
+            cancellationToken: TestContext.Current.CancellationToken)).IsSuccess);
+
+        OptionsAssert.Equivalent(options, Assert.Single(_ingestOptions));
+    }
+
+    [Fact]
+    public async Task IngestAsync_NoOptions_AndDefaultOptions_ReachThePipelineAsTheyWouldInProcess()
+    {
+        var client = Client(_channel);
+        var ct = TestContext.Current.CancellationToken;
+
+        Assert.True((await client.IngestAsync(Document(), Metadata(), null, cancellationToken: ct)).IsSuccess);
+        Assert.True((await client.IngestAsync(Document(), Metadata(), new IngestionOptions(), cancellationToken: ct)).IsSuccess);
+
+        Assert.Null(_ingestOptions[0]);
+        OptionsAssert.Equivalent(new IngestionOptions(), _ingestOptions[1]);
+    }
+
+    [Fact]
+    public async Task EmptyIngestionOptionsProto_MapsToThePipelinesDefaults()
+    {
+        var raw = new RagService.RagServiceClient(_channel);
+
+        await raw.IngestAsync(new IngestRequest { Content = "text", Options = new IngestionOptionsProto() },
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        OptionsAssert.Equivalent(new IngestionOptions(), Assert.Single(_ingestOptions));
     }
 
     /// <summary>
@@ -225,6 +280,10 @@ public sealed class GrpcRagPipelineOptionsTests : IAsyncDisposable
     }
 
     private static GrpcRagPipeline Client(GrpcChannel channel) => new(new RagService.RagServiceClient(channel));
+
+    private static MemoryStream Document() => new("text"u8.ToArray());
+
+    private static DocumentMetadata Metadata() => new() { DocumentId = new DocumentId("doc"), FileName = "doc.txt" };
 
     private (TestServer Server, GrpcChannel Channel) CreateServer(bool allowPromptOverrides)
     {

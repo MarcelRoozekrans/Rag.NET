@@ -363,4 +363,31 @@ public class LlmMetadataExtractionBehaviorTests
 
         Assert.Equal<MetadataValue>("security", chunk.Metadata["topic"]);
     }
+
+    [Fact]
+    public async Task HandleAsync_SpentCallBudget_SkipsExtractionAndCallsNext()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var chatClient = Substitute.For<IChatClient>();
+        chatClient.GetResponseAsync(Arg.Any<IEnumerable<ChatMessage>>(), Arg.Any<ChatOptions?>(), Arg.Any<CancellationToken>())
+            .Returns<Task<ChatResponse>>(_ => throw new CallBudgetExhaustedException(
+                LlmCallScopeKind.Document, CallBudgetLimit.Calls, 1, 1));
+        var sut = new LlmMetadataExtractionBehavior
+        {
+            ChatClient = chatClient,
+            ExtractionOptions = new LlmMetadataExtractionOptions()
+        };
+        var chunk = MakeChunk("some text");
+        var nextCalled = false;
+        ValueTask<IngestionResult> TrackingNext(IngestionContext c, CancellationToken _)
+        {
+            nextCalled = true;
+            return ValueTask.FromResult(new IngestionResult { DocumentId = c.Metadata.DocumentId, ChunksStored = 0 });
+        }
+
+        await sut.HandleAsync(MakeContext(chunk), ct, TrackingNext);
+
+        Assert.True(nextCalled);
+        Assert.Empty(chunk.Metadata);
+    }
 }
