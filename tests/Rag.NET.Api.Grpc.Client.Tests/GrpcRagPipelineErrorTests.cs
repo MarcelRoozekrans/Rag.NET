@@ -175,12 +175,40 @@ public sealed class GrpcRagPipelineErrorTests : IAsyncLifetime
     }
 
     // A client whose every call fails with this status, as if the service had sent it.
-    private GrpcRagPipeline FailingWith(StatusCode code, string detail = "detail", Metadata? trailers = null)
+    private GrpcRagPipeline FailingWith(StatusCode code, string detail = "detail", Metadata? trailers = null) =>
+        Throwing(new RpcException(new Status(code, detail), trailers ?? []));
+
+    private GrpcRagPipeline Throwing(Exception exception)
     {
         var httpClient = _server.CreateClient();
         var channel = GrpcChannel.ForAddress(httpClient.BaseAddress!, new GrpcChannelOptions { HttpClient = httpClient });
-        var invoker = channel.Intercept(new ThrowingInterceptor(new RpcException(new Status(code, detail), trailers ?? [])));
+        var invoker = channel.Intercept(new ThrowingInterceptor(exception));
         return new GrpcRagPipeline(new RagService.RagServiceClient(invoker));
+    }
+
+    // With ThrowOperationCanceledOnCancellation set, a passed deadline throws this, not an RpcException.
+    [Fact]
+    public async Task IngestAndRetrieve_ReturnTransportFailed_WhenADeadlinePassesAsACancellation()
+    {
+        var client = Throwing(new OperationCanceledException("deadline"));
+
+        var ingested = await Ingest(client);
+        var retrieved = await client.RetrieveAsync("q", cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.IsType<OperationCanceledException>(Assert.IsType<RagError.TransportFailed>(ingested.Error).Inner);
+        Assert.IsType<OperationCanceledException>(Assert.IsType<RagError.TransportFailed>(retrieved.Error).Inner);
+    }
+
+    [Fact]
+    public async Task IngestAsync_Throws_WhenTheCallerCancels_OnAChannelThatThrowsCancellation()
+    {
+        using var cts = new CancellationTokenSource();
+        await cts.CancelAsync();
+        var stream = new MemoryStream("content"u8.ToArray());
+        var metadata = new DocumentMetadata { DocumentId = new DocumentId("doc-1"), FileName = "a.txt" };
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            Throwing(new OperationCanceledException(cts.Token)).IngestAsync(stream, metadata, cancellationToken: cts.Token));
     }
 
     [Theory]
@@ -242,7 +270,7 @@ public sealed class GrpcRagPipelineErrorTests : IAsyncLifetime
         Assert.Equal([new ValidationFailure(string.Empty, "no separator")], failed.Failures);
     }
 
-    private sealed class ThrowingInterceptor(RpcException exception) : Interceptor
+    private sealed class ThrowingInterceptor(Exception exception) : Interceptor
     {
         public override AsyncUnaryCall<TResponse> AsyncUnaryCall<TRequest, TResponse>(
             TRequest request,

@@ -60,6 +60,11 @@ public sealed class GrpcRagPipeline(RagService.RagServiceClient grpcClient) : IR
         {
             return Result<IngestionResult, RagError>.Failure(ToRagError(ex));
         }
+        // A channel with ThrowOperationCanceledOnCancellation throws this for a passed deadline.
+        catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            return Result<IngestionResult, RagError>.Failure(new RagError.TransportFailed(ex));
+        }
 
         return Result<IngestionResult, RagError>.Success(new IngestionResult
         {
@@ -83,6 +88,11 @@ public sealed class GrpcRagPipeline(RagService.RagServiceClient grpcClient) : IR
         catch (RpcException ex) when (!cancellationToken.IsCancellationRequested)
         {
             return Result<IReadOnlyList<SearchResult>, RagError>.Failure(ToRagError(ex));
+        }
+        // A channel with ThrowOperationCanceledOnCancellation throws this for a passed deadline.
+        catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            return Result<IReadOnlyList<SearchResult>, RagError>.Failure(new RagError.TransportFailed(ex));
         }
 
         return Result<IReadOnlyList<SearchResult>, RagError>.Success(
