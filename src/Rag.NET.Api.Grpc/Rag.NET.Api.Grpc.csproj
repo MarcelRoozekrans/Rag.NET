@@ -20,5 +20,7 @@
     <ProjectReference Include="..\Rag.NET\Rag.NET.csproj" />
     <PackageReference Include="Grpc.AspNetCore" />
     <Protobuf Include="Protos\rag.proto" GrpcServices="Both" />
+    <!-- Linked, not published: see src/Shared/GrpcValidationTrailers.cs. -->
+    <Compile Include="..\Shared\GrpcValidationTrailers.cs" Link="Remote\GrpcValidationTrailers.cs" />
   </ItemGroup>
 </Project>

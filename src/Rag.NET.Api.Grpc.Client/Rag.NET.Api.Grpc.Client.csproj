@@ -15,5 +15,7 @@
     <PackageReference Include="Grpc.Net.ClientFactory" />
     <!-- Linked, not published: see src/Shared/RemoteOptionsGuard.cs. -->
     <Compile Include="..\Shared\RemoteOptionsGuard.cs" Link="Remote\RemoteOptionsGuard.cs" />
+    <!-- Linked, not published: see src/Shared/GrpcValidationTrailers.cs. -->
+    <Compile Include="..\Shared\GrpcValidationTrailers.cs" Link="Remote\GrpcValidationTrailers.cs" />
   </ItemGroup>
 </Project>

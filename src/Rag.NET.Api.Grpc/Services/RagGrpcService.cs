@@ -5,6 +5,7 @@ using Rag.NET.Api.Grpc.DependencyInjection;
 using Rag.NET.Api.Grpc.Proto;
 using Rag.NET.Models;
 using Rag.NET.Models.Options;
+using Rag.NET.Remote;
 
 namespace Rag.NET.Api.Grpc.Services;
 
@@ -33,7 +34,7 @@ internal sealed class RagGrpcService(
             stream, metadata, ProtoOptionsMapper.ToIngestionOptions(request.Options), cancellationToken: context.CancellationToken).ConfigureAwait(false);
 
         if (!result.IsSuccess)
-            throw new RpcException(new Status(ToStatusCode(result.Error), $"Ingestion failed: {Describe(result.Error)}"));
+            throw Failed(result.Error, "Ingestion failed");
 
         return new IngestResponse
         {
@@ -51,7 +52,7 @@ internal sealed class RagGrpcService(
         var result = await pipeline.RetrieveAsync(request.Query, options, context.CancellationToken).ConfigureAwait(false);
 
         if (!result.IsSuccess)
-            throw new RpcException(new Status(ToStatusCode(result.Error), $"Retrieval failed: {Describe(result.Error)}"));
+            throw Failed(result.Error, "Retrieval failed");
 
         var response = new RetrieveResponse();
         response.Results.AddRange(result.Value.Select(ToProto));
@@ -131,6 +132,16 @@ internal sealed class RagGrpcService(
         RagError.ValidationFailed or RagError.NoParserFound => StatusCode.InvalidArgument,
         _ => StatusCode.Internal,
     };
+
+    // A validation failure also travels in the trailers, field by field, so the gRPC client can
+    // return the same ValidationFailed the in-process pipeline does (#1260).
+    private static RpcException Failed(RagError error, string what)
+    {
+        var status = new Status(ToStatusCode(error), $"{what}: {Describe(error)}");
+        return error is RagError.ValidationFailed v
+            ? new RpcException(status, GrpcValidationTrailers.Write(v.Failures))
+            : new RpcException(status);
+    }
 
     // A record prints a list as its type name, so the failures are spelled out for the caller.
     private static string Describe(RagError error) => error is RagError.ValidationFailed v
