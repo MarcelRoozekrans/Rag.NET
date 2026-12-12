@@ -1,5 +1,20 @@
 # Changelog
 
+## [3.10.0](https://github.com/MarcelRoozekrans/Rag.NET/compare/v3.9.0...v3.10.0) (2026-12-11)
+
+
+### Features
+
+* **budgets:** per-operation LLM call budgets ([#1252](https://github.com/MarcelRoozekrans/Rag.NET/issues/1252)) ([9158b3a](https://github.com/MarcelRoozekrans/Rag.NET/commit/9158b3aa6946b9514acf600aa49e973a44220d0f)), closes [#1106](https://github.com/MarcelRoozekrans/Rag.NET/issues/1106)
+
+
+### Bug Fixes
+
+* **api:** carry IngestionOptions over the HTTP and gRPC ingest calls ([#1259](https://github.com/MarcelRoozekrans/Rag.NET/issues/1259)) ([339befa](https://github.com/MarcelRoozekrans/Rag.NET/commit/339befaa80f02af5fcac07d717d4b891ffcbf1cb)), closes [#1254](https://github.com/MarcelRoozekrans/Rag.NET/issues/1254)
+* **graphrag:** fail a re-index of a document whose entities were merged into another's ([#1250](https://github.com/MarcelRoozekrans/Rag.NET/issues/1250)) ([c0cbf3d](https://github.com/MarcelRoozekrans/Rag.NET/commit/c0cbf3d6715fc15eecb39519e3249e54336e821b)), closes [#1197](https://github.com/MarcelRoozekrans/Rag.NET/issues/1197)
+* **raptor:** serialise a corpus tree rebuild with ingest-time builds ([#1247](https://github.com/MarcelRoozekrans/Rag.NET/issues/1247)) ([c86c788](https://github.com/MarcelRoozekrans/Rag.NET/commit/c86c788dab00a6e2caad186eec8d8110f16e2f69)), closes [#1243](https://github.com/MarcelRoozekrans/Rag.NET/issues/1243)
+* **raptor:** write a rebuilt corpus tree's sparse vectors ([#1242](https://github.com/MarcelRoozekrans/Rag.NET/issues/1242)) ([91a68b0](https://github.com/MarcelRoozekrans/Rag.NET/commit/91a68b0c68002a480bed7acc4ae6d15197693dc6)), closes [#1229](https://github.com/MarcelRoozekrans/Rag.NET/issues/1229)
+
 ## [3.9.0](https://github.com/MarcelRoozekrans/Rag.NET/compare/v3.8.0...v3.9.0) (2026-12-10)
 
 

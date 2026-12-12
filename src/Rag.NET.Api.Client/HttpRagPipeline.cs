@@ -37,7 +37,8 @@ public sealed class HttpRagPipeline : IRagPipeline
             // The REST wire contract still carries tags as strings (ToString is lossless as
             // text but drops the kind); a typed JSON contract is follow-up work tracked with
             // the typed-metadata change.
-            Tags = metadata.Tags.ToDictionary(kv => kv.Key, kv => kv.Value.ToString(), StringComparer.Ordinal)
+            Tags = metadata.Tags.ToDictionary(kv => kv.Key, kv => kv.Value.ToString(), StringComparer.Ordinal),
+            Options = RagOptionsWire.ToDto(options),
         };
 
         var response = await _httpClient.PostAsJsonAsync("/rag/ingest", request, cancellationToken).ConfigureAwait(false);

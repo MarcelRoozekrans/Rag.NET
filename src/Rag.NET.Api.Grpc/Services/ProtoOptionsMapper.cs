@@ -14,6 +14,7 @@ namespace Rag.NET.Api.Grpc.Services;
 internal static class ProtoOptionsMapper
 {
     private static readonly RetrievalOptions RetrievalDefaults = new();
+    private static readonly IngestionOptions IngestionDefaults = new();
     private static readonly EnsembleOptions EnsembleDefaults = new();
     private static readonly MapReduceOptions MapReduceDefaults = new();
 
@@ -114,6 +115,26 @@ internal static class ProtoOptionsMapper
         if (options.MetadataFilter.Count > 0) result.MetadataFilter = ToMetadataFilter(options.MetadataFilter);
 
         return result;
+    }
+
+    /// <summary>The <see cref="IngestionOptions"/> for a request; <see langword="null"/> when it sent none.</summary>
+    /// <param name="options">The request's ingestion options.</param>
+    internal static IngestionOptions? ToIngestionOptions(IngestionOptionsProto? options)
+    {
+        if (options is null)
+            return null;
+
+        var d = IngestionDefaults;
+        return new IngestionOptions
+        {
+            Overwrite = options.HasOverwrite ? options.Overwrite : d.Overwrite,
+            MaxDegreeOfParallelism = options.HasMaxDegreeOfParallelism ? options.MaxDegreeOfParallelism : d.MaxDegreeOfParallelism,
+            StopOnFirstError = options.HasStopOnFirstError ? options.StopOnFirstError : d.StopOnFirstError,
+            EmbedBatchSize = options.HasEmbedBatchSize ? options.EmbedBatchSize : d.EmbedBatchSize,
+            MaxConcurrentEmbeddingBatches = options.HasMaxConcurrentEmbeddingBatches ? options.MaxConcurrentEmbeddingBatches : d.MaxConcurrentEmbeddingBatches,
+            MaxLlmCalls = options.HasMaxLlmCalls ? options.MaxLlmCalls : null,
+            MaxLlmTokens = options.HasMaxLlmTokens ? options.MaxLlmTokens : null,
+        };
     }
 
     /// <summary>The <see cref="RetrievalOptions"/> for a request; <see langword="null"/> when it sent none.</summary>

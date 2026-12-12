@@ -156,7 +156,7 @@ public static class EndpointRouteBuilderExtensions
             Tags = ToTags(req.Tags)
         };
         using var stream = new MemoryStream(Encoding.UTF8.GetBytes(req.Content));
-        var result = await mediator.Send(new IngestCommand(stream, metadata), ct).ConfigureAwait(false);
+        var result = await mediator.Send(new IngestCommand(stream, metadata, RagOptionsMapper.ToIngestionOptions(req.Options)), ct).ConfigureAwait(false);
         return result.IsSuccess
             ? Results.Ok(new IngestResponse(result.Value.DocumentId.ToString(), result.Value.ChunksStored))
             : MapRagError(result.Error);
