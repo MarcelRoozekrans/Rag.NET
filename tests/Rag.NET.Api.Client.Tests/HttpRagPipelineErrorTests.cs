@@ -211,6 +211,88 @@ public sealed class HttpRagPipelineErrorTests : IAsyncLifetime
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => client.RetrieveAsync("q", cancellationToken: cts.Token));
     }
 
+    private static HttpRagPipeline Answering(HttpStatusCode status, string body) =>
+        new(new HttpClient(new StubHandler(_ => new HttpResponseMessage(status) { Content = new StringContent(body) }))
+        {
+            BaseAddress = new Uri("http://localhost"),
+        });
+
+    [Theory]
+    [InlineData("[]")]
+    [InlineData("{}")]
+    [InlineData("{\"errors\":{}}")]
+    [InlineData("{\"errors\":[1]}")]
+    public async Task RetrieveAsync_ReturnsHttpFailed_WhenA422BodyHasNoFailureList(string body)
+    {
+        var result = await Answering(HttpStatusCode.UnprocessableEntity, body)
+            .RetrieveAsync("q", cancellationToken: TestContext.Current.CancellationToken);
+
+        var failed = Assert.IsType<RagError.HttpFailed>(result.Error);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, failed.StatusCode);
+        Assert.Equal(body, failed.Content);
+    }
+
+    [Fact]
+    public async Task RetrieveAsync_ReadsMissingFailureFieldsAsEmpty()
+    {
+        var result = await Answering(HttpStatusCode.UnprocessableEntity, "{\"errors\":[{\"propertyName\":7}]}")
+            .RetrieveAsync("q", cancellationToken: TestContext.Current.CancellationToken);
+
+        var failed = Assert.IsType<RagError.ValidationFailed>(result.Error);
+        Assert.Equal([new ValidationFailure(string.Empty, string.Empty)], failed.Failures);
+    }
+
+    [Theory]
+    [InlineData("Slow down.", "Slow down.")]
+    [InlineData("", "The server refused the call.")]
+    [InlineData("[]", "The server refused the call.")]
+    [InlineData("{\"title\":\"x\"}", "The server refused the call.")]
+    public async Task RetrieveAsync_ReturnsCallRefused_WhatEverThe429BodyHolds(string body, string message)
+    {
+        var result = await Answering(HttpStatusCode.TooManyRequests, body)
+            .RetrieveAsync("q", cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal(message, Assert.IsType<RagError.CallRefused>(result.Error).Inner.Message);
+    }
+
+    [Fact]
+    public async Task RetrieveAsync_ReturnsHttpFailed_NoContent_WhenASuccessBodyIsNull()
+    {
+        var result = await Answering(HttpStatusCode.OK, "null")
+            .RetrieveAsync("q", cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.NoContent, Assert.IsType<RagError.HttpFailed>(result.Error).StatusCode);
+    }
+
+    [Fact]
+    public async Task IngestAsync_ReturnsTransportFailed_WhenTheBodyStopsArriving()
+    {
+        var client = new HttpRagPipeline(new HttpClient(new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StreamContent(new BrokenStream()),
+        }))
+        {
+            BaseAddress = new Uri("http://localhost"),
+        });
+
+        var result = await Ingest(client);
+
+        // The client buffers the response, so the broken read surfaces as an HttpRequestException.
+        var inner = Assert.IsType<HttpRequestException>(Assert.IsType<RagError.TransportFailed>(result.Error).Inner);
+        Assert.IsType<IOException>(inner.InnerException);
+    }
+
+    private sealed class BrokenStream : MemoryStream
+    {
+        public override int Read(byte[] buffer, int offset, int count) => throw new IOException("reset");
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+            ValueTask.FromException<int>(new IOException("reset"));
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+            Task.FromException<int>(new IOException("reset"));
+    }
+
     private sealed class StubHandler(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>

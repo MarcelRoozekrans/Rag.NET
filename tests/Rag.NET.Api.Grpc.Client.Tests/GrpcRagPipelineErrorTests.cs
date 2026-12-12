@@ -1,5 +1,6 @@
 using System.Net;
 using Grpc.Core;
+using Grpc.Core.Interceptors;
 using Grpc.Net.Client;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -171,6 +172,83 @@ public sealed class GrpcRagPipelineErrorTests : IAsyncLifetime
         Assert.True(
             ex is OperationCanceledException || ex is RpcException { StatusCode: StatusCode.Cancelled },
             $"Expected cancellation to propagate, got {ex?.GetType().Name ?? "no exception"}.");
+    }
+
+    // A client whose every call fails with this status, as if the service had sent it.
+    private GrpcRagPipeline FailingWith(StatusCode code, string detail = "detail", Metadata? trailers = null)
+    {
+        var httpClient = _server.CreateClient();
+        var channel = GrpcChannel.ForAddress(httpClient.BaseAddress!, new GrpcChannelOptions { HttpClient = httpClient });
+        var invoker = channel.Intercept(new ThrowingInterceptor(new RpcException(new Status(code, detail), trailers ?? [])));
+        return new GrpcRagPipeline(new RagService.RagServiceClient(invoker));
+    }
+
+    [Theory]
+    [InlineData(StatusCode.InvalidArgument, HttpStatusCode.BadRequest)]
+    [InlineData(StatusCode.FailedPrecondition, HttpStatusCode.BadRequest)]
+    [InlineData(StatusCode.OutOfRange, HttpStatusCode.BadRequest)]
+    [InlineData(StatusCode.Unauthenticated, HttpStatusCode.Unauthorized)]
+    [InlineData(StatusCode.PermissionDenied, HttpStatusCode.Forbidden)]
+    [InlineData(StatusCode.NotFound, HttpStatusCode.NotFound)]
+    [InlineData(StatusCode.AlreadyExists, HttpStatusCode.Conflict)]
+    [InlineData(StatusCode.Aborted, HttpStatusCode.Conflict)]
+    [InlineData(StatusCode.Cancelled, (HttpStatusCode)499)]
+    [InlineData(StatusCode.Unimplemented, HttpStatusCode.NotImplemented)]
+    [InlineData(StatusCode.Internal, HttpStatusCode.InternalServerError)]
+    [InlineData(StatusCode.Unknown, HttpStatusCode.InternalServerError)]
+    [InlineData(StatusCode.DataLoss, HttpStatusCode.InternalServerError)]
+    public async Task RetrieveAsync_ReturnsHttpFailed_WithTheMatchingHttpStatus(StatusCode code, HttpStatusCode expected)
+    {
+        var result = await FailingWith(code).RetrieveAsync("q", cancellationToken: TestContext.Current.CancellationToken);
+
+        var failed = Assert.IsType<RagError.HttpFailed>(result.Error);
+        Assert.Equal(expected, failed.StatusCode);
+        Assert.Equal("detail", failed.Content);
+    }
+
+    [Theory]
+    [InlineData(StatusCode.Unavailable)]
+    [InlineData(StatusCode.DeadlineExceeded)]
+    public async Task IngestAsync_ReturnsTransportFailed_WhenNoAnswerCame(StatusCode code)
+    {
+        var result = await Ingest(FailingWith(code));
+
+        Assert.Equal(code, Assert.IsType<RpcException>(Assert.IsType<RagError.TransportFailed>(result.Error).Inner).StatusCode);
+    }
+
+    [Fact]
+    public async Task RetrieveAsync_ReturnsCallRefused_WithADefaultMessage_WhenTheDetailIsEmpty()
+    {
+        var result = await FailingWith(StatusCode.ResourceExhausted, detail: "")
+            .RetrieveAsync("q", cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal("The server refused the call.", Assert.IsType<RagError.CallRefused>(result.Error).Inner.Message);
+    }
+
+    [Fact]
+    public async Task RetrieveAsync_ReadsOnlyTheValidationTrailers()
+    {
+        var trailers = new Metadata
+        {
+            { "rag-validation-failure", "plain text is not a failure" },
+            { "other-bin", "x"u8.ToArray() },
+            { "rag-validation-failure-bin", "no separator"u8.ToArray() },
+        };
+
+        var result = await FailingWith(StatusCode.InvalidArgument, trailers: trailers)
+            .RetrieveAsync("q", cancellationToken: TestContext.Current.CancellationToken);
+
+        var failed = Assert.IsType<RagError.ValidationFailed>(result.Error);
+        Assert.Equal([new ValidationFailure(string.Empty, "no separator")], failed.Failures);
+    }
+
+    private sealed class ThrowingInterceptor(RpcException exception) : Interceptor
+    {
+        public override AsyncUnaryCall<TResponse> AsyncUnaryCall<TRequest, TResponse>(
+            TRequest request,
+            ClientInterceptorContext<TRequest, TResponse> context,
+            AsyncUnaryCallContinuation<TRequest, TResponse> continuation) =>
+            throw exception;
     }
 
     private sealed class ThrowingHandler(Exception exception) : HttpMessageHandler

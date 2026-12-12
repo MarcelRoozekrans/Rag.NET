@@ -101,8 +101,9 @@ public sealed class HttpRagPipeline : IRagPipeline
                 ? Result<TResponse, RagError>.Failure(new RagError.HttpFailed(HttpStatusCode.NoContent, "The server answered with an empty body."))
                 : Result<TResponse, RagError>.Success(value);
         }
-        // A timeout is a TaskCanceledException too; only the caller's token tells the two apart.
-        catch (Exception ex) when (ex is HttpRequestException or IOException
+        // The response is buffered, so a body that stops arriving is an HttpRequestException too.
+        // A timeout is a TaskCanceledException; only the caller's token tells it from a cancel.
+        catch (Exception ex) when (ex is HttpRequestException
             || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
         {
             return Result<TResponse, RagError>.Failure(new RagError.TransportFailed(ex));
