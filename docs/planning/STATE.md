@@ -1,10 +1,18 @@
-**Last updated:** 2026-12-12. **Next:** a new item. Release PR #1267, 3.10.1, waits for the
-operator and lists #1266 under Bug Fixes. **3.10.0 released**: release PR #1244 merged on
-2026-12-12. Open: #1207, remove the simulator's store-certificate override once
-dotnet/aspnetcore#70027 ships, blocked upstream. The feature requests left are #1104, #1105, #1107
-and #1108; #1107 and #1108 can reuse #1106's call budgets and #1103's `ModelFailureHandling`.
-Filed from #1252's review and still open: #1253, composition-claim probes shared across service
-providers; #1255, `CostTrackingChatClient` keeps only a stream's last usage report.
+**Last updated:** 2026-12-12. **Next:** a new item. **3.10.1 released**: release PR #1267 merged
+on 2026-12-12. Release PR #1274, 3.10.2, lists #1273 under Bug Fixes and waits for the operator.
+Open:
+#1207, remove the simulator's store-certificate override once dotnet/aspnetcore#70027 ships,
+blocked upstream. The feature requests left are #1104, #1105, #1107 and #1108; #1107 and #1108 can
+reuse #1106's call budgets and #1103's `ModelFailureHandling`. Filed from #1252's review and still
+open: #1255, `CostTrackingChatClient` keeps only a stream's last usage report.
+
+**#1253 merged** as #1273, `ea68b2af`, on 2026-12-12, a `fix`; #1253 is closed. Whether a claimed
+decorator ran is now recorded per service provider: `AppliedDecorations` is registered by type, so
+each provider built from one collection creates its own, and `DecorationProbe` only identifies the
+claim. Decorator factories call `probe.MarkApplied(sp)`, and `CompositionClaimRegistry.Validate`
+reads `probe.IsApplied(sp)` for the provider it checks. A second provider built after a surface
+registration was replaced now throws the #195 error. CodeRabbit approved on its first review, with
+no findings.
 
 **#1260 merged** as #1266, `dc625785`, on 2026-12-12, a `fix`; #1260 is closed.
 `HttpRagPipeline` and `GrpcRagPipeline` return a server error from `IngestAsync` and
