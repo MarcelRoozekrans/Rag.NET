@@ -1,13 +1,25 @@
-**Last updated:** 2026-12-11. **Next:** a new item; release PR #1244 is now 3.10.0, waits for
-the operator, and lists #1252 under Features and #1259, #1250, #1247 and #1242 under Bug Fixes.
-**3.9.0 released** on 2026-12-10: release PR #1236 merged as `1241d983`, and `publish-nuget` pushed
-all 74 packages. Open: #1207, remove the simulator's store-certificate override once
+**Last updated:** 2026-12-12. **Next:** a new item. Release PR #1267, 3.10.1, waits for the
+operator and lists #1266 under Bug Fixes. **3.10.0 released**: release PR #1244 merged on
+2026-12-12. Open: #1207, remove the simulator's store-certificate override once
 dotnet/aspnetcore#70027 ships, blocked upstream. The feature requests left are #1104, #1105, #1107
 and #1108; #1107 and #1108 can reuse #1106's call budgets and #1103's `ModelFailureHandling`.
-Filed from #1252's review: #1253, composition-claim probes shared across service providers; #1255,
-`CostTrackingChatClient` keeps only a stream's last usage report. Filed from #1259's review: #1260,
-remote clients throw on a server error instead of returning a `RagError`. This session reached the
-lineage depth limit of 8, so it can start no new session; the operator starts the next one.
+Filed from #1252's review and still open: #1253, composition-claim probes shared across service
+providers; #1255, `CostTrackingChatClient` keeps only a stream's last usage report.
+
+**#1260 merged** as #1266, `dc625785`, on 2026-12-12, a `fix`; #1260 is closed.
+`HttpRagPipeline` and `GrpcRagPipeline` return a server error from `IngestAsync` and
+`RetrieveAsync` as a failed `Result`. HTTP: 422 is `ValidationFailed` with the body's failures, 429
+`CallRefused`, any other failing status `HttpFailed`, no response or a client timeout
+`TransportFailed`. gRPC: the service writes each validation failure to a
+`rag-validation-failure-bin` trailer, defined once in `src/Shared/GrpcValidationTrailers.cs` and
+linked into service and client; `RESOURCE_EXHAUSTED` is `CallRefused`, `UNAVAILABLE`,
+`DEADLINE_EXCEEDED` and a send that failed on the client are `TransportFailed`, and other statuses
+are `HttpFailed` with the grpc-gateway HTTP equivalent. Caller cancellation still throws; `Ask*`
+and `DeleteAsync` still throw. The commit body carries the changelog note for callers that caught
+the exceptions. Codecov's patch check sent a test round for the fallback branches. CodeRabbit round
+1: a channel with `ThrowOperationCanceledOnCancellation` throws `OperationCanceledException` for a
+passed deadline, now `TransportFailed` too. Locally `EveryPackageReferenceHasACentralPin` failed
+because it read other sessions' worktrees under `.claude/worktrees`; #1268 skips `.claude`.
 
 **#1254 merged** as #1259, `339befaa`, on 2026-12-11, a `fix`; #1254 is closed. The REST ingest
 body gains `IngestionOptionsDto` and the proto `IngestionOptionsProto`, field 6 of `IngestRequest`,
