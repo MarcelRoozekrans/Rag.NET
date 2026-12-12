@@ -46,7 +46,7 @@
          later need platform v2, so this moves together with the xunit.v3 4.x bump. -->
     <PackageVersion Include="Microsoft.Testing.Extensions.CodeCoverage" Version="18.12.0" />
     <PackageVersion Include="Microsoft.Testing.Extensions.HangDump" Version="2.5.2" />
-    <PackageVersion Include="MimeKit" Version="5.0.0" />
+    <PackageVersion Include="MimeKit" Version="5.1.0" />
     <PackageVersion Include="ModelContextProtocol" Version="2.4.1" />
     <PackageVersion Include="ModelContextProtocol.AspNetCore" Version="2.4.1" />
     <PackageVersion Include="MsgReader" Version="6.2.1" />

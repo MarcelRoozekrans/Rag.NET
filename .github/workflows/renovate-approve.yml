@@ -6,7 +6,7 @@ name: Renovate approve
 # gate, and MarcelRoozekrans/Rag.NET#951 for why.
 
 on:
-  pull_request_target:
+  pull_request:
     types: [auto_merge_enabled, synchronize, reopened]
 
 permissions:

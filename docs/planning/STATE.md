@@ -1,12 +1,23 @@
 **Last updated:** 2026-12-11. **Next:** a new item; release PR #1244 is now 3.10.0, waits for
-the operator, and lists #1252 under Features and #1250, #1247 and #1242 under Bug Fixes. **3.9.0
-released** on 2026-12-10: release PR #1236 merged as `1241d983`, and `publish-nuget` pushed all 74
-packages. Open: #1207, remove the simulator's store-certificate override once
+the operator, and lists #1252 under Features and #1259, #1250, #1247 and #1242 under Bug Fixes.
+**3.9.0 released** on 2026-12-10: release PR #1236 merged as `1241d983`, and `publish-nuget` pushed
+all 74 packages. Open: #1207, remove the simulator's store-certificate override once
 dotnet/aspnetcore#70027 ships, blocked upstream. The feature requests left are #1104, #1105, #1107
 and #1108; #1107 and #1108 can reuse #1106's call budgets and #1103's `ModelFailureHandling`.
-Filed from #1252's review: #1253, composition-claim probes shared across service providers; #1254,
-remote clients drop `IngestionOptions`; #1255, `CostTrackingChatClient` keeps only a stream's last
-usage report. The agents VM ran short of disk on 2026-12-11: other worktrees take about 127 GB.
+Filed from #1252's review: #1253, composition-claim probes shared across service providers; #1255,
+`CostTrackingChatClient` keeps only a stream's last usage report. Filed from #1259's review: #1260,
+remote clients throw on a server error instead of returning a `RagError`. This session reached the
+lineage depth limit of 8, so it can start no new session; the operator starts the next one.
+
+**#1254 merged** as #1259, `339befaa`, on 2026-12-11, a `fix`; #1254 is closed. The REST ingest
+body gains `IngestionOptionsDto` and the proto `IngestionOptionsProto`, field 6 of `IngestRequest`,
+every field optional; a field left out takes the in-process default and an unset cap keeps the
+server's registered one. All seven `IngestionOptions` properties travel, so the reflective
+`OptionsAssert` covers the type; single-document ingest ignores the two provider-run ones, as
+in-process. CodeRabbit round 1: the gRPC service now answers `INVALID_ARGUMENT` for
+`ValidationFailed` and `NoParserFound`, and the status detail lists each failed field. The
+operator chose on 2026-12-11 to file the clients' throwing on server errors as #1260 rather than
+fix it here, since it changes what callers catch.
 
 **#1106 merged** as #1252, `9158b3aa`, on 2026-12-11, a `feat`; #1106 is closed. Design record
 `docs/plans/2026-12-11-call-budgets-design.md`. The operator chose on 2026-12-11: a spent call
