@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.10.1](https://github.com/MarcelRoozekrans/Rag.NET/compare/v3.10.0...v3.10.1) (2026-12-12)
+
+
+### Bug Fixes
+
+* **api:** return server errors from the remote clients as a RagError ([#1266](https://github.com/MarcelRoozekrans/Rag.NET/issues/1266)) ([dc62578](https://github.com/MarcelRoozekrans/Rag.NET/commit/dc625785543fb8450c3ad048df7779cf024f38b2))
+
 ## [3.10.0](https://github.com/MarcelRoozekrans/Rag.NET/compare/v3.9.0...v3.10.0) (2026-12-11)
 
 
