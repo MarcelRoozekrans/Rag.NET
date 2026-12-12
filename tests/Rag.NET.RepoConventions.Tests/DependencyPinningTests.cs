@@ -42,12 +42,13 @@ public sealed class DependencyPinningTests
 
     /// <summary>
     /// Directories whose csproj/props files are not this repository's build: build output,
-    /// git internals, other branches' checkouts under <c>.worktrees</c>, and packed artifacts.
+    /// git internals, other branches' checkouts under <c>.worktrees</c> and, for Claude Code,
+    /// under <c>.claude/worktrees</c>, and packed artifacts.
     /// </summary>
     private static readonly HashSet<string> SkippedDirectoryNames =
         new(StringComparer.OrdinalIgnoreCase)
         {
-            "bin", "obj", ".git", ".worktrees", "artifacts", "node_modules",
+            "bin", "obj", ".git", ".worktrees", ".claude", "artifacts", "node_modules",
         };
 
     [Fact]
