@@ -58,6 +58,9 @@ internal static class CompositionClaims
         var registry = new CompositionClaimRegistry(services);
         services.AddSingleton(registry);
 
+        // By type, so each provider gets its own record of the decorators it built (issue #1253).
+        services.AddSingleton<AppliedDecorations>();
+
         return registry;
     }
 }

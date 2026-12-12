@@ -102,6 +102,36 @@ public sealed class UseCostBudgetingTests
         Assert.Contains("IEmbeddingGenerator", ex.Message, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// Issue #1253: whether a decorator was applied used to be recorded on the collection, so a
+    /// provider that resolved the decorated surface marked it for every later provider built from
+    /// the same collection. A registration replaced between the two builds then went unnoticed.
+    /// </summary>
+    [Fact]
+    public void UseCostBudgeting_SecondProviderAfterTheChatClientIsReplaced_FailsLoudly()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton(Substitute.For<IVectorStore>());
+        services.AddRagNet(rag =>
+        {
+            rag.Services.AddSingleton(RespondingChatClient("ok"));
+            rag.Services.AddSingleton(RespondingEmbeddingGenerator());
+            rag.Services.AddSingleton<ICostLedger>(new InMemoryCostLedger());
+            rag.UseCostBudgeting(o => o.DailyLimit = 10m);
+        });
+
+        using (var first = services.BuildServiceProvider())
+            Assert.NotNull(first.GetRequiredService<IRagPipeline>());
+
+        services.AddSingleton(RespondingChatClient("replaced"));
+        using var second = services.BuildServiceProvider();
+
+        var ex = Assert.Throws<InvalidOperationException>(() => second.GetRequiredService<IRagPipeline>());
+
+        Assert.Contains("UseCostBudgeting", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("IChatClient", ex.Message, StringComparison.Ordinal);
+    }
+
     // ── Ledger registration ──────────────────────────────────────────────────
 
     [Fact]
