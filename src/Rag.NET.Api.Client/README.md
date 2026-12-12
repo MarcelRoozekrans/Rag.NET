@@ -54,6 +54,10 @@ server applies the same defaults as the in-process pipeline. Options it cannot s
 `NotSupportedException` instead of being dropped. The server accepts the prompt-shaping fields
 only when it opts in. Client and server must be on the same major version.
 
+`IngestAsync` and `RetrieveAsync` return a server error as a failed `Result`, as the in-process
+pipeline does: `ValidationFailed` with the server's failures, `CallRefused`, `HttpFailed` or
+`TransportFailed`. `AskAsync`, `AskStreamingAsync` and `DeleteAsync` throw `HttpRequestException`.
+
 ## Full guide
 
 - [Hosting patterns (REST proxy)](https://github.com/MarcelRoozekrans/Rag.NET/blob/main/docs/guide/mcp.mdx)

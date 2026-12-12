@@ -155,6 +155,15 @@ services.AddRagNetApiClient(o =>
 
 This registers an `IRagPipeline`. Inject it exactly as you would the in-process one.
 
+`IngestAsync` and `RetrieveAsync` report a server error the way the in-process pipeline does, as
+a failed `Result` rather than an exception
+([#1260](https://github.com/MarcelRoozekrans/Rag.NET/issues/1260)). A 422 is
+`RagError.ValidationFailed` with the server's failures, a 429 is `RagError.CallRefused`, any other
+failing status is `RagError.HttpFailed` with the status and body, and a call that got no response,
+a client timeout included, is `RagError.TransportFailed`. Your own cancellation still throws.
+`AskAsync`, `AskStreamingAsync` and `DeleteAsync` return no `Result`, so they throw
+`HttpRequestException` on a failing status.
+
 ## gRPC
 
 ```bash
@@ -212,6 +221,15 @@ services.AddRagNetGrpcClient(o =>
 ```
 
 The key travels as call credentials on every request.
+
+As with the HTTP client, `IngestAsync` and `RetrieveAsync` return a failed `Result` instead of
+throwing ([#1260](https://github.com/MarcelRoozekrans/Rag.NET/issues/1260)). The service sends a
+validation failure's fields in the `rag-validation-failure-bin` trailers, so `INVALID_ARGUMENT`
+comes back as `RagError.ValidationFailed` with the same failures. `RESOURCE_EXHAUSTED` is
+`RagError.CallRefused`; `UNAVAILABLE`, `DEADLINE_EXCEEDED` and a call that failed before any
+response are `RagError.TransportFailed`; any other status is `RagError.HttpFailed` with the HTTP
+status that corresponds to it, such as 401 for `UNAUTHENTICATED`. `AskAsync`, `AskStreamingAsync`
+and `DeleteAsync` throw `RpcException`.
 
 ## Choosing between them
 

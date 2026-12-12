@@ -1,6 +1,8 @@
+using System.Net;
 using System.Net.Http.Json;
 using System.Runtime.CompilerServices;
 using System.Text;
+using System.Text.Json;
 using Rag.NET.Abstractions;
 using Rag.NET.Api.Contracts;
 using Rag.NET.Models;
@@ -9,6 +11,18 @@ using ZeroAlloc.Results;
 
 namespace Rag.NET.Api.Client;
 
+/// <summary>
+/// An <see cref="IRagPipeline"/> that calls a <c>Rag.NET.Api</c> server over HTTP.
+/// </summary>
+/// <remarks>
+/// <see cref="IngestAsync"/> and <see cref="RetrieveAsync"/> return a server error as a failed
+/// result, as the in-process pipeline does (#1260): a 422 is <see cref="RagError.ValidationFailed"/>
+/// with the server's failures, a 429 is <see cref="RagError.CallRefused"/>, any other failing status
+/// is <see cref="RagError.HttpFailed"/>, and a call that received no response is
+/// <see cref="RagError.TransportFailed"/>. The caller's own cancellation still throws. The methods
+/// that return no result, <see cref="AskAsync"/>, <see cref="AskStreamingAsync"/> and
+/// <see cref="DeleteAsync"/>, throw <see cref="HttpRequestException"/> on a failing status.
+/// </remarks>
 public sealed class HttpRagPipeline : IRagPipeline
 {
     private readonly HttpClient _httpClient;
@@ -41,14 +55,14 @@ public sealed class HttpRagPipeline : IRagPipeline
             Options = RagOptionsWire.ToDto(options),
         };
 
-        var response = await _httpClient.PostAsJsonAsync("/rag/ingest", request, cancellationToken).ConfigureAwait(false);
-        response.EnsureSuccessStatusCode();
+        var sent = await PostAsync<IngestRequest, IngestResponse>("/rag/ingest", request, cancellationToken).ConfigureAwait(false);
+        if (!sent.IsSuccess)
+            return Result<IngestionResult, RagError>.Failure(sent.Error);
 
-        var ingestResponse = await response.Content.ReadFromJsonAsync<IngestResponse>(cancellationToken).ConfigureAwait(false);
         return Result<IngestionResult, RagError>.Success(new IngestionResult
         {
-            DocumentId = new DocumentId(ingestResponse!.DocumentId),
-            ChunksStored = ingestResponse.ChunksStored
+            DocumentId = new DocumentId(sent.Value.DocumentId),
+            ChunksStored = sent.Value.ChunksStored
         });
     }
 
@@ -59,13 +73,102 @@ public sealed class HttpRagPipeline : IRagPipeline
     {
         var request = new RetrieveRequest { Query = query, Options = RagOptionsWire.ToDto(options) };
 
-        var response = await _httpClient.PostAsJsonAsync("/rag/retrieve", request, cancellationToken).ConfigureAwait(false);
-        response.EnsureSuccessStatusCode();
+        var sent = await PostAsync<RetrieveRequest, RetrieveResponse>("/rag/retrieve", request, cancellationToken).ConfigureAwait(false);
+        if (!sent.IsSuccess)
+            return Result<IReadOnlyList<SearchResult>, RagError>.Failure(sent.Error);
 
-        var retrieveResponse = await response.Content.ReadFromJsonAsync<RetrieveResponse>(cancellationToken).ConfigureAwait(false);
         return Result<IReadOnlyList<SearchResult>, RagError>.Success(
-            retrieveResponse!.Results.Select(MapToSearchResult).ToList());
+            sent.Value.Results.Select(MapToSearchResult).ToList());
     }
+
+    // Sends a request whose answer is a Result: a failing status and a missing response become a
+    // RagError instead of an exception (#1260). Only the caller's own cancellation throws.
+    private async Task<Result<TResponse, RagError>> PostAsync<TRequest, TResponse>(
+        string path, TRequest request, CancellationToken cancellationToken)
+        where TResponse : class
+    {
+        try
+        {
+            using var response = await _httpClient.PostAsJsonAsync(path, request, cancellationToken).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+            {
+                var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+                return Result<TResponse, RagError>.Failure(ToRagError(response.StatusCode, body));
+            }
+
+            var value = await response.Content.ReadFromJsonAsync<TResponse>(cancellationToken).ConfigureAwait(false);
+            return value is null
+                ? Result<TResponse, RagError>.Failure(new RagError.HttpFailed(HttpStatusCode.NoContent, "The server answered with an empty body."))
+                : Result<TResponse, RagError>.Success(value);
+        }
+        // A timeout is a TaskCanceledException too; only the caller's token tells the two apart.
+        catch (Exception ex) when (ex is HttpRequestException or IOException
+            || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
+        {
+            return Result<TResponse, RagError>.Failure(new RagError.TransportFailed(ex));
+        }
+    }
+
+    // The inverse of the server's MapRagError: 422 and 429 carry a case of their own, and every
+    // other failing status stays an HTTP failure with the server's body.
+    private static RagError ToRagError(HttpStatusCode status, string body) => status switch
+    {
+        HttpStatusCode.UnprocessableEntity when ReadValidationFailures(body) is { } failures
+            => new RagError.ValidationFailed(failures),
+        HttpStatusCode.TooManyRequests => new RagError.CallRefused(new CallRefusedException(
+            ReadProblemDetail(body) ?? "The server refused the call.")),
+        _ => new RagError.HttpFailed(status, body),
+    };
+
+    // The server's 422 body: { "errors": [ { "propertyName": "...", "errorMessage": "..." } ] }.
+    private static List<ValidationFailure>? ReadValidationFailures(string body)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(body);
+            if (document.RootElement.ValueKind != JsonValueKind.Object
+                || !document.RootElement.TryGetProperty("errors", out var errors)
+                || errors.ValueKind != JsonValueKind.Array)
+                return null;
+
+            var failures = new List<ValidationFailure>();
+            foreach (var error in errors.EnumerateArray())
+            {
+                if (error.ValueKind != JsonValueKind.Object)
+                    return null;
+                failures.Add(new ValidationFailure(
+                    ReadString(error, "propertyName") ?? string.Empty,
+                    ReadString(error, "errorMessage") ?? string.Empty));
+            }
+
+            return failures;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    // The detail of the server's problem-details body, such as "Call refused: ...".
+    private static string? ReadProblemDetail(string body)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(body);
+            return document.RootElement.ValueKind == JsonValueKind.Object
+                ? ReadString(document.RootElement, "detail")
+                : null;
+        }
+        catch (JsonException)
+        {
+            return string.IsNullOrWhiteSpace(body) ? null : body;
+        }
+    }
+
+    private static string? ReadString(JsonElement element, string name) =>
+        element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString()
+            : null;
 
     public async Task<RagResponse> AskAsync(
         string query,
