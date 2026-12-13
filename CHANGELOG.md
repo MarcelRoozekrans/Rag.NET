@@ -1,5 +1,13 @@
 # Changelog
 
+## [3.10.2](https://github.com/MarcelRoozekrans/Rag.NET/compare/v3.10.1...v3.10.2) (2026-12-12)
+
+
+### Bug Fixes
+
+* check composition claims per service provider ([ea68b2a](https://github.com/MarcelRoozekrans/Rag.NET/commit/ea68b2af97e70e0e788e59f4bfa905e319fe8bc6)), closes [#1253](https://github.com/MarcelRoozekrans/Rag.NET/issues/1253)
+* **deps:** update dependency langchain-core to v1.9.3 ([#1272](https://github.com/MarcelRoozekrans/Rag.NET/issues/1272)) ([008bc44](https://github.com/MarcelRoozekrans/Rag.NET/commit/008bc4455043fceb0468967f842113391bf6caac))
+
 ## [3.10.1](https://github.com/MarcelRoozekrans/Rag.NET/compare/v3.10.0...v3.10.1) (2026-12-12)
 
 
