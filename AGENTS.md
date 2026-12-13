@@ -83,7 +83,7 @@ dotnet run --project benchmarks/Rag.NET.Benchmarks -c Release -- --filter "${FIL
 
 Use the native xunit runner above for one class, with `-f` because the project has two targets.
 `dotnet test --project tests/Rag.NET.Storage.Sqlite.Tests -c Release --filter "FullyQualifiedName~SqliteCostLedgerTests"` works too: `global.json` selects
-the Microsoft.Testing.Platform runner, which applies the filter. On an empty `obj/`, run `dotnet build` before `dotnet test`.
+the Microsoft.Testing.Platform runner, which applies the filter.
 
 ## Conventions and gotchas
 
