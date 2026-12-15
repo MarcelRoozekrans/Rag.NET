@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
+    <IsAotCompatible>true</IsAotCompatible>
     <RootNamespace>Rag.NET.VectorStores.Qdrant</RootNamespace>
     <PackageId>Rag.NET.VectorStores.Qdrant</PackageId>
     <Description>Qdrant vector store for Rag.NET</Description>

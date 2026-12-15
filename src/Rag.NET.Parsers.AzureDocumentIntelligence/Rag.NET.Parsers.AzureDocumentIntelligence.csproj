@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
+    <IsAotCompatible>true</IsAotCompatible>
     <RootNamespace>Rag.NET.Parsers.AzureDocumentIntelligence</RootNamespace>
     <PackageId>Rag.NET.Parsers.AzureDocumentIntelligence</PackageId>
     <Description>Azure Document Intelligence document parser for Rag.NET: TIFF and HEIF scans, with opt-in PDF, image, Office and HTML formats</Description>

@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
+    <IsAotCompatible>true</IsAotCompatible>
     <RootNamespace>Rag.NET.VectorStores.PgVector</RootNamespace>
     <PackageId>Rag.NET.VectorStores.PgVector</PackageId>
     <Description>PostgreSQL pgvector store for Rag.NET</Description>

@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
+    <IsAotCompatible>true</IsAotCompatible>
     <RootNamespace>Rag.NET.Telemetry</RootNamespace>
     <PackageId>Rag.NET.Telemetry</PackageId>
     <Description>OpenTelemetry SDK wiring for Rag.NET: AddRagNetInstrumentation() registers the shared "Rag.NET" ActivitySource, both ragnet meters — including "Rag.NET.Evaluation", the one a hand-wired AddMeter("Rag.NET") silently misses — and the distro resource attributes, so core and its satellites stay free of the OpenTelemetry SDK dependency themselves</Description>

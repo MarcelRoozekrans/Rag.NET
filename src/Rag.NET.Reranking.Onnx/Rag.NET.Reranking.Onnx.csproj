@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
+    <IsAotCompatible>true</IsAotCompatible>
     <RootNamespace>Rag.NET.Reranking.Onnx</RootNamespace>
     <PackageId>Rag.NET.Reranking.Onnx</PackageId>
     <Description>ONNX Runtime cross-encoder reranking for Rag.NET</Description>

@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
+    <IsAotCompatible>true</IsAotCompatible>
     <RootNamespace>Rag.NET.AnswerEngines</RootNamespace>
     <PackageId>Rag.NET.AnswerEngines</PackageId>
     <Description>MapReduce, Refine, FLARE and Dispatching answer engines for Rag.NET, with self-assessment confidence scoring</Description>

@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
+    <IsAotCompatible>true</IsAotCompatible>
     <RootNamespace>Rag.NET.Parsers.Pdf</RootNamespace>
     <PackageId>Rag.NET.Parsers.Pdf</PackageId>
     <Description>PDF document parser for Rag.NET</Description>

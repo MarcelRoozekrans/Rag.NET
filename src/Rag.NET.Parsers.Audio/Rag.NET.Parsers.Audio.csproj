@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
+    <IsAotCompatible>true</IsAotCompatible>
     <RootNamespace>Rag.NET.Parsers.Audio</RootNamespace>
     <PackageId>Rag.NET.Parsers.Audio</PackageId>
     <Description>Audio transcription parser for Rag.NET using Whisper.net</Description>

@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
+    <IsAotCompatible>true</IsAotCompatible>
     <RootNamespace>Rag.NET.Parsers.Office</RootNamespace>
     <PackageId>Rag.NET.Parsers.Office</PackageId>
     <Description>Word, Excel and PowerPoint document parsers for Rag.NET</Description>

@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <IsAotCompatible>true</IsAotCompatible>
     <RootNamespace>Rag.NET.DataProviders.Confluence</RootNamespace>
     <PackageId>Rag.NET.DataProviders.Confluence</PackageId>
     <Description>Confluence data provider for Rag.NET</Description>

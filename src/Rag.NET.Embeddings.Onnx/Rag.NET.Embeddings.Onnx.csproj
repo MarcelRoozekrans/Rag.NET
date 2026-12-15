@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
+    <IsAotCompatible>true</IsAotCompatible>
     <RootNamespace>Rag.NET.Embeddings.Onnx</RootNamespace>
     <PackageId>Rag.NET.Embeddings.Onnx</PackageId>
     <Description>ONNX Runtime token-level embeddings for Rag.NET (late chunking)</Description>

@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
+    <IsAotCompatible>true</IsAotCompatible>
     <RootNamespace>Rag.NET.DataProviders.GitLab</RootNamespace>
     <PackageId>Rag.NET.DataProviders.GitLab</PackageId>
     <Description>GitLab data provider for Rag.NET using NGitLab</Description>

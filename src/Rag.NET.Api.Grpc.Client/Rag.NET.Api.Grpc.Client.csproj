@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <IsAotCompatible>true</IsAotCompatible>
     <RootNamespace>Rag.NET.Api.Grpc.Client</RootNamespace>
     <PackageId>Rag.NET.Api.Grpc.Client</PackageId>
     <Description>gRPC client for Rag.NET.Api.Grpc — implements IRagPipeline over gRPC</Description>

@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <IsAotCompatible>true</IsAotCompatible>
     <RootNamespace>Rag.NET.Ingestion.AzureServiceBus</RootNamespace>
     <PackageId>Rag.NET.Ingestion.AzureServiceBus</PackageId>
     <Description>Azure Service Bus ingestion trigger for Rag.NET: consumes messages from a queue or subscription, ingests each one end-to-end, and settles it on the outcome (complete / abandon / dead-letter).</Description>

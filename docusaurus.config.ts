@@ -70,7 +70,11 @@ const config: Config = {
           // `design/**` holds the brand mark's working record — LOGO.md and its contact sheet, the
           // measurements and critique the mark was signed off against. Same kind of thing as
           // `plans/`: a record the project keeps against itself, not an answer to a reader.
+          //
+          // `adr/**` holds the product's architecture decisions: records for maintainers, like
+          // `plans/`, kept in the repository and in the product line's decision log.
           exclude: [
+            'adr/**',
             'plans/**',
             'planning/**',
             'design/**',

@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
+    <IsAotCompatible>true</IsAotCompatible>
     <RootNamespace>Rag.NET.DataProviders.GitHub</RootNamespace>
     <PackageId>Rag.NET.DataProviders.GitHub</PackageId>
     <Description>GitHub data provider for Rag.NET using Octokit</Description>

@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
+    <IsAotCompatible>true</IsAotCompatible>
     <RootNamespace>Rag.NET.Raptor.Store</RootNamespace>
     <PackageId>Rag.NET.Raptor.Store</PackageId>
     <Description>Persistent leaf-chunk storage for corpus-level RAPTOR clustering</Description>

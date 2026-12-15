@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <IsAotCompatible>true</IsAotCompatible>
     <RootNamespace>Rag.NET.DataProviders.AzureBlob</RootNamespace>
     <PackageId>Rag.NET.DataProviders.AzureBlob</PackageId>
     <Description>Azure Blob Storage data provider for Rag.NET</Description>

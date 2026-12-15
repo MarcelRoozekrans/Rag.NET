@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
+    <IsAotCompatible>true</IsAotCompatible>
     <RootNamespace>Rag.NET.Storage.Sqlite</RootNamespace>
     <PackageId>Rag.NET.Storage.Sqlite</PackageId>
     <Description>SQLite-backed storage for Rag.NET: BM25 and parent-chunk persistence, the document sidecar, the content-hash record manager, the embedding-version store, and the persistent cost ledger</Description>
