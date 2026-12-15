@@ -108,9 +108,7 @@ public sealed class PipelineRetriever : IRetriever
     /// <see cref="RetrievalOptions"/> and <see cref="EnsembleOptions"/>, so a bad value fails
     /// loudly here instead of silently skewing a pipeline stage. Failures are mapped into
     /// <see cref="Models.ValidationFailure"/> the same way <c>PipelineIngestor.MapFailures</c>
-    /// does: the span hoisted into a local, then an indexed loop into an array —
-    /// <c>ValidationFailure</c> is a non-readonly struct, so enumerating the span by value
-    /// trips EPS06.
+    /// does: the span hoisted into a local, then an indexed loop into an array.
     /// </summary>
     private static RagError? Validate(RetrievalOptions options, CallBudgetOptions? budgets)
     {

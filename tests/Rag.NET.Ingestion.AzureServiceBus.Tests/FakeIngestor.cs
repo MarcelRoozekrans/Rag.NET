@@ -7,8 +7,7 @@ namespace Rag.NET.Ingestion.AzureServiceBus.Tests;
 
 /// <summary>
 /// A hand-written <see cref="IIngestor"/> rather than an NSubstitute mock, following the
-/// EventDriven suites: EPS06 is an error in this repo and fires on any test that faults a
-/// <c>ValueTask</c>-returning member, so the fakes are written out.
+/// EventDriven suites.
 /// </summary>
 internal sealed class FakeIngestor : IIngestor
 {

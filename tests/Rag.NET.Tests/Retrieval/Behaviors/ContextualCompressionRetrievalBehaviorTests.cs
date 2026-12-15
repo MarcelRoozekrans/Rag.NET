@@ -23,10 +23,8 @@ public class ContextualCompressionRetrievalBehaviorTests
             pipelineResults[0] with { CompressedText = "compressed" },
         };
         var compressor = Substitute.For<IContextualCompressor>();
-#pragma warning disable EPS06 // ValueTask struct copy — intentional test double setup via NSubstitute
         compressor.CompressAsync(Arg.Any<IReadOnlyList<SearchResult>>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
             .Returns(_ => new ValueTask<IReadOnlyList<SearchResult>>(compressed));
-#pragma warning restore EPS06
 
         var sut = new ContextualCompressionRetrievalBehavior { Compressor = compressor };
         var ctx = new RetrievalContext { Query = "q", Options = new RetrievalOptions() };
@@ -47,11 +45,9 @@ public class ContextualCompressionRetrievalBehaviorTests
             new() { Chunk = new TextChunk { Text = "t", DocumentId = new DocumentId("d"), ChunkIndex = 0 }, Score = 0.5 },
         };
         var compressor = Substitute.For<IContextualCompressor>();
-#pragma warning disable EPS06 // ValueTask struct copy — intentional test double setup via NSubstitute
         compressor.CompressAsync(Arg.Any<IReadOnlyList<SearchResult>>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
             .Returns(_ => new ValueTask<IReadOnlyList<SearchResult>>(
                 Task.FromException<IReadOnlyList<SearchResult>>(new InvalidOperationException("compressor down"))));
-#pragma warning restore EPS06
 
         var sut = new ContextualCompressionRetrievalBehavior { Compressor = compressor };
         var ctx = new RetrievalContext { Query = "q", Options = new RetrievalOptions() };
@@ -75,10 +71,8 @@ public class ContextualCompressionRetrievalBehaviorTests
             new() { Chunk = new TextChunk { Text = "t", DocumentId = new DocumentId("d"), ChunkIndex = 0 }, Score = 0.5 },
         };
         var compressor = Substitute.For<IContextualCompressor>();
-#pragma warning disable EPS06 // ValueTask struct copy — intentional test double setup via NSubstitute
         compressor.CompressAsync(Arg.Any<IReadOnlyList<SearchResult>>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
             .Returns(_ => new ValueTask<IReadOnlyList<SearchResult>>(Task.FromException<IReadOnlyList<SearchResult>>(refusal)));
-#pragma warning restore EPS06
         var sut = new ContextualCompressionRetrievalBehavior { Compressor = compressor };
         var ctx = new RetrievalContext { Query = "q", Options = new RetrievalOptions() };
 
@@ -97,11 +91,9 @@ public class ContextualCompressionRetrievalBehaviorTests
             new() { Chunk = new TextChunk { Text = "t", DocumentId = new DocumentId("d"), ChunkIndex = 0 }, Score = 0.5 },
         };
         var compressor = Substitute.For<IContextualCompressor>();
-#pragma warning disable EPS06 // ValueTask struct copy — intentional test double setup via NSubstitute
         compressor.CompressAsync(Arg.Any<IReadOnlyList<SearchResult>>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
             .Returns(_ => new ValueTask<IReadOnlyList<SearchResult>>(Task.FromException<IReadOnlyList<SearchResult>>(
                 new CallBudgetExhaustedException(LlmCallScopeKind.Query, CallBudgetLimit.Calls, 1, 1))));
-#pragma warning restore EPS06
         var sut = new ContextualCompressionRetrievalBehavior { Compressor = compressor };
         var ctx = new RetrievalContext { Query = "q", Options = new RetrievalOptions() };
 

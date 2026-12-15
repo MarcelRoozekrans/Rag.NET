@@ -40,7 +40,6 @@ public class MapReduceAnswerEngineCompressionTests
 
         // Compressor replaces each source with one carrying CompressedText set.
         var compressor = Substitute.For<IContextualCompressor>();
-#pragma warning disable EPS06
         compressor.CompressAsync(Arg.Any<IReadOnlyList<SearchResult>>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
             .Returns(ci =>
             {
@@ -50,7 +49,6 @@ public class MapReduceAnswerEngineCompressionTests
                     .ToArray();
                 return new ValueTask<IReadOnlyList<SearchResult>>(compressed);
             });
-#pragma warning restore EPS06
 
         var sut = new MapReduceAnswerEngine(chat, NullLogger<MapReduceAnswerEngine>.Instance, memory: null, compressor: compressor);
         var sources = new List<SearchResult> { MakeResult("ORIGINAL LONG TEXT") };

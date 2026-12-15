@@ -124,10 +124,8 @@ public class UseContextualCompressionExtensionsTests
 
         // Replace the registered compressor with a spy so we can verify it was invoked.
         var spyCompressor = Substitute.For<IContextualCompressor>();
-#pragma warning disable EPS06
         spyCompressor.CompressAsync(Arg.Any<IReadOnlyList<SearchResult>>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
             .Returns(ci => new ValueTask<IReadOnlyList<SearchResult>>(ci.Arg<IReadOnlyList<SearchResult>>()!));
-#pragma warning restore EPS06
         services.RemoveAll<IContextualCompressor>();
         services.AddSingleton(spyCompressor);
 
@@ -171,10 +169,8 @@ public class UseContextualCompressionExtensionsTests
         builder.UseDispatchingAnswerEngine();
 
         var spyCompressor = Substitute.For<IContextualCompressor>();
-#pragma warning disable EPS06
         spyCompressor.CompressAsync(Arg.Any<IReadOnlyList<SearchResult>>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
             .Returns(ci => new ValueTask<IReadOnlyList<SearchResult>>(ci.Arg<IReadOnlyList<SearchResult>>()!));
-#pragma warning restore EPS06
         services.RemoveAll<IContextualCompressor>();
         services.AddSingleton(spyCompressor);
 

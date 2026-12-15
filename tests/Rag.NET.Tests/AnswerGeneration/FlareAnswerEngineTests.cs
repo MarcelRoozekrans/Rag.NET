@@ -17,8 +17,7 @@ public class FlareAnswerEngineTests
     private readonly FakeScorer _scorer = new();
 
     /// <summary>
-    /// Deterministic <see cref="IConfidenceScorer"/> fake — NSubstitute's <c>Returns</c> on
-    /// <see cref="ValueTask{T}"/> trips EPS06 (hidden struct copy), so scores are scripted here.
+    /// Deterministic <see cref="IConfidenceScorer"/> fake: scores are scripted here.
     /// </summary>
     private sealed class FakeScorer : IConfidenceScorer
     {

@@ -255,9 +255,7 @@ public sealed class ShadowCaptureConsumer : BackgroundService
         // The AbVariant rollover rule, applied per capture: a run that crosses UTC midnight
         // empties the day bucket between the readings, so a shrinking reading is dropped rather
         // than recorded — and absent beats zero, because a zero would claim the run was free.
-        // A local function because the analyzers disagree about passing Nullable<decimal> to a
-        // private method (EPS05 wants `in`, RCS1242 forbids it); locals are exempt, the same
-        // shape RagAbTester's spend recording uses.
+        // A local function, the same shape RagAbTester's spend recording uses.
         static decimal? SpendDelta(decimal? before, decimal? after) =>
             before is { } first && after is { } second && second >= first ? second - first : null;
     }

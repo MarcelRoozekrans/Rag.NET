@@ -8,11 +8,8 @@
     <Description>ZeroAlloc.Mediator integration for Rag.NET</Description>
     <EmitCompilerGeneratedFiles>true</EmitCompilerGeneratedFiles>
     <!-- Suppress ZAM003: request types use class records because they carry Stream / IProgress
-         references that cannot be stored in readonly record structs.
-         Suppress EPC12: fires on the ZeroAlloc.Mediator 5.x GENERATED dispatch code
-         (catch blocks that only read ex.Message for the activity status) — not our code.
-         Confirmed still firing after the 4.1.4 -> 5.0.0 generator bump (2026-08). -->
-    <NoWarn>ZAM003;EPC12</NoWarn>
+         references that cannot be stored in readonly record structs. -->
+    <NoWarn>$(NoWarn);ZAM003</NoWarn>
     <!-- Milestone 6, Phase 6.2: dispatch through a real DI container, asserted to reach the handler's dependency (RagMediatorTests). -->
     <VerifiedBy>integration</VerifiedBy>
   </PropertyGroup>

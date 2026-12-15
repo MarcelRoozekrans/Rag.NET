@@ -50,8 +50,7 @@ public sealed class LocalSearchContextBuilder
         var result = new LocalSearchContextOptionsValidator().Validate(options);
         if (!result.IsValid)
         {
-            // Projected by index into an array: ValidationFailure is a non-readonly struct, so
-            // enumerating the span by value trips EPS06 on the hidden copy — same shape as
+            // Projected by index into an array, the same shape as
             // RagBuilderExtensions.ThrowIfInvalid.
             var failures = result.Failures;
             var described = new string[failures.Length];

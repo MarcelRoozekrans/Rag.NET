@@ -153,9 +153,7 @@ public sealed class FileContentProviderBaseTests
         var createdAt = new DateTime(2024, 3, 1, 0, 0, 0, DateTimeKind.Utc);
         var updatedAt = new DateTime(2024, 6, 1, 0, 0, 0, DateTimeKind.Utc);
         // Constructed directly (not via the Handle() helper) so CreatedAt/UpdatedAt pass through
-        // the record's own positional constructor rather than a hand-written wrapper — Roslynator
-        // RCS1242 and EPS05 disagree about whether a hand-written method parameter of type
-        // Nullable<DateTime> should take `in`, so this test sidesteps the conflict entirely.
+        // the record's own positional constructor.
         var handle = new FileHandle(
             "file.md", "file.md", null,
             _ => Task.FromResult<Stream>(new MemoryStream()),

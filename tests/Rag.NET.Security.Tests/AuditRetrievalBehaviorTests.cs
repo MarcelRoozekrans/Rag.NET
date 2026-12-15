@@ -86,10 +86,8 @@ public class AuditRetrievalBehaviorTests
     public async Task HandleAsync_AuditLogThrows_ResultsStillReturned()
     {
         var auditLog = Substitute.For<IAuditLog>();
-#pragma warning disable EPS06 // ValueTask struct copy — intentional test double setup via NSubstitute
         auditLog.LogRetrievalAsync(Arg.Any<AuditRetrievalEvent>(), Arg.Any<CancellationToken>())
                 .Returns(_ => new ValueTask(Task.FromException(new InvalidOperationException("db error"))));
-#pragma warning restore EPS06
         var callerCtx = Substitute.For<ICallerContext>();
         callerCtx.GetRoles().Returns([]);
         var sut = new AuditRetrievalBehavior(auditLog, callerCtx, new AuditLogOptions(), NullLogger<AuditRetrievalBehavior>.Instance);

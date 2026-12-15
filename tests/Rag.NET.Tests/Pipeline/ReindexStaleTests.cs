@@ -72,8 +72,7 @@ public partial class ReindexStaleTests
     }
 
     /// <summary>
-    /// Hand-written fake: substituting <see cref="ISparseEmbeddingGenerator.GenerateAsync"/>
-    /// (a <see cref="ValueTask{T}"/> member) via NSubstitute trips EPS06 (hidden struct copy).
+    /// Hand-written <see cref="ISparseEmbeddingGenerator"/> fake.
     /// </summary>
     private sealed class FakeSparseGenerator(Func<string, SparseVector> generate) : ISparseEmbeddingGenerator
     {

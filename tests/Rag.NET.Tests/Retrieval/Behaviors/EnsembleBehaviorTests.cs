@@ -222,8 +222,7 @@ public class EnsembleBehaviorTests
         new() { Indices = new[] { 1, 5 }, Values = new[] { 0.5f, 0.7f } };
 
     /// <summary>
-    /// Hand-written fake: substituting <see cref="ISparseEmbeddingGenerator.GenerateAsync"/>
-    /// (a <see cref="ValueTask{T}"/> member) via NSubstitute trips EPS06 (hidden struct copy).
+    /// Hand-written <see cref="ISparseEmbeddingGenerator"/> fake that counts its calls.
     /// </summary>
     private sealed class FakeSparseGenerator : ISparseEmbeddingGenerator
     {

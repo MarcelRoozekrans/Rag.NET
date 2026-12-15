@@ -955,9 +955,8 @@ public sealed class IngestFromProviderTests : IDisposable
         var createdAt = new DateTime(2024, 3, 1, 0, 0, 0, DateTimeKind.Utc);
         var updatedAt = new DateTime(2024, 6, 1, 0, 0, 0, DateTimeKind.Utc);
 
-        // Constructed inline (not via a hand-written helper taking DateTime? parameters):
-        // Roslynator RCS1242 and EPS05 disagree about whether such a parameter needs `in`, so
-        // the timestamps are threaded straight from locals into the record's own constructor.
+        // Constructed inline: the timestamps are threaded straight from locals into the
+        // record's own constructor.
         var provider = Substitute.For<IFileContentProvider>();
         provider.GetFilesAsync(Arg.Any<CancellationToken>())
             .Returns(new[]
@@ -1009,9 +1008,7 @@ public sealed class IngestFromProviderTests : IDisposable
     /// A real (non-mock, non-<c>FileContentProviderBase</c>) <see cref="IFileContentProvider"/>
     /// implementation, shaped like the web connectors that construct <see cref="FileEntry"/>
     /// without ever going through <c>FileHandle</c>. Timestamps are plain <c>init</c> properties
-    /// set by object initialiser, not constructor parameters — Roslynator RCS1242 and EPS05
-    /// disagree about whether a hand-written method parameter of type <c>DateTime?</c> needs
-    /// <c>in</c>, and property accessors sidestep that conflict entirely.
+    /// set by object initialiser, not constructor parameters.
     /// </summary>
     private sealed class DirectFileContentProvider : IFileContentProvider
     {

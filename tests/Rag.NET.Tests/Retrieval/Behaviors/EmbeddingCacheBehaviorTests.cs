@@ -33,7 +33,7 @@ public class EmbeddingCacheBehaviorTests
 
     /// <summary>
     /// Minimal HybridCache fake that throws a non-cancellation exception from GetOrCreateAsync,
-    /// to test the fallback path without triggering EPS06 (ValueTask hidden-copy analyzer).
+    /// to test the fallback path.
     /// </summary>
     private sealed class ThrowingHybridCache : HybridCache
     {
