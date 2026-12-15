@@ -2,6 +2,10 @@ root = true
 
 [*.cs]
 dotnet_diagnostic.ZA0401.severity = warning
+# A readonly struct or member cannot be copied defensively. Enforced as build warnings
+# through EnforceCodeStyleInBuild in Directory.Build.props.
+dotnet_diagnostic.IDE0250.severity = warning
+dotnet_diagnostic.IDE0251.severity = warning
 
 # LlmJudgeException intentionally omits the standard parameterless/message-only
 # exception constructors because RawResponse is the primary diagnostic value and

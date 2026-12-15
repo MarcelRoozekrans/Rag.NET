@@ -86,11 +86,6 @@ public static class FileNameSanitizer
     /// trim trailing dots (invalid on Windows), then truncate. Returns an empty string when
     /// nothing usable survives, which is the caller's signal to fall back.
     /// </summary>
-    /// <remarks>
-    /// Written with index arithmetic rather than <c>ReadOnlySpan</c> extension methods
-    /// (<c>Trim</c>, <c>TrimEnd</c>, <c>ContainsAny</c>) because those take the span by value
-    /// and trip the EPS06 hidden-struct-copy analyzer, which is an error in this repo.
-    /// </remarks>
     private static string Clean(string? value, int maxLength)
     {
         if (string.IsNullOrWhiteSpace(value))

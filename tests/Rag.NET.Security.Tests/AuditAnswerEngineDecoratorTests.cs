@@ -60,10 +60,8 @@ public class AuditAnswerEngineDecoratorTests
     public async Task AskAsync_AuditLogThrows_AnswerStillReturned()
     {
         var auditLog = Substitute.For<IAuditLog>();
-#pragma warning disable EPS06
         auditLog.LogAnswerAsync(Arg.Any<AuditAnswerEvent>(), Arg.Any<CancellationToken>())
                 .Returns(_ => new ValueTask(Task.FromException(new InvalidOperationException("db error"))));
-#pragma warning restore EPS06
         var sut = new AuditAnswerEngineDecorator(
             EngineReturning("the answer"), auditLog,
             new AuditCorrelationContext(), new AuditLogOptions(),

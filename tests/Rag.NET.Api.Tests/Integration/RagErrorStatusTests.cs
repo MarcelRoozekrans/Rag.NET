@@ -43,11 +43,9 @@ public sealed class RagErrorStatusTests
             _ => new RagError.StorageFailed(new InvalidOperationException("store down")),
         };
         var mediator = Substitute.For<IRagMediator>();
-#pragma warning disable EPS06 // ValueTask struct copy — intentional test double setup via NSubstitute
         mediator.Send(Arg.Any<IngestCommand>(), Arg.Any<CancellationToken>())
             .Returns(_ => new ValueTask<Result<IngestionResult, RagError>>(
                 Result<IngestionResult, RagError>.Failure(error)));
-#pragma warning restore EPS06
 
         using var server = CreateServer(mediator);
         using var client = server.CreateClient();

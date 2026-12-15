@@ -64,20 +64,16 @@ public sealed class HttpRagPipelineErrorTests : IAsyncLifetime
 
     private void IngestFails(RagError error)
     {
-#pragma warning disable EPS06 // ValueTask struct copy — intentional test double setup via NSubstitute
         _mediator.Send(Arg.Any<IngestCommand>(), Arg.Any<CancellationToken>())
             .Returns(_ => new ValueTask<Result<IngestionResult, RagError>>(
                 Result<IngestionResult, RagError>.Failure(error)));
-#pragma warning restore EPS06
     }
 
     private void RetrieveFails(RagError error)
     {
-#pragma warning disable EPS06 // ValueTask struct copy — intentional test double setup via NSubstitute
         _mediator.Send(Arg.Any<RetrieveQuery>(), Arg.Any<CancellationToken>())
             .Returns(_ => new ValueTask<Result<IReadOnlyList<SearchResult>, RagError>>(
                 Result<IReadOnlyList<SearchResult>, RagError>.Failure(error)));
-#pragma warning restore EPS06
     }
 
     private static Task<Result<IngestionResult, RagError>> Ingest(HttpRagPipeline client)

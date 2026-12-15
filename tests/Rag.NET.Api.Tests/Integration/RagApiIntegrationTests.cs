@@ -30,7 +30,6 @@ public sealed class RagApiIntegrationTests : IAsyncLifetime
         var pipeline = Substitute.For<IRagPipeline>();
 
         var mediator = Substitute.For<IRagMediator>();
-#pragma warning disable EPS06 // ValueTask struct copy — intentional test double setup via NSubstitute
         mediator.Send(Arg.Any<RetrieveQuery>(), Arg.Any<CancellationToken>())
             .Returns(_ => new ValueTask<Result<IReadOnlyList<SearchResult>, RagError>>(
                 Result<IReadOnlyList<SearchResult>, RagError>.Success(
@@ -42,7 +41,6 @@ public sealed class RagApiIntegrationTests : IAsyncLifetime
         mediator.Send(Arg.Any<DeleteCommand>(), Arg.Any<CancellationToken>())
             .Returns(_ => new ValueTask<Result<Unit, RagError>>(
                 Result<Unit, RagError>.Success(Unit.Value)));
-#pragma warning restore EPS06
 
 #pragma warning disable ASPDEPR004 // WebHostBuilder is deprecated in favor of HostBuilder/WebApplicationBuilder — intentional for TestServer usage
 #pragma warning disable ASPDEPR008 // TestServer(IWebHostBuilder) is deprecated — intentional for minimal test setup

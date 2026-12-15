@@ -71,12 +71,6 @@ internal static class BertWordPieceTokenization
     /// <c>ITokenEmbeddingGenerator</c> promises. Trimming, collapsing runs of whitespace or
     /// normalizing any other character would all change the length and reintroduce exactly the
     /// defect this exists to fix.
-    /// <para>
-    /// Written with index arithmetic rather than the <c>ReadOnlySpan</c> extension methods
-    /// (<c>ContainsAny</c>, <c>IndexOfAny</c>), which take the span by value and trip the EPS06
-    /// hidden-struct-copy analyzer — an error in this repo. Same reason as
-    /// <c>FileNameSanitizer</c>.
-    /// </para>
     /// </remarks>
     internal static string SubstituteWhitespace(string text)
     {

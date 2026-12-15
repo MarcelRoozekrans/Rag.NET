@@ -30,9 +30,8 @@ public interface IContainerLog
     /// continues.
     /// </summary>
     /// <remarks>
-    /// Takes the <see cref="Exception"/> rather than a message because EPC12/EPC13 make a
-    /// <c>catch</c> that reads only <c>ex.Message</c> a build error in this repository, and the
-    /// stack trace is the only thing that locates the failure inside the other parser.
+    /// Takes the <see cref="Exception"/> rather than a message because the stack trace is the only
+    /// thing that locates the failure inside the other parser.
     /// </remarks>
     void EntryParserFailed(string parserTypeName, string entryName, Exception exception);
 

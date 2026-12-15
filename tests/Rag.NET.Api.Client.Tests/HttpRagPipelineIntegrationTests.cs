@@ -74,7 +74,6 @@ public sealed class HttpRagPipelineIntegrationTests : IAsyncLifetime
     {
         var mock = Substitute.For<IRagMediator>();
 
-#pragma warning disable EPS06 // ValueTask struct copy — intentional test double setup via NSubstitute
         mock.Send(Arg.Any<RetrieveQuery>(), Arg.Any<CancellationToken>())
             .Returns(_ => new ValueTask<Result<IReadOnlyList<SearchResult>, RagError>>(
                 Result<IReadOnlyList<SearchResult>, RagError>.Success(
@@ -95,7 +94,6 @@ public sealed class HttpRagPipelineIntegrationTests : IAsyncLifetime
         mock.Send(Arg.Any<DeleteCommand>(), Arg.Any<CancellationToken>())
             .Returns(_ => new ValueTask<Result<Unit, RagError>>(
                 Result<Unit, RagError>.Success(Unit.Value)));
-#pragma warning restore EPS06
 
         return mock;
     }
