@@ -39,14 +39,12 @@ public sealed class HttpRagPipelineOptionsTests : IDisposable
             .Returns(Task.FromResult(new RagResponse { Answer = "42", Sources = [] }));
         _serverPipeline.AskStreamingAsync(Arg.Any<string>(), Arg.Do<RagOptions?>(_askOptions.Add), Arg.Any<CancellationToken>())
             .Returns(_ => Stream("a", "b"));
-#pragma warning disable EPS06 // ValueTask struct copy — intentional test double setup via NSubstitute
         _mediator.Send(Arg.Do<RetrieveQuery>(q => _retrieveOptions.Add(q.Options)), Arg.Any<CancellationToken>())
             .Returns(_ => new ValueTask<Result<IReadOnlyList<SearchResult>, RagError>>(
                 Result<IReadOnlyList<SearchResult>, RagError>.Success((IReadOnlyList<SearchResult>)Array.Empty<SearchResult>())));
         _mediator.Send(Arg.Do<IngestCommand>(c => _ingestOptions.Add(c.Options)), Arg.Any<CancellationToken>())
             .Returns(_ => new ValueTask<Result<IngestionResult, RagError>>(
                 Result<IngestionResult, RagError>.Success(new IngestionResult { DocumentId = new DocumentId("doc"), ChunksStored = 1 })));
-#pragma warning restore EPS06
 
         _server = CreateServer(allowPromptOverrides: true);
         _strictServer = CreateServer(allowPromptOverrides: false);

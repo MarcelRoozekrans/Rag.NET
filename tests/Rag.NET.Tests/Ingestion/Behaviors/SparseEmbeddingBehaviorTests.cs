@@ -10,10 +10,7 @@ namespace Rag.NET.Tests.Ingestion.Behaviors;
 
 public class SparseEmbeddingBehaviorTests
 {
-    /// <summary>
-    /// Hand-written fake: substituting <see cref="ISparseEmbeddingGenerator.GenerateAsync"/>
-    /// (a <see cref="ValueTask{T}"/> member) via NSubstitute trips EPS06 (hidden struct copy).
-    /// </summary>
+    /// <summary>Hand-written <see cref="ISparseEmbeddingGenerator"/> fake.</summary>
     private sealed class FakeSparseGenerator : ISparseEmbeddingGenerator
     {
         private readonly Func<string, SparseVector> _generate;

@@ -39,7 +39,6 @@ public class RefineAnswerEngineCompressionTests
         var chat = CapturingChatClient(captured, "initial answer", "refined answer");
 
         var compressor = Substitute.For<IContextualCompressor>();
-#pragma warning disable EPS06
         compressor.CompressAsync(Arg.Any<IReadOnlyList<SearchResult>>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
             .Returns(ci =>
             {
@@ -49,7 +48,6 @@ public class RefineAnswerEngineCompressionTests
                     .ToArray();
                 return new ValueTask<IReadOnlyList<SearchResult>>(compressed);
             });
-#pragma warning restore EPS06
 
         var sut = new RefineAnswerEngine(chat, NullLogger<RefineAnswerEngine>.Instance, memory: null, compressor: compressor);
         var sources = new List<SearchResult>

@@ -14,9 +14,8 @@ namespace Rag.NET.Tests.Memory;
 
 /// <summary>
 /// Recall must respect the store's declared <see cref="ScoreScale"/>: threshold on a
-/// similarity scale, rank-only on an opaque one. Hand-written fakes throughout — EPS06
-/// forbids substituting <see cref="ValueTask"/> members, and the once-ness assertion needs a
-/// logger that counts every entry rather than one that merely matches.
+/// similarity scale, rank-only on an opaque one. Hand-written fakes throughout: the once-ness
+/// assertion needs a logger that counts every entry rather than one that merely matches.
 /// </summary>
 public class PersistentConversationMemoryScoreScaleTests
 {

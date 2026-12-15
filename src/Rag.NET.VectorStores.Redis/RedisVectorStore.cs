@@ -670,7 +670,7 @@ public sealed class RedisVectorStore
         RedisValue metadata = RedisValue.Null;
 
         // Plain iteration: HashEntry is not a readonly struct, so a ref-readonly loop copies it
-        // on every member access anyway (EPS06).
+        // on every member access anyway.
         foreach (var entry in hash)
         {
             var name = entry.Name.ToString();

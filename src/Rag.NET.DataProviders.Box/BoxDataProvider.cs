@@ -155,14 +155,9 @@ public sealed class BoxDataProvider : FileContentProviderBase
     /// forwarded onto the typed <see cref="FileHandle.CreatedAt"/>/<see cref="FileHandle.UpdatedAt"/>
     /// channel on both runs, converted from the SDK's <c>DateTimeOffset?</c> via
     /// <c>UtcDateTime</c> to match <see cref="FileHandle"/>'s <c>DateTime?</c> channel.
-    /// <paramref name="source"/> is taken as the reference-typed Box SDK <c>File</c> itself,
-    /// rather than two separate <c>DateTimeOffset?</c> scalar parameters, because passing
-    /// <c>Nullable&lt;DateTimeOffset&gt;</c> by value here trips ErrorProne.NET's EPS05 (pass
-    /// large readonly structs by <c>in</c>) while adding <c>in</c> then trips Roslynator's
-    /// RCS1242 (don't pass non-readonly structs by readonly reference) — the two analyzers
-    /// disagree, and a reference-typed parameter sidesteps the conflict entirely. <c>File</c> is
-    /// the type both call sites can supply: the full run's <c>FileFull</c> derives from it, and
-    /// the delta run's <c>EventSourceResource.File</c> already returns it.
+    /// <paramref name="source"/> is the Box SDK <c>File</c> itself, the type both call sites can
+    /// supply: the full run's <c>FileFull</c> derives from it, and the delta run's
+    /// <c>EventSourceResource.File</c> already returns it.
     /// <para>
     /// The delta run <i>could</i> supply <c>folder_id</c>: <c>File.Parent</c> is present on the
     /// events source object, and the events call passes no field selection at all, so nothing
