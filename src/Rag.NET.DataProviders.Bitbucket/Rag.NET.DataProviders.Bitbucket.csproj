@@ -1,6 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <IsAotCompatible>true</IsAotCompatible>
     <RootNamespace>Rag.NET.DataProviders.Bitbucket</RootNamespace>
     <PackageId>Rag.NET.DataProviders.Bitbucket</PackageId>
     <Description>Bitbucket data provider for Rag.NET</Description>

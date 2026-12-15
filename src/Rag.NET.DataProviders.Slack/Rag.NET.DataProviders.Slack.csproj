@@ -1,6 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <IsAotCompatible>true</IsAotCompatible>
     <RootNamespace>Rag.NET.DataProviders.Slack</RootNamespace>
     <PackageId>Rag.NET.DataProviders.Slack</PackageId>
     <Description>Slack data provider for Rag.NET</Description>

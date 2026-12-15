@@ -1,6 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <IsAotCompatible>true</IsAotCompatible>
     <RootNamespace>Rag.NET.DataProviders.Jira</RootNamespace>
     <PackageId>Rag.NET.DataProviders.Jira</PackageId>
     <Description>Jira data provider for Rag.NET</Description>

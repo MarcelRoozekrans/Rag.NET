@@ -1,6 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <IsAotCompatible>true</IsAotCompatible>
     <RootNamespace>Rag.NET.WebSearch.Tavily</RootNamespace>
     <PackageId>Rag.NET.WebSearch.Tavily</PackageId>
     <Description>Tavily web search provider for Rag.NET's corrective RAG (CRAG) fallback</Description>

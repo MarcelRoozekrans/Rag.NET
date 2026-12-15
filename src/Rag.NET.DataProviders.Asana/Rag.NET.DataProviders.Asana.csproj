@@ -1,6 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <IsAotCompatible>true</IsAotCompatible>
     <RootNamespace>Rag.NET.DataProviders.Asana</RootNamespace>
     <PackageId>Rag.NET.DataProviders.Asana</PackageId>
     <Description>Asana data provider for Rag.NET</Description>
