@@ -23,7 +23,7 @@ A build of every `src` project with `IsAotCompatible` on 2026-12-15 gave this re
 
 ## Decision
 
-* Rag.NET does not aim for Native AOT yet. This is an exception to ADR-222 for the core, the 11 other projects listed above, and both tools.
+* Rag.NET does not aim for Native AOT yet. This is an exception to ADR-222 for the 12 projects listed above and for `Rag.NET.Mcp.Tool`.
 * The 61 libraries that build clean set `IsAotCompatible` now, so the trim and AOT analyzers keep their own code clean with warnings as errors. The mark covers each package's own code. Thirteen of them reference `Rag.NET`, so an app that publishes one of those as Native AOT still gets the core's warnings.
 * `Rag.NET.Cli` and `Rag.NET.Mcp.Tool` stay framework-dependent `dotnet tool`s on net10.0 and net11.0, as product-line ADR-251 (amended in product-line#22) allows. They cannot publish as Native AOT before the core can.
 * What Native AOT would take, in this order:
