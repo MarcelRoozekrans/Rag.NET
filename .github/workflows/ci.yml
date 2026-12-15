@@ -111,10 +111,9 @@ jobs:
       - name: Restore
         run: dotnet restore Rag.NET.slnx
 
-      # Load-bearing, not an optimisation. Directory.Build.props documents an SDK regression under
-      # which `dotnet test` from a completely empty obj/ still requires `dotnet build` first, and a
-      # CI checkout is empty every single run. Remove this step and every `--no-build` tier below
-      # stops working. Remove it only when that workaround comes out of Directory.Build.props.
+      # Load-bearing, not an optimisation: every test tier below runs `dotnet test --no-build`
+      # against what this step builds, so the solution compiles once per run instead of once per
+      # project. Remove this step and every `--no-build` tier stops working.
       - name: Build
         run: dotnet build Rag.NET.slnx --no-restore -c Release
 
