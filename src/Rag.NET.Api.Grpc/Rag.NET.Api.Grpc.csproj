@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <IsAotCompatible>true</IsAotCompatible>
     <RootNamespace>Rag.NET.Api.Grpc</RootNamespace>
     <PackageId>Rag.NET.Api.Grpc</PackageId>
     <Description>gRPC service for Rag.NET pipelines</Description>

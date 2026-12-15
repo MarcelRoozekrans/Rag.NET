@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
+    <IsAotCompatible>true</IsAotCompatible>
     <RootNamespace>Rag.NET.VectorStores.Redis</RootNamespace>
     <PackageId>Rag.NET.VectorStores.Redis</PackageId>
     <Description>Redis (RediSearch) vector store for Rag.NET</Description>

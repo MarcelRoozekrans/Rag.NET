@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
+    <IsAotCompatible>true</IsAotCompatible>
     <RootNamespace>Rag.NET.Caching</RootNamespace>
     <PackageId>Rag.NET.Caching</PackageId>
     <Description>Retrieval caching activation for Rag.NET: UseCaching() registers the HybridCache implementation and the CachingOptions that switch on core's embedding and result cache behaviours</Description>

@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
+    <IsAotCompatible>true</IsAotCompatible>
     <RootNamespace>Rag.NET.Chunking.CSharp</RootNamespace>
     <PackageId>Rag.NET.Chunking.CSharp</PackageId>
     <Description>Roslyn-based C# semantic chunking strategy for Rag.NET</Description>

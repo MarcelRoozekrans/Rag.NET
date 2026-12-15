@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
+    <IsAotCompatible>true</IsAotCompatible>
     <RootNamespace>Rag.NET.QueryTechniques</RootNamespace>
     <PackageId>Rag.NET.QueryTechniques</PackageId>
     <Description>HyDE, multi-query expansion and contextual compression query techniques for Rag.NET</Description>

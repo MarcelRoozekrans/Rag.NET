@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
+    <IsAotCompatible>true</IsAotCompatible>
     <RootNamespace>Rag.NET.Graph</RootNamespace>
     <PackageId>Rag.NET.Graph</PackageId>
     <Description>Standalone graph library — Leiden community detection, PageRank, IGraphStore abstraction</Description>

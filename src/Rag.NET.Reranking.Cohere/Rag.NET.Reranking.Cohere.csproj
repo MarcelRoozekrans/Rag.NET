@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
+    <IsAotCompatible>true</IsAotCompatible>
     <RootNamespace>Rag.NET.Reranking.Cohere</RootNamespace>
     <PackageId>Rag.NET.Reranking.Cohere</PackageId>
     <Description>Cohere Rerank API integration for Rag.NET</Description>

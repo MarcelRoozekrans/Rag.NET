@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
+    <IsAotCompatible>true</IsAotCompatible>
     <RootNamespace>Rag.NET.VectorStores.Pinecone</RootNamespace>
     <PackageId>Rag.NET.VectorStores.Pinecone</PackageId>
     <Description>Pinecone vector store for Rag.NET</Description>

@@ -21,6 +21,9 @@ This repository is part of a .NET product line. Read the [product-line standards
 - `docs/reference/features.md` is the feature ledger. A section marked Done may name only packages
   that exist under `src/`. A new page under `docs/` must be listed in `sidebars.ts` and in the
   Pages table of `docs/index.md`.
+- Product decisions are in `docs/adr`, which the site does not publish. A new library must build with
+  `IsAotCompatible`; [ADR-273](docs/adr/0273-rag-net-native-aot-and-resilience.md) lists the packages
+  that do not yet and why resilience stays on Polly.
 - The connector tests replay hand-written WireMock cassettes under `Cassettes/`. A cassette must hold
   no credential. If a real recording shows a connector is broken, fix the connector, not the cassette.
 

@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <IsAotCompatible>true</IsAotCompatible>
     <RootNamespace>Rag.NET.DataProviders</RootNamespace>
     <PackageId>Rag.NET.DataProviders</PackageId>
     <Description>Shared OAuth and base class infrastructure for Rag.NET data provider connectors</Description>

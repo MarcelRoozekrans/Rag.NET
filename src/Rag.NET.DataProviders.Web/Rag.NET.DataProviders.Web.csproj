@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
+    <IsAotCompatible>true</IsAotCompatible>
     <RootNamespace>Rag.NET.DataProviders.Web</RootNamespace>
     <PackageId>Rag.NET.DataProviders.Web</PackageId>
     <Description>Web data providers (crawler, sitemap, RSS) for Rag.NET</Description>

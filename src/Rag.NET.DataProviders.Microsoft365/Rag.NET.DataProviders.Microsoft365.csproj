@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <IsAotCompatible>true</IsAotCompatible>
     <RootNamespace>Rag.NET.DataProviders.Microsoft365</RootNamespace>
     <PackageId>Rag.NET.DataProviders.Microsoft365</PackageId>
     <Description>Microsoft 365 data providers for Rag.NET: Exchange / Outlook mail, Microsoft Teams, OneDrive and SharePoint via Microsoft Graph</Description>

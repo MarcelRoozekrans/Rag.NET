@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
+    <IsAotCompatible>true</IsAotCompatible>
     <RootNamespace>Rag.NET.Parsers.Pdf.AzureDocumentIntelligence</RootNamespace>
     <PackageId>Rag.NET.Parsers.Pdf.AzureDocumentIntelligence</PackageId>
     <Description>Azure Document Intelligence document-level OCR engine for Rag.NET's PDF parser</Description>

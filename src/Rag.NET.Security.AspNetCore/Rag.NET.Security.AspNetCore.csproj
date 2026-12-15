@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <IsAotCompatible>true</IsAotCompatible>
     <RootNamespace>Rag.NET.Security.AspNetCore</RootNamespace>
     <PackageId>Rag.NET.Security.AspNetCore</PackageId>
     <Description>ASP.NET Core integration for Rag.NET.Security — binds ICallerContext to ClaimsPrincipal.</Description>

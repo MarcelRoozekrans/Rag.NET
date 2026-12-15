@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
+    <IsAotCompatible>true</IsAotCompatible>
     <RootNamespace>Rag.NET.Evaluation.Ragas</RootNamespace>
     <PackageId>Rag.NET.Evaluation.Ragas</PackageId>
     <Description>RAGAS-style evaluation metrics for Rag.NET pipelines</Description>
