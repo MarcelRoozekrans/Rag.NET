@@ -65,8 +65,25 @@ public abstract record RagError
     /// <see cref="OperationCanceledException"/> raised by the caller's token always
     /// propagates.
     /// </para>
+    /// <para>
+    /// <b><c>IngestFromProviderAsync</c> names what failed.</b> When fetching an entry's content
+    /// fails, <paramref name="Inner"/> is a new exception whose message names the entry id or URL,
+    /// with the caught exception as its <see cref="Exception.InnerException"/>. It is of the same
+    /// kind: an <see cref="HttpRequestException"/> with the caught one's
+    /// <see cref="HttpRequestException.HttpRequestError"/>, or a <see cref="TaskCanceledException"/>
+    /// for a timeout, so checks by type still hold. A provider's own
+    /// <see cref="ContentFetchException"/> is passed on as it is, since it already names the URL.
+    /// Everywhere else, a provider's listing failures included, <paramref name="Inner"/> is the
+    /// caught exception itself. Either way the caught exception is on the
+    /// <see cref="Exception.InnerException"/> chain that starts at <paramref name="Inner"/>, so
+    /// looking for a specific exception type along that chain works before and after this
+    /// wrapping was added (#1299).
+    /// </para>
     /// </summary>
-    /// <param name="Inner">The transport-level exception that was caught.</param>
+    /// <param name="Inner">
+    /// The transport-level exception that was caught, or on the ingestion path the exception
+    /// naming the failed entry that wraps it, as described above.
+    /// </param>
     public sealed record TransportFailed(Exception Inner) : RagError;
 
     /// <summary>
