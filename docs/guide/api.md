@@ -159,8 +159,8 @@ This registers an `IRagPipeline`. Inject it exactly as you would the in-process 
 a failed `Result` rather than an exception
 ([#1260](https://github.com/MarcelRoozekrans/Rag.NET/issues/1260)). A 422 is
 `RagError.ValidationFailed` with the server's failures, a 429 is `RagError.CallRefused`, any other
-failing status is `RagError.HttpFailed` with the status, the body and the request URL in
-`RequestUri`, and a call that got no response,
+failing status is `RagError.HttpFailed` with the status, the body and, in `RequestUri`, the URL
+the client requested, before any redirect. A call that got no response,
 a client timeout included, is `RagError.TransportFailed`. Your own cancellation still throws.
 `AskAsync`, `AskStreamingAsync` and `DeleteAsync` return no `Result`, so they throw
 `HttpRequestException` on a failing status.

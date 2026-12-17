@@ -38,14 +38,21 @@ public abstract record RagError
     public sealed record HttpFailed(System.Net.HttpStatusCode StatusCode, string? Content) : RagError
     {
         /// <summary>
-        /// The URL the failed request went to, when the component that reported the failure knew
-        /// it; otherwise <see langword="null"/>.
+        /// The URL the component requested, when it knew it; otherwise <see langword="null"/>.
         /// </summary>
         /// <remarks>
+        /// <para>
+        /// It is the URL that was asked for, before any redirect <see cref="HttpClient"/> followed:
+        /// the page a sitemap listed, not the host that finally answered. That is the URL a caller
+        /// can look up in its own configuration or in the provider's listing, and every component
+        /// that sets it reports it the same way.
+        /// </para>
+        /// <para>
         /// Set by the web connectors, by <c>IngestFromProviderAsync</c> when a provider threw a
         /// <see cref="ContentFetchException"/>, and by the <c>Rag.NET.Api</c> client. Added so a
         /// caller can tell which page of a sitemap failed without parsing <see cref="Content"/>
-        /// (#1299).
+        /// (#1299). Other components leave it <see langword="null"/>, so check before using it.
+        /// </para>
         /// </remarks>
         public Uri? RequestUri { get; init; }
     }

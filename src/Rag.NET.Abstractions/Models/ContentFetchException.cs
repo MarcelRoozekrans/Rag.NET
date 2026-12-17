@@ -43,7 +43,10 @@ public sealed class ContentFetchException : HttpRequestException
         RequestUri = requestUri;
     }
 
-    /// <summary>The URL whose content could not be fetched.</summary>
+    /// <summary>
+    /// The URL whose content could not be fetched, as requested: before any redirect, the same
+    /// way <see cref="RagError.HttpFailed.RequestUri"/> is defined.
+    /// </summary>
     public Uri RequestUri { get; }
 
     private static string MessageFor(Uri requestUri, HttpRequestException innerException) =>
