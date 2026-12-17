@@ -1657,7 +1657,8 @@ public sealed class IngestFromProviderTests : IDisposable
         Assert.Equal(1, result.FailedCount);
         var error = Assert.IsType<RagError.HttpFailed>(Assert.Single(result.Errors));
         Assert.Equal(System.Net.HttpStatusCode.NotFound, error.StatusCode);
-        Assert.Equal("Not Found", error.Content);
+        // Names what failed: the exception's own message never carries the URL (#1299).
+        Assert.Equal("id-1 returned 404.", error.Content);
         _ = await _pipeline.DidNotReceive().IngestAsync(
             Arg.Any<Stream>(), Arg.Any<DocumentMetadata>(), Arg.Any<IngestionOptions?>(),
             Arg.Any<IProgress<IngestionProgress>?>(), Arg.Any<CancellationToken>());
@@ -1677,7 +1678,9 @@ public sealed class IngestFromProviderTests : IDisposable
 
         Assert.Equal(1, result.FailedCount);
         var error = Assert.IsType<RagError.TransportFailed>(Assert.Single(result.Errors));
-        Assert.Same(cause, error.Inner);
+        var named = Assert.IsType<HttpRequestException>(error.Inner);
+        Assert.Equal("id-1 could not be fetched: No such host is known.", named.Message);
+        Assert.Same(cause, named.InnerException);
     }
 
     /// <summary>
@@ -1731,7 +1734,7 @@ public sealed class IngestFromProviderTests : IDisposable
 
         Assert.Equal(1, result.FailedCount);
         var error = Assert.IsType<RagError.TransportFailed>(Assert.Single(result.Errors));
-        Assert.Same(timeout, error.Inner);
+        AssertNamesTheEntry("id-1", timeout, error);
     }
 
     [Theory]
@@ -1767,7 +1770,7 @@ public sealed class IngestFromProviderTests : IDisposable
         Assert.Equal(1, result.FailedCount);
         Assert.Equal(1, result.IngestedCount);
         var error = Assert.IsType<RagError.TransportFailed>(Assert.Single(result.Errors));
-        Assert.Same(timeout, error.Inner);
+        AssertNamesTheEntry("id-1", timeout, error);
     }
 
     [Fact]
@@ -1894,7 +1897,7 @@ public sealed class IngestFromProviderTests : IDisposable
             new ProviderId("prov"), cancellationToken: TestContext.Current.CancellationToken);
 
         var error = Assert.IsType<RagError.TransportFailed>(Assert.Single(result.Errors));
-        Assert.Same(wrapped, error.Inner);
+        AssertNamesTheEntry("id-1", wrapped!, error);
     }
 
     [Fact]
@@ -1919,7 +1922,18 @@ public sealed class IngestFromProviderTests : IDisposable
             new ProviderId("prov"), cancellationToken: TestContext.Current.CancellationToken);
 
         var error = Assert.IsType<RagError.TransportFailed>(Assert.Single(result.Errors));
-        Assert.Same(readFault, error.Inner);
+        AssertNamesTheEntry("id-1", readFault, error);
+    }
+
+    /// <summary>
+    /// A timeout reported for an entry names the entry, keeps the original as the inner exception,
+    /// and stays a cancellation, so a caller that tells timeouts apart by type still can (#1299).
+    /// </summary>
+    private static void AssertNamesTheEntry(string id, Exception cause, RagError.TransportFailed error)
+    {
+        var named = Assert.IsType<TaskCanceledException>(error.Inner);
+        Assert.Equal($"{id} timed out: {cause.Message}", named.Message);
+        Assert.Same(cause, named.InnerException);
     }
 
     /// <summary>Each read throws the next exception in turn.</summary>
