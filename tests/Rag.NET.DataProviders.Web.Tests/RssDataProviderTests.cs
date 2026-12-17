@@ -424,4 +424,35 @@ public sealed class RssDataProviderTests
 
         Assert.Equal("sometime last Tuesday", entries[0].Value.Metadata!["published_at"]);
     }
+
+    /// <summary>
+    /// A feed item whose page is gone throws a <see cref="Rag.NET.Models.ContentFetchException"/>
+    /// naming it, so the run's error says which page it was (#1299).
+    /// </summary>
+    [Fact]
+    public async Task OpenContentAsync_OnAMissingPage_ThrowsAContentFetchExceptionNamingIt()
+    {
+        const string xml = """
+            <?xml version="1.0"?>
+            <feed xmlns="http://www.w3.org/2005/Atom">
+              <entry>
+                <id>https://example.com/gone</id>
+                <link href="https://example.com/gone"/>
+              </entry>
+            </feed>
+            """;
+        var handler = new FakeHttpMessageHandler(new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["https://example.com/feed.atom"] = xml,
+        });
+        var sut = new RssDataProvider("https://example.com/feed.atom", new HttpClient(handler));
+        var entry = Assert.Single(await sut.GetFilesAsync(TestContext.Current.CancellationToken)
+            .ToListAsync(TestContext.Current.CancellationToken)).Value;
+
+        var ex = await Assert.ThrowsAsync<Rag.NET.Models.ContentFetchException>(
+            () => entry.OpenContentAsync(TestContext.Current.CancellationToken));
+
+        Assert.Equal(new Uri("https://example.com/gone"), ex.RequestUri);
+        Assert.Equal(System.Net.HttpStatusCode.NotFound, ex.StatusCode);
+    }
 }

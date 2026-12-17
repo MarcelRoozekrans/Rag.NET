@@ -730,6 +730,14 @@ gone: it is skipped without an error, so full cleanup removes its document. A pa
 URL, and the crawl goes on. That run does not run full cleanup, so a page that is down for a
 moment keeps its document.
 
+An `HttpFailed` from a web connector carries the page's URL in `RequestUri`, so you can tell which
+page failed without parsing the message. It is the URL that was requested, before any redirect, so
+it matches what the sitemap or feed listed. Errors from other connectors leave it `null`. That includes a page a sitemap or feed lists that fails
+when the pipeline fetches it: the connector throws a `ContentFetchException` naming the URL, and
+`IngestFromProviderAsync` copies it into the `HttpFailed` it reports
+([#1299](https://github.com/MarcelRoozekrans/Rag.NET/issues/1299)). Any other connector's fetch
+failure names the entry id in the message.
+
 A site's `Crawl-delay` raises `MinimumRequestInterval` to its value, and never lowers it. The
 sitemap walker uses one interval for every host it visits, so a delay from one host slows the
 whole walk.

@@ -38,14 +38,19 @@ internal static class FetchFailure
 
     /// <summary>
     /// The error to report for a skippable failure of <paramref name="url"/> that is not
-    /// <see cref="IsAbsent"/>: <see cref="RagError.HttpFailed"/> when the site answered with a
-    /// status, <see cref="RagError.TransportFailed"/> otherwise. <paramref name="consequence"/>
-    /// ends the message.
+    /// <see cref="IsAbsent"/>: <see cref="RagError.HttpFailed"/> carrying the URL in
+    /// <see cref="RagError.HttpFailed.RequestUri"/> when the site answered with a status,
+    /// <see cref="RagError.TransportFailed"/> otherwise. <paramref name="subject"/> names what was
+    /// fetched in the message, the URL itself unless given, and <paramref name="consequence"/>
+    /// ends it.
     /// </summary>
-    public static RagError ToError(Exception exception, string url, string consequence) =>
-        SiteStatus(exception) is { } status
-            ? new RagError.HttpFailed(status, $"{url} returned {(int)status}. {consequence}")
-            : new RagError.TransportFailed(new HttpRequestException($"{url} could not be fetched. {consequence}", exception));
+    public static RagError ToError(Exception exception, Uri url, string consequence, string? subject = null)
+    {
+        subject ??= url.ToString();
+        return SiteStatus(exception) is { } status
+            ? new RagError.HttpFailed(status, $"{subject} returned {(int)status}. {consequence}") { RequestUri = url }
+            : new RagError.TransportFailed(new HttpRequestException($"{subject} could not be fetched. {consequence}", exception));
+    }
 
     private static HttpStatusCode? SiteStatus(Exception exception) =>
         exception is HttpRequestException { StatusCode: { } status, HttpRequestError: HttpRequestError.Unknown }

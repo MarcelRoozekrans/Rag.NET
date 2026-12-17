@@ -35,7 +35,27 @@ public abstract record RagError
     /// the convention above.
     /// </param>
     /// <param name="Content">The response body or an explanatory message, if any.</param>
-    public sealed record HttpFailed(System.Net.HttpStatusCode StatusCode, string? Content) : RagError;
+    public sealed record HttpFailed(System.Net.HttpStatusCode StatusCode, string? Content) : RagError
+    {
+        /// <summary>
+        /// The URL the component requested, when it knew it; otherwise <see langword="null"/>.
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// It is the URL that was asked for, before any redirect <see cref="HttpClient"/> followed:
+        /// the page a sitemap listed, not the host that finally answered. That is the URL a caller
+        /// can look up in its own configuration or in the provider's listing, and every component
+        /// that sets it reports it the same way.
+        /// </para>
+        /// <para>
+        /// Set by the web connectors, by <c>IngestFromProviderAsync</c> when a provider threw a
+        /// <see cref="ContentFetchException"/>, and by the <c>Rag.NET.Api</c> client. Added so a
+        /// caller can tell which page of a sitemap failed without parsing <see cref="Content"/>
+        /// (#1299). Other components leave it <see langword="null"/>, so check before using it.
+        /// </para>
+        /// </remarks>
+        public Uri? RequestUri { get; init; }
+    }
 
     /// <summary>
     /// A call to an external service failed <b>before a complete HTTP response was received</b> —
@@ -52,8 +72,25 @@ public abstract record RagError
     /// <see cref="OperationCanceledException"/> raised by the caller's token always
     /// propagates.
     /// </para>
+    /// <para>
+    /// <b><c>IngestFromProviderAsync</c> names what failed.</b> When fetching an entry's content
+    /// fails, <paramref name="Inner"/> is a new exception whose message names the entry id or URL,
+    /// with the caught exception as its <see cref="Exception.InnerException"/>. It is of the same
+    /// kind: an <see cref="HttpRequestException"/> with the caught one's
+    /// <see cref="HttpRequestException.HttpRequestError"/>, or a <see cref="TaskCanceledException"/>
+    /// for a timeout, so checks by type still hold. A provider's own
+    /// <see cref="ContentFetchException"/> is passed on as it is, since it already names the URL.
+    /// Everywhere else, a provider's listing failures included, <paramref name="Inner"/> is the
+    /// caught exception itself. Either way the caught exception is on the
+    /// <see cref="Exception.InnerException"/> chain that starts at <paramref name="Inner"/>, so
+    /// looking for a specific exception type along that chain works before and after this
+    /// wrapping was added (#1299).
+    /// </para>
     /// </summary>
-    /// <param name="Inner">The transport-level exception that was caught.</param>
+    /// <param name="Inner">
+    /// The transport-level exception that was caught, or on the ingestion path the exception
+    /// naming the failed entry that wraps it, as described above.
+    /// </param>
     public sealed record TransportFailed(Exception Inner) : RagError;
 
     /// <summary>

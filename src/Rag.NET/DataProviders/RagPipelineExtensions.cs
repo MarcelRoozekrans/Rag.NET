@@ -431,7 +431,7 @@ public static class RagPipelineExtensions
             {
                 rawStream = await entry.OpenContentAsync(cancellationToken).ConfigureAwait(false);
             }
-            catch (Exception ex) when (ContentFetchError(ex, cancellationToken) is { } fetchError)
+            catch (Exception ex) when (ContentFetchError(entry, ex, cancellationToken) is { } fetchError)
             {
                 errors.Add(fetchError);
                 return EntryOutcome.Failed;
@@ -456,7 +456,7 @@ public static class RagPipelineExtensions
         catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
         {
             errors.Add(content?.IsFault(ex) == true
-                ? new RagError.TransportFailed(ex)
+                ? new RagError.TransportFailed(TimedOut(entry, ex))
                 : new RagError.StorageFailed(ex));
             return EntryOutcome.Failed;
         }
@@ -489,7 +489,7 @@ public static class RagPipelineExtensions
             // of fetching the content, not a storage operation.
             await rawStream.CopyToAsync(buffer, cancellationToken).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ContentFetchError(ex, cancellationToken) is { } fetchError)
+        catch (Exception ex) when (ContentFetchError(entry, ex, cancellationToken) is { } fetchError)
         {
             errors.Add(fetchError);
             return EntryOutcome.Failed;
@@ -536,25 +536,48 @@ public static class RagPipelineExtensions
     }
 
     /// <summary>
-    /// Classifies a failure to fetch an entry's content, or returns <see langword="null"/> for one
-    /// this method does not recognise, which then falls through to
+    /// Classifies a failure to fetch <paramref name="entry"/>'s content, or returns
+    /// <see langword="null"/> for one this method does not recognise, which then falls through to
     /// <see cref="RagError.StorageFailed"/> as before.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// An HTTP response with an error status becomes <see cref="RagError.HttpFailed"/>: a sitemap
     /// page that answers 404 is not a storage problem. An <see cref="HttpRequestException"/> with
     /// no status, or an <see cref="HttpClient"/> timeout, means no response arrived and becomes
     /// <see cref="RagError.TransportFailed"/>. A timeout is told apart from the caller cancelling
     /// by the caller's token, which <see cref="RagError.TransportFailed"/> promises never to report.
+    /// </para>
+    /// <para>
+    /// Every error names the entry's id, which for a web connector is the URL. The exception's own
+    /// message never does, and <see cref="ProviderIngestionResult.Errors"/> is not in entry order,
+    /// so a run with one failed page out of hundreds reported "404 (Not Found)" and nothing to
+    /// look up (#1299). The caught exception stays reachable as the inner exception. A provider
+    /// that throws <see cref="ContentFetchException"/> names the URL it fetched instead, and an
+    /// HTTP error status then carries it in <see cref="RagError.HttpFailed.RequestUri"/>.
+    /// </para>
     /// </remarks>
-    private static RagError? ContentFetchError(Exception ex, CancellationToken cancellationToken) => ex switch
+    private static RagError? ContentFetchError(FileEntry entry, Exception ex, CancellationToken cancellationToken) => ex switch
     {
-        HttpRequestException { StatusCode: { } status } http => new RagError.HttpFailed(status, http.Message),
-        HttpRequestException http => new RagError.TransportFailed(http),
+        // The provider knew the URL: carry it, and name it rather than the entry id.
+        ContentFetchException { StatusCode: { } status } fetch =>
+            new RagError.HttpFailed(status, fetch.Message) { RequestUri = fetch.RequestUri },
+        ContentFetchException fetch => new RagError.TransportFailed(fetch),
+        HttpRequestException { StatusCode: { } status } =>
+            new RagError.HttpFailed(status, $"{entry.Id} returned {(int)status}."),
+        HttpRequestException http => new RagError.TransportFailed(new HttpRequestException(
+            http.HttpRequestError, $"{entry.Id} could not be fetched: {http.Message}", http)),
         OperationCanceledException timeout when !cancellationToken.IsCancellationRequested
-            => new RagError.TransportFailed(timeout),
+            => new RagError.TransportFailed(TimedOut(entry, timeout)),
         _ => null,
     };
+
+    /// <summary>
+    /// A timeout reading <paramref name="entry"/>, named for it. Still a cancellation by type, so a
+    /// caller that tells timeouts apart from other transport failures by type still can.
+    /// </summary>
+    private static TaskCanceledException TimedOut(FileEntry entry, OperationCanceledException timeout) =>
+        new($"{entry.Id} timed out: {timeout.Message}", timeout);
 
     private static async Task<List<ProviderEntryOutcome>> CleanupDisappearedAsync(
         IRagPipeline pipeline,

@@ -93,12 +93,15 @@ public sealed class HttpRagPipeline : IRagPipeline
             if (!response.IsSuccessStatusCode)
             {
                 var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-                return Result<TResponse, RagError>.Failure(ToRagError(response.StatusCode, body));
+                return Result<TResponse, RagError>.Failure(ToRagError(response.StatusCode, body, RequestUriFor(path)));
             }
 
             var value = await response.Content.ReadFromJsonAsync<TResponse>(cancellationToken).ConfigureAwait(false);
             return value is null
-                ? Result<TResponse, RagError>.Failure(new RagError.HttpFailed(HttpStatusCode.NoContent, "The server answered with an empty body."))
+                ? Result<TResponse, RagError>.Failure(new RagError.HttpFailed(HttpStatusCode.NoContent, "The server answered with an empty body.")
+                {
+                    RequestUri = RequestUriFor(path),
+                })
                 : Result<TResponse, RagError>.Success(value);
         }
         // The response is buffered, so a body that stops arriving is an HttpRequestException too.
@@ -110,15 +113,22 @@ public sealed class HttpRagPipeline : IRagPipeline
         }
     }
 
+    // The URL this client asked for, as RagError.HttpFailed.RequestUri defines it: not the
+    // response's RequestMessage, which a handler may leave unset or point past a redirect.
+    private Uri RequestUriFor(string path) =>
+        _httpClient.BaseAddress is { } baseAddress
+            ? new Uri(baseAddress, path)
+            : new Uri(path, UriKind.RelativeOrAbsolute);
+
     // The inverse of the server's MapRagError: 422 and 429 carry a case of their own, and every
     // other failing status stays an HTTP failure with the server's body.
-    private static RagError ToRagError(HttpStatusCode status, string body) => status switch
+    private static RagError ToRagError(HttpStatusCode status, string body, Uri? requestUri) => status switch
     {
         HttpStatusCode.UnprocessableEntity when ReadValidationFailures(body) is { } failures
             => new RagError.ValidationFailed(failures),
         HttpStatusCode.TooManyRequests => new RagError.CallRefused(new CallRefusedException(
             ReadProblemDetail(body) ?? "The server refused the call.")),
-        _ => new RagError.HttpFailed(status, body),
+        _ => new RagError.HttpFailed(status, body) { RequestUri = requestUri },
     };
 
     // The server's 422 body: { "errors": [ { "propertyName": "...", "errorMessage": "..." } ] }.

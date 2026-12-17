@@ -92,15 +92,7 @@ public sealed class RssDataProvider : IFileContentProvider
     /// ingested. Extracted so both feed shapes share one body and each loop stays short.
     /// </summary>
     private Func<CancellationToken, Task<Stream>> Fetch(string url)
-        => async ct =>
-        {
-            var response = await _httpClient.GetStreamAsync(url, ct).ConfigureAwait(false);
-            var buffer = new MemoryStream();
-            await response.CopyToAsync(buffer, ct).ConfigureAwait(false);
-            await response.DisposeAsync().ConfigureAwait(false);
-            buffer.Position = 0;
-            return (Stream)buffer;
-        };
+        => ct => _httpClient.GetBufferedContentAsync(url, ct);
 
     /// <summary>
     /// Tags for an Atom entry. <c>published_at</c> prefers <c>&lt;published&gt;</c> and falls

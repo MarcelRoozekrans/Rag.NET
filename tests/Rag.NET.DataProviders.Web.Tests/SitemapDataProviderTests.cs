@@ -194,4 +194,31 @@ public sealed class SitemapDataProviderTests
         Assert.False(second.ContainsKey("lastmod"));
         _ = Assert.Single(second);
     }
+
+    /// <summary>
+    /// A page the sitemap lists but the site no longer serves throws a
+    /// <see cref="Rag.NET.Models.ContentFetchException"/> naming it, so the run's error says which
+    /// page it was (#1299).
+    /// </summary>
+    [Fact]
+    public async Task OpenContentAsync_OnAMissingPage_ThrowsAContentFetchExceptionNamingIt()
+    {
+        const string xml = """
+            <?xml version="1.0"?>
+            <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+              <url><loc>https://example.com/gone</loc></url>
+            </urlset>
+            """;
+        var client = MakeClient(new Dictionary<string, string>(StringComparer.Ordinal) { ["https://example.com/sitemap.xml"] = xml });
+        var sut = new SitemapDataProvider("https://example.com/sitemap.xml", client,
+            new SitemapOptions { RespectRobotsTxt = false });
+        var entry = Assert.Single(await sut.GetFilesAsync(TestContext.Current.CancellationToken)
+            .ToListAsync(TestContext.Current.CancellationToken)).Value;
+
+        var ex = await Assert.ThrowsAsync<Rag.NET.Models.ContentFetchException>(
+            () => entry.OpenContentAsync(TestContext.Current.CancellationToken));
+
+        Assert.Equal(new Uri("https://example.com/gone"), ex.RequestUri);
+        Assert.Equal(System.Net.HttpStatusCode.NotFound, ex.StatusCode);
+    }
 }

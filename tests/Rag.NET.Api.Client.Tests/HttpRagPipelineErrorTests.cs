@@ -145,7 +145,9 @@ public sealed class HttpRagPipelineErrorTests : IAsyncLifetime
         var result = await Client(apiKey: "wrong").RetrieveAsync("q", cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.False(result.IsSuccess);
-        Assert.Equal(HttpStatusCode.Unauthorized, Assert.IsType<RagError.HttpFailed>(result.Error).StatusCode);
+        var failed = Assert.IsType<RagError.HttpFailed>(result.Error);
+        Assert.Equal(HttpStatusCode.Unauthorized, failed.StatusCode);
+        Assert.Equal("/rag/retrieve", failed.RequestUri?.AbsolutePath);
     }
 
     [Fact]
@@ -257,7 +259,30 @@ public sealed class HttpRagPipelineErrorTests : IAsyncLifetime
         var result = await Answering(HttpStatusCode.OK, "null")
             .RetrieveAsync("q", cancellationToken: TestContext.Current.CancellationToken);
 
-        Assert.Equal(HttpStatusCode.NoContent, Assert.IsType<RagError.HttpFailed>(result.Error).StatusCode);
+        var failed = Assert.IsType<RagError.HttpFailed>(result.Error);
+        Assert.Equal(HttpStatusCode.NoContent, failed.StatusCode);
+        Assert.Equal(new Uri("http://localhost/rag/retrieve"), failed.RequestUri);
+    }
+
+    /// <summary>
+    /// RequestUri is the URL the client asked for, not where the response says it came from, so a
+    /// redirect does not change which URL the error names, as in the web connectors (#1299).
+    /// </summary>
+    [Fact]
+    public async Task RetrieveAsync_HttpFailedNamesTheRequestedUrl_NotTheResponsesOwn()
+    {
+        var client = new HttpRagPipeline(new HttpClient(new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.BadGateway)
+        {
+            Content = new StringContent("upstream"),
+            RequestMessage = new HttpRequestMessage(HttpMethod.Post, "http://elsewhere.example/moved"),
+        }))
+        {
+            BaseAddress = new Uri("http://localhost"),
+        });
+
+        var result = await client.RetrieveAsync("q", cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal(new Uri("http://localhost/rag/retrieve"), Assert.IsType<RagError.HttpFailed>(result.Error).RequestUri);
     }
 
     [Fact]
