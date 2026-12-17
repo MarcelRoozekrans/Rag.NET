@@ -1659,9 +1659,44 @@ public sealed class IngestFromProviderTests : IDisposable
         Assert.Equal(System.Net.HttpStatusCode.NotFound, error.StatusCode);
         // Names what failed: the exception's own message never carries the URL (#1299).
         Assert.Equal("id-1 returned 404.", error.Content);
+        Assert.Null(error.RequestUri); // a plain HttpRequestException does not say what it fetched
         _ = await _pipeline.DidNotReceive().IngestAsync(
             Arg.Any<Stream>(), Arg.Any<DocumentMetadata>(), Arg.Any<IngestionOptions?>(),
             Arg.Any<IProgress<IngestionProgress>?>(), Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AContentFetchExceptionWithAStatus_IsHttpFailedWithItsUrl(bool withHashStore)
+    {
+        // A connector that knows the URL it fetched passes it on, so the error carries it as data
+        // and not only in the message (#1299).
+        var page = new Uri("https://example.com/gone");
+        var provider = MakeProviderWhoseContentThrows(new ContentFetchException(page,
+            new HttpRequestException("Not Found", null, System.Net.HttpStatusCode.NotFound)));
+
+        var result = await _pipeline.IngestFromProviderAsync(provider, new ProviderId("prov"),
+            hashStore: withHashStore ? new SqliteContentHashStore(_dbPath) : null,
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        var error = Assert.IsType<RagError.HttpFailed>(Assert.Single(result.Errors));
+        Assert.Equal(System.Net.HttpStatusCode.NotFound, error.StatusCode);
+        Assert.Same(page, error.RequestUri);
+        Assert.Equal("https://example.com/gone returned 404.", error.Content);
+    }
+
+    [Fact]
+    public async Task AContentFetchExceptionWithoutAStatus_IsTransportFailedAsItIs()
+    {
+        // It already names the URL, so wrapping it again would only bury it a level deeper.
+        var fetch = new ContentFetchException(new Uri("https://example.com/gone"),
+            new HttpRequestException("No such host is known."));
+
+        var result = await _pipeline.IngestFromProviderAsync(MakeProviderWhoseContentThrows(fetch),
+            new ProviderId("prov"), cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Same(fetch, Assert.IsType<RagError.TransportFailed>(Assert.Single(result.Errors)).Inner);
     }
 
     [Theory]

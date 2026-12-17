@@ -192,12 +192,7 @@ public sealed class SitemapDataProvider : IFileContentProvider
                     OpenContentAsync: async ct =>
                     {
                         await _throttle.WaitAsync(ct).ConfigureAwait(false);
-                        var response = await _httpClient.GetStreamAsync(capturedLoc, ct).ConfigureAwait(false);
-                        var buffer = new MemoryStream();
-                        await response.CopyToAsync(buffer, ct).ConfigureAwait(false);
-                        await response.DisposeAsync().ConfigureAwait(false);
-                        buffer.Position = 0;
-                        return (Stream)buffer;
+                        return await _httpClient.GetBufferedContentAsync(capturedLoc, ct).ConfigureAwait(false);
                     },
                     ETag: lastMod,
                     Metadata: BuildMetadata(loc, lastMod),

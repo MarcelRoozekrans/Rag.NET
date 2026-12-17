@@ -124,7 +124,7 @@ public sealed class WebCrawlerDataProvider : IFileContentProvider
         }
         catch (Exception ex) when (FetchFailure.IsSkippable(ex, cancellationToken))
         {
-            return FetchFailure.ToError(ex, url, "The page was skipped; the crawl went on.");
+            return FetchFailure.ToError(ex, new Uri(url), "The page was skipped; the crawl went on.");
         }
     }
 

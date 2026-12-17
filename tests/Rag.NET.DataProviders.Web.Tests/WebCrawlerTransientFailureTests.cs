@@ -100,6 +100,7 @@ public sealed class WebCrawlerTransientFailureTests
         {
             var error = Assert.IsType<RagError.HttpFailed>(Assert.Single(failures).Error);
             Assert.Equal((System.Net.HttpStatusCode)status, error.StatusCode);
+            Assert.Equal(new Uri("https://example.com/broken"), error.RequestUri);
         }
         else
         {

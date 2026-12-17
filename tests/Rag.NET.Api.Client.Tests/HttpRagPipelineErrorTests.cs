@@ -145,7 +145,9 @@ public sealed class HttpRagPipelineErrorTests : IAsyncLifetime
         var result = await Client(apiKey: "wrong").RetrieveAsync("q", cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.False(result.IsSuccess);
-        Assert.Equal(HttpStatusCode.Unauthorized, Assert.IsType<RagError.HttpFailed>(result.Error).StatusCode);
+        var failed = Assert.IsType<RagError.HttpFailed>(result.Error);
+        Assert.Equal(HttpStatusCode.Unauthorized, failed.StatusCode);
+        Assert.Equal("/rag/retrieve", failed.RequestUri?.AbsolutePath);
     }
 
     [Fact]

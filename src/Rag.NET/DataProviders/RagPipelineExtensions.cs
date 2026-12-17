@@ -552,11 +552,17 @@ public static class RagPipelineExtensions
     /// Every error names the entry's id, which for a web connector is the URL. The exception's own
     /// message never does, and <see cref="ProviderIngestionResult.Errors"/> is not in entry order,
     /// so a run with one failed page out of hundreds reported "404 (Not Found)" and nothing to
-    /// look up (#1299). The caught exception stays reachable as the inner exception.
+    /// look up (#1299). The caught exception stays reachable as the inner exception. A provider
+    /// that throws <see cref="ContentFetchException"/> names the URL it fetched instead, and an
+    /// HTTP error status then carries it in <see cref="RagError.HttpFailed.RequestUri"/>.
     /// </para>
     /// </remarks>
     private static RagError? ContentFetchError(FileEntry entry, Exception ex, CancellationToken cancellationToken) => ex switch
     {
+        // The provider knew the URL: carry it, and name it rather than the entry id.
+        ContentFetchException { StatusCode: { } status } fetch =>
+            new RagError.HttpFailed(status, fetch.Message) { RequestUri = fetch.RequestUri },
+        ContentFetchException fetch => new RagError.TransportFailed(fetch),
         HttpRequestException { StatusCode: { } status } =>
             new RagError.HttpFailed(status, $"{entry.Id} returned {(int)status}."),
         HttpRequestException http => new RagError.TransportFailed(new HttpRequestException(

@@ -93,7 +93,7 @@ public sealed class HttpRagPipeline : IRagPipeline
             if (!response.IsSuccessStatusCode)
             {
                 var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-                return Result<TResponse, RagError>.Failure(ToRagError(response.StatusCode, body));
+                return Result<TResponse, RagError>.Failure(ToRagError(response.StatusCode, body, response.RequestMessage?.RequestUri));
             }
 
             var value = await response.Content.ReadFromJsonAsync<TResponse>(cancellationToken).ConfigureAwait(false);
@@ -112,13 +112,13 @@ public sealed class HttpRagPipeline : IRagPipeline
 
     // The inverse of the server's MapRagError: 422 and 429 carry a case of their own, and every
     // other failing status stays an HTTP failure with the server's body.
-    private static RagError ToRagError(HttpStatusCode status, string body) => status switch
+    private static RagError ToRagError(HttpStatusCode status, string body, Uri? requestUri) => status switch
     {
         HttpStatusCode.UnprocessableEntity when ReadValidationFailures(body) is { } failures
             => new RagError.ValidationFailed(failures),
         HttpStatusCode.TooManyRequests => new RagError.CallRefused(new CallRefusedException(
             ReadProblemDetail(body) ?? "The server refused the call.")),
-        _ => new RagError.HttpFailed(status, body),
+        _ => new RagError.HttpFailed(status, body) { RequestUri = requestUri },
     };
 
     // The server's 422 body: { "errors": [ { "propertyName": "...", "errorMessage": "..." } ] }.

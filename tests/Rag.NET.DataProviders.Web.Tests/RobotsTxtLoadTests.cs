@@ -45,6 +45,7 @@ public sealed class RobotsTxtLoadTests
         var error = Assert.IsType<RagError.HttpFailed>(robots.Unreachable);
         Assert.Equal((HttpStatusCode)status, error.StatusCode);
         Assert.Contains(RobotsUrl, error.Content, StringComparison.Ordinal);
+        Assert.Equal(new Uri(RobotsUrl), error.RequestUri);
         Assert.True(robots.IsDisallowed("https://example.com/"));
         Assert.True(robots.IsDisallowed("https://example.com/any/page"));
     }

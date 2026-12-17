@@ -35,7 +35,20 @@ public abstract record RagError
     /// the convention above.
     /// </param>
     /// <param name="Content">The response body or an explanatory message, if any.</param>
-    public sealed record HttpFailed(System.Net.HttpStatusCode StatusCode, string? Content) : RagError;
+    public sealed record HttpFailed(System.Net.HttpStatusCode StatusCode, string? Content) : RagError
+    {
+        /// <summary>
+        /// The URL the failed request went to, when the component that reported the failure knew
+        /// it; otherwise <see langword="null"/>.
+        /// </summary>
+        /// <remarks>
+        /// Set by the web connectors, by <c>IngestFromProviderAsync</c> when a provider threw a
+        /// <see cref="ContentFetchException"/>, and by the <c>Rag.NET.Api</c> client. Added so a
+        /// caller can tell which page of a sitemap failed without parsing <see cref="Content"/>
+        /// (#1299).
+        /// </remarks>
+        public Uri? RequestUri { get; init; }
+    }
 
     /// <summary>
     /// A call to an external service failed <b>before a complete HTTP response was received</b> —
