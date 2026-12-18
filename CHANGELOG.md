@@ -1,5 +1,21 @@
 # Changelog
 
+## [3.11.0](https://github.com/MarcelRoozekrans/Rag.NET/compare/v3.10.2...v3.11.0) (2026-12-18)
+
+
+### Features
+
+* carry the failed URL in RagError.HttpFailed.RequestUri ([c602bc4](https://github.com/MarcelRoozekrans/Rag.NET/commit/c602bc460f4a5299e451d247dd3d2ec12027160a)), refs [#1299](https://github.com/MarcelRoozekrans/Rag.NET/issues/1299)
+
+
+### Bug Fixes
+
+* **deps:** update dependency haystack-ai to v3.6.0 ([#1285](https://github.com/MarcelRoozekrans/Rag.NET/issues/1285)) ([325bcdc](https://github.com/MarcelRoozekrans/Rag.NET/commit/325bcdc243c336de81135e998ea89a9da6e869be))
+* **deps:** update dependency langchain-core to v1.9.4 ([#1290](https://github.com/MarcelRoozekrans/Rag.NET/issues/1290)) ([1daf953](https://github.com/MarcelRoozekrans/Rag.NET/commit/1daf953e67c0fa7193e46e6d5c7d88810477d557))
+* **deps:** update dependency langchain-core to v1.9.5 ([6681815](https://github.com/MarcelRoozekrans/Rag.NET/commit/6681815924663a2d692a02352ccceee153e057a0))
+* **deps:** update dependency langchain-core to v1.9.5 ([#1304](https://github.com/MarcelRoozekrans/Rag.NET/issues/1304)) ([6681815](https://github.com/MarcelRoozekrans/Rag.NET/commit/6681815924663a2d692a02352ccceee153e057a0))
+* mark 61 libraries Native AOT compatible and record the AOT and resilience exceptions ([1befa7d](https://github.com/MarcelRoozekrans/Rag.NET/commit/1befa7db15d42ca343670b2014d0fc2e2a766e0e)), refs [#1277](https://github.com/MarcelRoozekrans/Rag.NET/issues/1277) [#1277](https://github.com/MarcelRoozekrans/Rag.NET/issues/1277)
+
 ## [3.10.2](https://github.com/MarcelRoozekrans/Rag.NET/compare/v3.10.1...v3.10.2) (2026-12-12)
 
 
