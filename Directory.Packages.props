@@ -45,7 +45,7 @@
     <PackageVersion Include="MimeKit" Version="5.1.1" />
     <PackageVersion Include="ModelContextProtocol" Version="2.4.1" />
     <PackageVersion Include="ModelContextProtocol.AspNetCore" Version="2.4.1" />
-    <PackageVersion Include="MsgReader" Version="6.2.1" />
+    <PackageVersion Include="MsgReader" Version="6.2.2" />
     <PackageVersion Include="NGitLab" Version="13.3.0" />
     <PackageVersion Include="NSubstitute" Version="6.2.0" />
     <PackageVersion Include="Octokit" Version="14.0.0" />
