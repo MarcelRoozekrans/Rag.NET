@@ -180,7 +180,7 @@
     <ContainerImage Include="mcr.microsoft.com/azure-messaging/servicebus-emulator" Version="2.0.1" Digest="sha256:5a96d893b245031740f7d46e0fe5ff282d24b78c4b7d761dd57590f3f010a9b3" />
     <ContainerImage Include="mcr.microsoft.com/azure-sql-edge" Version="2.0.0" Digest="sha256:52605ea3251cbc4a7e03eccd458e775ae8a626a3afb4019bec66520a81e78170" />
     <ContainerImage Include="mcr.microsoft.com/azure-storage/azurite" Version="3.38.0" Digest="sha256:c26024d62bf4a5b88a40968afd217234c00e1fc9a4790dc6105d1ca7979f6eec" />
-    <ContainerImage Include="ollama/ollama" Version="0.40.24" Digest="sha256:f9a92abdf334d4b28a0f4549ba42b155382ed8cfb154e9a88411daa61fad8c60" />
+    <ContainerImage Include="ollama/ollama" Version="0.40.25" Digest="sha256:d77166071334b4e4f1047054cbf9492e444b2d34dcd4b4dea571ef3aeeed896d" />
     <ContainerImage Include="pgvector/pgvector" Version="1.0.0-pg17" Digest="sha256:5b07d56d9dff59b4dcfa6bb385f1870c9c4a2f30389bab4444e8d361e0739061" />
     <ContainerImage Include="qdrant/qdrant" Version="v1.20.4" Digest="sha256:82ffd84c4e2fff9634e7d2ef1e48c17f397585e0f96e6d90362b95c89d8e6439" />
     <ContainerImage Include="redis/redis-stack-server" Version="7.4.0-v8" Digest="sha256:798ab84d9f266936b034ab11c4d04a2b8e4b441884c5aa7d17ac951eefdf742a" />
