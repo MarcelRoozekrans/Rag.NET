@@ -104,7 +104,7 @@ public class ConnectorIngestionBenchmarks
         var handler = new BenchFakeHandler(new Dictionary<string, string>(StringComparer.Ordinal)
             { ["/wiki/rest/api/content"] = json });
         var http = new HttpClient(handler) { BaseAddress = new Uri("https://bench.atlassian.net") };
-        var api = new ConfluenceApiClient(http, new SystemTextJsonSerializer());
+        var api = new ConfluenceApiClient(http, new SystemTextJsonSerializer(ConfluenceJsonContext.Default.Options));
         return new ConfluenceDataProvider(api, new ConfluenceOptions
         {
             BaseUrl = "https://bench.atlassian.net",
@@ -118,7 +118,7 @@ public class ConnectorIngestionBenchmarks
         var handler = new BenchFakeHandler(new Dictionary<string, string>(StringComparer.Ordinal)
             { ["/rest/api/3/search"] = json });
         var http = new HttpClient(handler) { BaseAddress = new Uri("https://bench.atlassian.net") };
-        var api = new JiraApiClient(http, new SystemTextJsonSerializer());
+        var api = new JiraApiClient(http, new SystemTextJsonSerializer(JiraJsonContext.Default.Options));
         return new JiraDataProvider(api, new JiraOptions
         {
             BaseUrl = "https://bench.atlassian.net",
@@ -140,7 +140,7 @@ public class ConnectorIngestionBenchmarks
 
         var handler = new BenchFakeHandler(responses);
         var http = new HttpClient(handler) { BaseAddress = new Uri("https://api.notion.com") };
-        var api = new NotionApiClient(http, new SystemTextJsonSerializer());
+        var api = new NotionApiClient(http, new SystemTextJsonSerializer(NotionJsonContext.Default.Options));
         return new NotionDataProvider(api, new NotionOptions());
     }
 
@@ -154,7 +154,7 @@ public class ConnectorIngestionBenchmarks
             ["/subtasks"]      = emptySubtasks
         });
         var http = new HttpClient(handler) { BaseAddress = new Uri("https://app.asana.com") };
-        var asanaApi = new AsanaApiClient(http, new SystemTextJsonSerializer());
+        var asanaApi = new AsanaApiClient(http, new SystemTextJsonSerializer(AsanaJsonContext.Default.Options));
         return new AsanaDataProvider(asanaApi, new AsanaOptions { WorkspaceGid = "ws-bench" });
     }
 
@@ -375,7 +375,7 @@ public class ConnectorIngestionBenchmarks
                 ["/repositories/bench-ws/bench-repo/src/main/src/"] = rawContent,
             });
             var http = new HttpClient(handler) { BaseAddress = new Uri("https://api.bitbucket.org/2.0") };
-            var api = new BitbucketApiClient(http, new SystemTextJsonSerializer());
+            var api = new BitbucketApiClient(http, new SystemTextJsonSerializer(BitbucketJsonContext.Default.Options));
             return new BitbucketDataProvider(api, http, new BitbucketOptions
             {
                 Workspace = "bench-ws",
@@ -392,7 +392,7 @@ public class ConnectorIngestionBenchmarks
                 ["/src/main/"]  = rawContent,
             });
             var http = new HttpClient(handler) { BaseAddress = new Uri("https://api.bitbucket.org/2.0") };
-            var api = new BitbucketApiClient(http, new SystemTextJsonSerializer());
+            var api = new BitbucketApiClient(http, new SystemTextJsonSerializer(BitbucketJsonContext.Default.Options));
             return new BitbucketDataProvider(api, http, new BitbucketOptions
             {
                 Workspace             = "bench-ws",
@@ -446,7 +446,7 @@ public class ConnectorIngestionBenchmarks
             ["/comments"]                                = commentsJson,
         });
         var http = new HttpClient(handler) { BaseAddress = new Uri("https://bench.zendesk.com") };
-        var api = new ZendeskApiClient(http, new SystemTextJsonSerializer());
+        var api = new ZendeskApiClient(http, new SystemTextJsonSerializer(ZendeskJsonContext.Default.Options));
         return new ZendeskTicketsDataProvider(api, new ZendeskTicketsOptions
         {
             Subdomain = "bench",
@@ -496,7 +496,7 @@ public class ConnectorIngestionBenchmarks
             ["/api/v2/help_center/incremental/articles.json"] = articlesJson,
         });
         var http = new HttpClient(handler) { BaseAddress = new Uri("https://bench.zendesk.com") };
-        var api = new ZendeskApiClient(http, new SystemTextJsonSerializer());
+        var api = new ZendeskApiClient(http, new SystemTextJsonSerializer(ZendeskJsonContext.Default.Options));
         return new ZendeskArticlesDataProvider(api, new ZendeskArticlesOptions
         {
             Subdomain = "bench",

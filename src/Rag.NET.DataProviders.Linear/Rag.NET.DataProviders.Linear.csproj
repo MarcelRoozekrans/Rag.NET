@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <IsAotCompatible>true</IsAotCompatible>
     <RootNamespace>Rag.NET.DataProviders.Linear</RootNamespace>
     <PackageId>Rag.NET.DataProviders.Linear</PackageId>
     <Description>Linear issue tracker data provider for Rag.NET</Description>

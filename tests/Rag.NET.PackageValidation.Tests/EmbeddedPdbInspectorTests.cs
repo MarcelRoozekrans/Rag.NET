@@ -90,6 +90,51 @@ public sealed class EmbeddedPdbInspectorTests
     }
 
     [Fact]
+    public void ParseReturnsAUsableMapWhenTheCallerAlreadyFoundAProblem()
+    {
+        var problems = new List<string> { "is not a deterministic build" };
+
+        var map = EmbeddedPdbInspector.ParseSourceLinkMap(
+            """{"documents":{"/_/*":"https://example.test/sha/*"}}""",
+            problems);
+
+        Assert.NotNull(map);
+        Assert.Single(problems);
+    }
+
+    [Fact]
+    public void ParseReportsAnEmptyMapWhenTheCallerAlreadyFoundAProblem()
+    {
+        var problems = new List<string> { "is not a deterministic build" };
+
+        var map = EmbeddedPdbInspector.ParseSourceLinkMap("""{"documents":{}}""", problems);
+
+        Assert.Null(map);
+        Assert.Contains(problems, static p => p.Contains("no documents", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("/_/src/Rag.NET.Core/Chunk.cs", null)]
+    [InlineData("/_/src/Rag.NET.Core/obj/Release/net10.0/Rag.NET.Core.AssemblyInfo.cs", "EmbedUntrackedSources")]
+    [InlineData("/home/runner/work/Chunk.cs", "not under /_/")]
+    [InlineData("/_/other/Chunk.cs", "no Source Link entry maps")]
+    public void ADocumentWithoutEmbeddedSourceMustOpenFromItsUrl(string name, string? expected)
+    {
+        List<(string Key, string Url)> map = [("/_/src/*", "https://example.test/sha/src/*")];
+
+        var problem = EmbeddedPdbInspector.FindDocumentProblem(map, name);
+
+        if (expected is null)
+        {
+            Assert.Null(problem);
+        }
+        else
+        {
+            Assert.Contains(expected, problem, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
     public void ResolveReplacesTheWildcardWithTheRestOfThePath()
     {
         List<(string Key, string Url)> map = [("/_/*", "https://example.test/sha/*")];

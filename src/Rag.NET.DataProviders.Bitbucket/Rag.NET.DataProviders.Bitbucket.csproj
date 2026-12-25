@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <IsAotCompatible>true</IsAotCompatible>
     <RootNamespace>Rag.NET.DataProviders.Bitbucket</RootNamespace>
     <PackageId>Rag.NET.DataProviders.Bitbucket</PackageId>
     <Description>Bitbucket data provider for Rag.NET</Description>
@@ -22,6 +23,9 @@
     <Compile Include="..\Shared\TimeoutBoundedResponseStream.cs" Link="Http\TimeoutBoundedResponseStream.cs" />
   </ItemGroup>
   <ItemGroup>
+    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
+      <_Parameter1>Rag.NET.DataProviders.IntegrationTests</_Parameter1>
+    </AssemblyAttribute>
     <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
       <_Parameter1>Rag.NET.DataProviders.Bitbucket.Tests</_Parameter1>
     </AssemblyAttribute>

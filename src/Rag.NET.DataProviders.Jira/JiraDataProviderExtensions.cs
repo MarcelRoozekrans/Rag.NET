@@ -41,11 +41,9 @@ public static class JiraDataProviderExtensions
 
         var credentials = Convert.ToBase64String(Encoding.UTF8.GetBytes($"{opts.Email}:{apiToken}"));
 
-        services.AddIJiraApi(options =>
-            {
-                options.BaseAddress = new Uri(opts.BaseUrl);
-                options.UseSerializer<ZeroAlloc.Rest.SystemTextJson.SystemTextJsonSerializer>();
-            })
+        services.AddHttpClient<IJiraApi, JiraApiClient>(static http =>
+                new JiraApiClient(http, new ZeroAlloc.Rest.SystemTextJson.SystemTextJsonSerializer(JiraJsonContext.Default.Options)))
+            .ConfigureHttpClient(client => client.BaseAddress = new Uri(opts.BaseUrl))
             .ConfigureHttpClient(client =>
             {
                 client.DefaultRequestHeaders.Authorization =

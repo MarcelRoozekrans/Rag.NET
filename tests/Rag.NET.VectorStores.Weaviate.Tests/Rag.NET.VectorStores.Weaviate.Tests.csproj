@@ -24,4 +24,9 @@
     <PackageReference Include="SSH.NET" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- Linked: there is no shared unit-test library. Checks the source-generated JSON context (#1298). -->
+    <Compile Include="..\Shared\JsonContextParity.cs" Link="JsonContextParity.cs" />
+    <Compile Include="..\Shared\RestStubHandler.cs" Link="RestStubHandler.cs" />
+  </ItemGroup>
 </Project>

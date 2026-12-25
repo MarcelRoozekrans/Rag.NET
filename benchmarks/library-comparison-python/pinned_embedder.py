@@ -44,6 +44,7 @@ from tokenizers.pre_tokenizers import BertPreTokenizer
 
 MAX_TOKENS = 256
 _SPECIAL_TOKENS_PER_SEQUENCE = 2  # [CLS] and [SEP]
+_MAX_CHARS_PER_WORD = 100  # a longer word is one [UNK], as in Microsoft.ML.Tokenizers
 
 #: The .NET embedding cache's identity string, verbatim (``BeirHarness.ModelIdentity``) -- used
 #: only to *read* .NET-produced vectors for the identity comparison.
@@ -62,15 +63,16 @@ class PinnedEmbedder:
     """``all-MiniLM-L6-v2`` over onnxruntime, in ``OnnxEmbeddingGenerator``'s exact pipeline."""
 
     def __init__(self, model_path: str, vocab_path: str, batch_size: int = 32) -> None:
-        tokenizer = Tokenizer(WordPiece.from_file(vocab_path, unk_token="[UNK]"))
+        tokenizer = Tokenizer(WordPiece(
+            vocab_path, unk_token="[UNK]", max_input_chars_per_word=_MAX_CHARS_PER_WORD))
         # strip_accents=False, NOT the HF default of None (which strips when lowercasing):
         # measured against OnnxEmbeddingGenerator -- see the module docstring.
         tokenizer.normalizer = BertNormalizer(
             clean_text=True, handle_chinese_chars=True, strip_accents=False, lowercase=True)
         tokenizer.pre_tokenizer = BertPreTokenizer()
-        self._tokenizer = tokenizer
+        self._tokenizer = tokenizer.compile()
 
-        vocabulary = tokenizer.get_vocab()
+        vocabulary = self._tokenizer.get_vocab()
         self._cls_id = vocabulary["[CLS]"]
         self._sep_id = vocabulary["[SEP]"]
         self._pad_id = vocabulary["[PAD]"]

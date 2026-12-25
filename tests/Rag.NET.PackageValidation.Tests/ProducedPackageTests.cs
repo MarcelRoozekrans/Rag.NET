@@ -323,9 +323,11 @@ public sealed class ProducedPackageTests
 
         Assert.True(
             symbolPackages.Count == 0,
-            $"dotnet pack produced {symbolPackages.Count} symbol package(s): " +
-            $"{string.Join(", ", symbolPackages.Take(5))}. Symbols now live inside each DLL as an " +
-            "embedded PDB; remove IncludeSymbols and SymbolPackageFormat from whatever set them.");
+            $"artifacts/packages holds {symbolPackages.Count} symbol package(s): " +
+            $"{string.Join(", ", symbolPackages.Take(5))}. dotnet pack does not clear that folder, so " +
+            "they may be left from an older pack: delete the folder and pack again. If they come " +
+            "back, IncludeSymbols or SymbolPackageFormat is set somewhere; remove it, because the " +
+            "symbols live inside each DLL as an embedded PDB.");
     }
 
     [Fact]
@@ -451,7 +453,7 @@ public sealed class ProducedPackageTests
     /// Finds the produced packages, or skips when nothing has packed — see the class remarks for
     /// why that skip cannot become permanent.
     /// </summary>
-    /// <returns>The absolute paths of the <c>.nupkg</c> files, symbol packages excluded.</returns>
+    /// <returns>The absolute paths of the <c>.nupkg</c> files.</returns>
     internal static IReadOnlyList<string> DiscoverPackages()
     {
         var directory = Path.Combine(FindRepositoryRoot(), "artifacts", "packages");
@@ -465,15 +467,9 @@ public sealed class ProducedPackageTests
             "-p:RagNetPackageBaselines=\"$PWD/artifacts/package-baselines.props\"`. " +
             "WorkflowWiringTests pins that wiring so this skip cannot rot silently.");
 
-        var packages = new List<string>();
-        foreach (var file in Directory.EnumerateFiles(directory, "*.nupkg", SearchOption.TopDirectoryOnly))
-        {
-            if (!file.EndsWith(".snupkg", StringComparison.OrdinalIgnoreCase))
-            {
-                packages.Add(file);
-            }
-        }
-
+        // The pattern does not match .snupkg files: their extension only ends in the same letters.
+        var packages = new List<string>(
+            Directory.EnumerateFiles(directory, "*.nupkg", SearchOption.TopDirectoryOnly));
         packages.Sort(StringComparer.Ordinal);
         return packages;
     }

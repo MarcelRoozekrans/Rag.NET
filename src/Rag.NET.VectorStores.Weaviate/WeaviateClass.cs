@@ -10,7 +10,7 @@ public sealed class WeaviateClass
 
     /// <summary>Always <c>"none"</c> — Rag.NET brings its own vectors.</summary>
     [JsonPropertyName("vectorizer")]
-    public string Vectorizer { get; init; } = "none";
+    public string Vectorizer { get; init => field = value ?? "none"; } = "none";
 
     [JsonPropertyName("vectorIndexConfig")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

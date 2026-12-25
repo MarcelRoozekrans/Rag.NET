@@ -18,9 +18,8 @@
       projects from the census while the guard still passed, because `all` shrinks with them. That
       is the failure the guard exists to catch, reached by disarming the guard.
 
-      Consequence for humans: passing a VSTest filter flag to `dotnet test` now raises RAGNET0001 everywhere
-      (Directory.Build.targets), because MTP ignores the VSTest filter property and this repository
-      refuses the silent version. Use the native runner — see docs/reference/ci.md.
+      `dotnet test` hands its filter flag to the platform, which applies it, because global.json selects
+      the Microsoft.Testing.Platform runner. See "Narrowing a run" in docs/reference/ci.md.
     -->
     <TestingPlatformDotnetTestSupport>true</TestingPlatformDotnetTestSupport>
   </PropertyGroup>

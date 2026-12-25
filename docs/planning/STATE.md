@@ -1,4 +1,35 @@
-**Last updated:** 2026-12-12. **Next:** a new item. **3.10.1 released**: release PR #1267 merged
+**Last updated:** 2026-12-25. **Next:** #1072, telemetry names; settle it together with gergroen's
+PR #1346, which publishes the current names as constants.
+
+**#1298 merged** as #1349, `a81f50a4`, on 2026-12-25, a `fix`; #1298 is closed. Each of the eleven
+REST connectors serializes through its own source-generated `JsonSerializerContext` and sets
+`IsAotCompatible`, still on ZeroAlloc.Rest 1.3.4. On net10.0 the generated code turns a missing
+`init` member into null, so response types coalesce. CodeRabbit round 1: Asana, Linear, Notion, Slack
+and Zendesk fail a listing whose list is missing or null, because full cleanup deleted the unseen
+documents. Round 2: the same for an issue's comments in Linear. CodeRabbit reviews at most 100 files.
+
+**For 4.0.0, #1157:** `feat/zeroalloc-rest-4` holds the upgrade to ZeroAlloc.Rest 4, tested on
+2026-12-25. It makes 22 generated public types internal, and the eight REST data providers yield
+`TransportFailed` where they throw today; the operator chose both. It was cut before the review
+rounds of #1349, so rebase it on main first, and it needs the suppression files.
+
+**Filed from CI on 2026-12-25:** #1350, the one-second regex timeout in `BookChunkingStrategy`, and
+#1352, the WireMock fixture that releases and rebinds its port in record mode.
+
+**Merged on 2026-12-25:** #1339, `f56ca2ac`: ModelContextProtocol 2.5, MsgReader 6.2.2 and Whisper.net
+1.9.6 on net11.0 only, because their net10.0 assets depend on 11.x runtime packages. #1340,
+`805d396e`: tokenizers 1.0 in the Python benchmark, with the embedder ported. #1341, `1509554d`:
+`CostTrackingChatClient` adds up every usage report of a stream, closes #1255. #1343, `85bea6af`:
+`api-compat-title` names the breaking-title check and the `Main` ruleset now requires it, closes #1073.
+#1342, `bcf23417`: removes the RAGNET0001 filter guard and embeds generated sources in the PDBs,
+closes #1038 and #1069.
+
+**3.11.2 released** on 2026-12-25: release PR #1347, `9c0e0abc`.
+
+**Open:** gergroen's #1344, #1345 and #1346 add public API and need the operator's request before a merge. The operator decided on 2026-12-25 that CodeRabbit must approve before a merge, so the
+admin bypass of the review rule is off. CodeRabbit gives one review an hour here.
+
+**State on 2026-12-12**, before the entries above: **3.10.1 released**: release PR #1267 merged
 on 2026-12-12. Release PR #1274, 3.10.2, lists #1273 under Bug Fixes and waits for the operator.
 Open:
 #1207, remove the simulator's store-certificate override once dotnet/aspnetcore#70027 ships,

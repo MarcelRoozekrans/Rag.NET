@@ -68,7 +68,7 @@ public class NotionBenchmarks
 
         var handler = new BenchFakeHandler(responses);
         var http = new HttpClient(handler) { BaseAddress = new Uri("https://api.notion.com") };
-        var api = new NotionApiClient(http, new SystemTextJsonSerializer());
+        var api = new NotionApiClient(http, new SystemTextJsonSerializer(NotionJsonContext.Default.Options));
         return new NotionDataProvider(api, new NotionOptions());
     }
 

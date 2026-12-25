@@ -27,11 +27,9 @@ public static class NotionDataProviderExtensions
         var opts = new NotionOptions();
         configure?.Invoke(opts);
 
-        services.AddINotionApi(options =>
-            {
-                options.BaseAddress = new Uri(string.IsNullOrEmpty(baseUrl) ? "https://api.notion.com" : baseUrl);
-                options.UseSerializer<ZeroAlloc.Rest.SystemTextJson.SystemTextJsonSerializer>();
-            })
+        services.AddHttpClient<INotionApi, NotionApiClient>(static http =>
+                new NotionApiClient(http, new ZeroAlloc.Rest.SystemTextJson.SystemTextJsonSerializer(NotionJsonContext.Default.Options)))
+            .ConfigureHttpClient(client => client.BaseAddress = new Uri(string.IsNullOrEmpty(baseUrl) ? "https://api.notion.com" : baseUrl))
             .ConfigureHttpClient(client =>
             {
                 client.DefaultRequestHeaders.Authorization =

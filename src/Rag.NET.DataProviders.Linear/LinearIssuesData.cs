@@ -6,5 +6,5 @@ namespace Rag.NET.DataProviders.Linear;
 public sealed class LinearIssuesData
 {
     [JsonPropertyName("issues")]
-    public LinearIssueConnection Issues { get; init; } = new();
+    public LinearIssueConnection Issues { get; init => field = value ?? new(); } = new();
 }

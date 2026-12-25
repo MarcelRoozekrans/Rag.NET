@@ -14,7 +14,7 @@ namespace Rag.NET.DataProviders.Zendesk.Tests;
 
 public sealed class ZendeskArticlesDataProviderTests
 {
-    private static readonly IRestSerializer JsonSerializer = new SystemTextJsonSerializer();
+    private static readonly IRestSerializer JsonSerializer = new SystemTextJsonSerializer(ZendeskJsonContext.Default.Options);
 
     private static ZendeskArticlesDataProvider MakeProvider(
         HttpMessageHandler handler,

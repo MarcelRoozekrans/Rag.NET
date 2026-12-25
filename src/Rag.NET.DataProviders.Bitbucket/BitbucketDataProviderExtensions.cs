@@ -40,11 +40,9 @@ public static class BitbucketDataProviderExtensions
         var credentials = Convert.ToBase64String(
             Encoding.UTF8.GetBytes($"{username}:{appPassword}"));
 
-        services.AddIBitbucketApi(options =>
-            {
-                options.BaseAddress = new Uri("https://api.bitbucket.org");
-                options.UseSerializer<ZeroAlloc.Rest.SystemTextJson.SystemTextJsonSerializer>();
-            })
+        services.AddHttpClient<IBitbucketApi, BitbucketApiClient>(static http =>
+                new BitbucketApiClient(http, new ZeroAlloc.Rest.SystemTextJson.SystemTextJsonSerializer(BitbucketJsonContext.Default.Options)))
+            .ConfigureHttpClient(client => client.BaseAddress = new Uri("https://api.bitbucket.org"))
             .ConfigureHttpClient(client =>
             {
                 client.DefaultRequestHeaders.Authorization =

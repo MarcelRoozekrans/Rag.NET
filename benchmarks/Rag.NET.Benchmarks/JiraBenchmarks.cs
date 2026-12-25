@@ -80,7 +80,7 @@ public class JiraBenchmarks
         var handler = new BenchFakeHandler(new Dictionary<string, string>(StringComparer.Ordinal)
             { ["/rest/api/3/search"] = json });
         var http = new HttpClient(handler) { BaseAddress = new Uri("https://bench.atlassian.net") };
-        var api = new JiraApiClient(http, new SystemTextJsonSerializer());
+        var api = new JiraApiClient(http, new SystemTextJsonSerializer(JiraJsonContext.Default.Options));
         return new JiraDataProvider(api, options ?? new JiraOptions
         {
             BaseUrl = "https://bench.atlassian.net",

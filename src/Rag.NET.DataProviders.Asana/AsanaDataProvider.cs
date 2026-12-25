@@ -65,6 +65,13 @@ public sealed class AsanaDataProvider : FileContentProviderBase
             }
 
             var taskList = result.Value;
+            if (!taskList.HasData)
+            {
+                yield return Result<FileHandle, RagError>.Failure(
+                    new RagError.HttpFailed(System.Net.HttpStatusCode.NoContent, "The Asana task list response has no 'data' list."));
+                yield break;
+            }
+
             for (int i = 0; i < taskList.Data.Count; i++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -77,6 +84,13 @@ public sealed class AsanaDataProvider : FileContentProviderBase
                 {
                     yield return Result<FileHandle, RagError>.Failure(
                         new RagError.HttpFailed(subtasksResult.Error.StatusCode, subtasksResult.Error.Message));
+                    yield break;
+                }
+
+                if (!subtasksResult.Value.HasData)
+                {
+                    yield return Result<FileHandle, RagError>.Failure(new RagError.HttpFailed(
+                        System.Net.HttpStatusCode.NoContent, $"The Asana subtasks response for task {task.Gid} has no 'data' list."));
                     yield break;
                 }
 

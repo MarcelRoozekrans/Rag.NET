@@ -83,7 +83,7 @@ public class ConfluenceBenchmarks
         var handler = new BenchFakeHandler(new Dictionary<string, string>(StringComparer.Ordinal)
             { [urlKey] = json });
         var http = new HttpClient(handler) { BaseAddress = new Uri("https://bench.atlassian.net") };
-        var api = new ConfluenceApiClient(http, new SystemTextJsonSerializer());
+        var api = new ConfluenceApiClient(http, new SystemTextJsonSerializer(ConfluenceJsonContext.Default.Options));
         return new ConfluenceDataProvider(api, options ?? new ConfluenceOptions
         {
             BaseUrl = "https://bench.atlassian.net",

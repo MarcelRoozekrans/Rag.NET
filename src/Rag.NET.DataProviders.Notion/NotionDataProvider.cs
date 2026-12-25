@@ -56,6 +56,13 @@ public sealed class NotionDataProvider : FileContentProviderBase
             }
 
             var searchResult = result.Value;
+            if (!searchResult.HasResults)
+            {
+                yield return Result<FileHandle, RagError>.Failure(
+                    new RagError.HttpFailed(System.Net.HttpStatusCode.NoContent, "The Notion page list response has no 'results' list."));
+                yield break;
+            }
+
             for (int i = 0; i < searchResult.Results.Count; i++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -164,6 +171,10 @@ public sealed class NotionDataProvider : FileContentProviderBase
             if (result.IsFailure)
                 return Result<IReadOnlyList<NotionBlock>, RagError>.Failure(
                     new RagError.HttpFailed(result.Error.StatusCode, result.Error.Message));
+
+            if (!result.Value.HasResults)
+                return Result<IReadOnlyList<NotionBlock>, RagError>.Failure(new RagError.HttpFailed(
+                    System.Net.HttpStatusCode.NoContent, $"The Notion blocks response for page {pageId} has no 'results' list."));
 
             all.AddRange(result.Value.Results);
             cursor = result.Value.HasMore ? result.Value.NextCursor : null;

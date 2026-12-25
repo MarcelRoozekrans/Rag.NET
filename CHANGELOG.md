@@ -1,5 +1,14 @@
 # Changelog
 
+## [3.11.2](https://github.com/MarcelRoozekrans/Rag.NET/compare/v3.11.1...v3.11.2) (2026-12-25)
+
+
+### Bug Fixes
+
+* **deps:** take ModelContextProtocol 2.5, MsgReader 6.2.2 and Whisper.net 1.9.6 on net11.0 only ([#1339](https://github.com/MarcelRoozekrans/Rag.NET/issues/1339)) ([f56ca2a](https://github.com/MarcelRoozekrans/Rag.NET/commit/f56ca2ac417889f12630cc2c8ebcc3e3cae30a8c))
+* read and write the REST connectors' JSON without reflection ([a81f50a](https://github.com/MarcelRoozekrans/Rag.NET/commit/a81f50a43a0f77be69cbb7a302cf66d668838aa6)), refs [#1298](https://github.com/MarcelRoozekrans/Rag.NET/issues/1298)
+* record every usage report of a streamed chat call in the cost ledger ([#1341](https://github.com/MarcelRoozekrans/Rag.NET/issues/1341)) ([1509554](https://github.com/MarcelRoozekrans/Rag.NET/commit/1509554d31df65ad6f48e135ed703a8fcd665135)), refs [#1255](https://github.com/MarcelRoozekrans/Rag.NET/issues/1255)
+
 ## [3.11.1](https://github.com/MarcelRoozekrans/Rag.NET/compare/v3.11.0...v3.11.1) (2026-12-24)
 
 
