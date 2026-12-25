@@ -142,6 +142,16 @@ public sealed class BreakingTitleCheckTests
         Assert.DoesNotContain("${{", run, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// The job name is the check name a ruleset requires. Renamed, the required check would never
+    /// report, and every pull request would wait for it.
+    /// </summary>
+    [Fact]
+    public void TheJobKeepsTheNameTheRulesetRequires()
+    {
+        Assert.Contains("jobs: api-compat-title: runs-on:", ReadWorkflow(), StringComparison.Ordinal);
+    }
+
     /// <summary>Reads the workflow as one line, comments stripped.</summary>
     private static string ReadWorkflow()
     {
