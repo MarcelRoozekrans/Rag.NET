@@ -1,13 +1,19 @@
 **Last updated:** 2026-12-25. **Next:** #1072, telemetry names; settle it together with gergroen's
 PR #1346, which publishes the current names as constants.
 
-**#1298**, branch `build/rest-source-generated-json`: each of the eleven REST connectors serializes
-through its own source-generated `JsonSerializerContext` and sets `IsAotCompatible`, still on
-ZeroAlloc.Rest 1.3.4. The upgrade to ZeroAlloc.Rest 4 is done and tested on
-`feat/zeroalloc-rest-4`, but it makes 22 generated public types internal, which `pack-validate`
-reports as a break. The operator chose on 2026-12-25 to ship the non-breaking part in 3.x and the
-upgrade in 4.0.0, #1157, together with yielding `TransportFailed` where the REST data providers
-throw today.
+**#1298 merged** as #1349, `a81f50a4`, on 2026-12-25, a `fix`; #1298 is closed. Each of the eleven
+REST connectors serializes through its own source-generated `JsonSerializerContext` and sets
+`IsAotCompatible`, still on ZeroAlloc.Rest 1.3.4. On net10.0 the generated code turns a missing
+`init` member into null, so response types coalesce. CodeRabbit round 1: Asana, Linear, Notion, Slack
+and Zendesk fail a listing whose list is missing or null, because full cleanup deleted the unseen
+documents. Round 2: the same for an issue's comments in Linear. CodeRabbit reviews at most 100 files.
+
+**For 4.0.0, #1157:** `feat/zeroalloc-rest-4` holds the upgrade to ZeroAlloc.Rest 4, tested on
+2026-12-25. It makes 22 generated public types internal, and the eight REST data providers yield
+`TransportFailed` where they throw today; the operator chose both. It was cut before the review
+rounds of #1349, so rebase it on main first, and it needs the suppression files.
+
+**Filed from #1349's CI:** #1350, the one-second regex timeout in `BookChunkingStrategy`.
 
 **Merged on 2026-12-25:** #1339, `f56ca2ac`: ModelContextProtocol 2.5, MsgReader 6.2.2 and Whisper.net
 1.9.6 on net11.0 only, because their net10.0 assets depend on 11.x runtime packages. #1340,
