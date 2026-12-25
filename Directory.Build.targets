@@ -15,6 +15,13 @@
     ApiCompatSuppressionOutputFile always names the same path, so generating suppressions writes
     the file the next pack reads.
 
+    A suppression records a deliberate API break, so it needs a breaking version. A pull request that
+    adds, changes or renames a suppression file fails the api-compat-title check unless its title
+    carries the breaking marker, as in "feat!: ..." (#1073). The title is what counts because this
+    repository squash-merges under it, and release-please reads that commit. The check is
+    .github/workflows/api-compat-title.yml, which runs .github/scripts/check-breaking-title.sh; the
+    steps for recording a break are in CONTRIBUTING.md.
+
     ApiCompatSuppressionFile is an ITEM. Set as a property it is silently ignored, which is why it
     is added below rather than assigned.
 

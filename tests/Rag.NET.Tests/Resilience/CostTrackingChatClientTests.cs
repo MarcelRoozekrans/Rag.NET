@@ -207,6 +207,34 @@ public class CostTrackingChatClientTests
     }
 
     [Fact]
+    public async Task GetStreamingResponseAsync_UsageReportedMoreThanOnce_RecordsTheSum()
+    {
+        var ledger = new FakeCostLedger();
+        var inner = Substitute.For<IChatClient>();
+        inner.GetStreamingResponseAsync(Arg.Any<IList<ChatMessage>>(), Arg.Any<ChatOptions?>(), Arg.Any<CancellationToken>())
+            .Returns(YieldUpdates(
+                new ChatResponseUpdate { Contents = [new UsageContent(new UsageDetails { InputTokenCount = 100 })] },
+                new ChatResponseUpdate { Contents = [new TextContent("Hello")] },
+                new ChatResponseUpdate
+                {
+                    Contents =
+                    [
+                        new UsageContent(new UsageDetails { InputTokenCount = 7, OutputTokenCount = 2 }),
+                        new UsageContent(new UsageDetails { OutputTokenCount = 30 }),
+                    ],
+                }));
+        var sut = new CostTrackingChatClient(inner, ledger, DailyOptions(10m));
+
+        await foreach (var _ in sut.GetStreamingResponseAsync(Messages("hi"), cancellationToken: TestContext.Current.CancellationToken))
+        {
+        }
+
+        var entry = Assert.Single(ledger.Recorded);
+        Assert.Equal(107, entry.InputTokens);
+        Assert.Equal(32, entry.OutputTokens);
+    }
+
+    [Fact]
     public async Task GetStreamingResponseAsync_NoUsageEmitted_EstimatesFromAccumulatedText()
     {
         const string Prompt = "what is up";

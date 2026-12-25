@@ -102,6 +102,34 @@
       "matchPackageNames": ["Npgsql"],
       "matchCurrentVersion": "(,11.0.0)",
       "allowedVersions": "(,11.0.0)"
+    },
+    {
+      "description": "ModelContextProtocol.AspNetCore pins the exact ModelContextProtocol version, so the two must move together. Bumping one alone cannot restore: PR #1318 failed with NU1107.",
+      "matchPackageNames": ["ModelContextProtocol", "ModelContextProtocol.AspNetCore"],
+      "groupName": "modelcontextprotocol"
+    },
+    {
+      "description": "ModelContextProtocol is pinned once per target framework in Directory.Packages.props, like Npgsql above. From 2.5.0 its net10.0 assets depend on the 11.0 runtime packages, so net10.0 stays on 2.4.x and net11.0 takes the current line. This rule keeps the net10.0 entries, recognisable by a current version below 2.5.0, below 2.5.0. The net11.0 entries are unaffected. Lift it when net10.0 leaves TargetFrameworks.",
+      "matchPackageNames": ["ModelContextProtocol", "ModelContextProtocol.AspNetCore"],
+      "matchCurrentVersion": "(,2.5.0)",
+      "allowedVersions": "(,2.5.0)"
+    },
+    {
+      "description": "Whisper.net binds to the native library in Whisper.net.Runtime, so the two must move together.",
+      "matchPackageNames": ["Whisper.net", "Whisper.net.Runtime"],
+      "groupName": "whisper.net"
+    },
+    {
+      "description": "Whisper.net is pinned once per target framework in Directory.Packages.props, like Npgsql above. From 1.9.6 its net10.0 assets depend on Microsoft.Extensions.AI.Abstractions 11.1.0, so net10.0 stays on 1.9.1 and net11.0 takes the current line. This rule keeps the net10.0 entries, recognisable by a current version below 1.9.6, below 1.9.6. The net11.0 entries are unaffected. Lift it when net10.0 leaves TargetFrameworks.",
+      "matchPackageNames": ["Whisper.net", "Whisper.net.Runtime"],
+      "matchCurrentVersion": "(,1.9.6)",
+      "allowedVersions": "(,1.9.6)"
+    },
+    {
+      "description": "MsgReader is pinned once per target framework in Directory.Packages.props, like Npgsql above. From 6.2.2 its net10.0 assets depend on System.Security.Cryptography.Pkcs 11.0.1, so net10.0 stays on 6.2.1 and net11.0 takes the current line. This rule keeps the net10.0 entry, recognisable by a current version below 6.2.2, below 6.2.2. The net11.0 entry is unaffected. Lift it when net10.0 leaves TargetFrameworks.",
+      "matchPackageNames": ["MsgReader"],
+      "matchCurrentVersion": "(,6.2.2)",
+      "allowedVersions": "(,6.2.2)"
     }
   ]
 }
