@@ -6,5 +6,5 @@ namespace Rag.NET.DataProviders.Linear;
 public sealed class LinearUser
 {
     [JsonPropertyName("name")]
-    public string Name { get; init; } = string.Empty;
+    public string Name { get; init => field = value ?? string.Empty; } = string.Empty;
 }

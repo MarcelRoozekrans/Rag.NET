@@ -140,6 +140,13 @@ public sealed class LinearDataProvider : FileContentProviderBase
             for (int i = 0; i < nodes.Count; i++)
             {
                 var issue = nodes[i];
+                if (issue.Comments is { HasNodes: false })
+                {
+                    yield return Result<FileHandle, RagError>.Failure(new RagError.HttpFailed(
+                        HttpStatusCode.OK, $"Linear GraphQL response has no 'nodes' for the comments of {issue.Identifier}."));
+                    yield break;
+                }
+
                 if (_maxUpdated is null || issue.UpdatedAt > _maxUpdated)
                     _maxUpdated = issue.UpdatedAt;
 
@@ -226,7 +233,16 @@ public sealed class LinearDataProvider : FileContentProviderBase
                 HttpStatusCode.OK, "Linear GraphQL response contained neither data nor errors."));
         }
 
-        return Result<LinearIssueConnection, RagError>.Success(response.Data.Issues);
+        // An empty connection stands in for a missing one, so this covers a missing 'issues' too.
+        // Read as the last page, it would publish a delta token that skips the unseen issues.
+        var issues = response.Data.Issues;
+        if (!issues.HasNodes || !issues.HasPageInfo)
+        {
+            return Result<LinearIssueConnection, RagError>.Failure(new RagError.HttpFailed(
+                HttpStatusCode.OK, "Linear GraphQL response has no 'nodes' or no 'pageInfo' for its issues."));
+        }
+
+        return Result<LinearIssueConnection, RagError>.Success(issues);
     }
 
     private FileHandle ToHandle(LinearIssue issue)

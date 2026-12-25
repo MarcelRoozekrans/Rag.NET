@@ -6,5 +6,5 @@ namespace Rag.NET.DataProviders.Linear;
 public sealed class LinearTeam
 {
     [JsonPropertyName("key")]
-    public string Key { get; init; } = string.Empty;
+    public string Key { get; init => field = value ?? string.Empty; } = string.Empty;
 }

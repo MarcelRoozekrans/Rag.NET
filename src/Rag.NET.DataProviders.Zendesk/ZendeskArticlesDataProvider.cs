@@ -57,6 +57,12 @@ public sealed partial class ZendeskArticlesDataProvider : FileContentProviderBas
             }
 
             var result = articlesResult.Value;
+            if (!result.HasArticles)
+            {
+                yield return Result<FileHandle, RagError>.Failure(new RagError.HttpFailed(
+                    System.Net.HttpStatusCode.NoContent, "The Zendesk articles response has no 'articles' list."));
+                yield break;
+            }
 
             for (int i = 0; i < result.Articles.Count; i++)
             {

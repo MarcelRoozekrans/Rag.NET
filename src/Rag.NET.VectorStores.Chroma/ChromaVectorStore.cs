@@ -72,7 +72,7 @@ public sealed class ChromaVectorStore
             throw new ArgumentException("ChromaOptions.Endpoint must be set.", nameof(options));
         _options = options;
         _ownedHttpClient = CreateHttpClient(options);
-        _api = new ChromaApiClient(_ownedHttpClient, new ZeroAlloc.Rest.SystemTextJson.SystemTextJsonSerializer());
+        _api = new ChromaApiClient(_ownedHttpClient, new ZeroAlloc.Rest.SystemTextJson.SystemTextJsonSerializer(ChromaJsonContext.Default.Options));
     }
 
     /// <summary>Test seam: inject a fake <see cref="IChromaApi"/>.</summary>

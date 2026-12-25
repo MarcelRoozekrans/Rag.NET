@@ -13,4 +13,8 @@
     <PackageReference Include="NSubstitute" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- Linked: there is no shared unit-test library. Drives the real generated client (#1298). -->
+    <Compile Include="..\Shared\RestStubHandler.cs" Link="RestStubHandler.cs" />
+  </ItemGroup>
 </Project>

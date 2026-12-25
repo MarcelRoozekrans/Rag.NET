@@ -7,10 +7,10 @@ public sealed class LinearIssue
 {
     /// <summary>Human-readable identifier, e.g. <c>ENG-123</c>.</summary>
     [JsonPropertyName("identifier")]
-    public string Identifier { get; init; } = string.Empty;
+    public string Identifier { get; init => field = value ?? string.Empty; } = string.Empty;
 
     [JsonPropertyName("title")]
-    public string Title { get; init; } = string.Empty;
+    public string Title { get; init => field = value ?? string.Empty; } = string.Empty;
 
     /// <summary>Issue description in Markdown; <c>null</c> when empty.</summary>
     [JsonPropertyName("description")]
@@ -20,7 +20,7 @@ public sealed class LinearIssue
     public DateTimeOffset UpdatedAt { get; init; }
 
     [JsonPropertyName("url")]
-    public string Url { get; init; } = string.Empty;
+    public string Url { get; init => field = value ?? string.Empty; } = string.Empty;
 
     [JsonPropertyName("state")]
     public LinearWorkflowState? State { get; init; }

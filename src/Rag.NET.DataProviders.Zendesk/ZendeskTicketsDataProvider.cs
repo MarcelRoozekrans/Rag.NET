@@ -55,6 +55,12 @@ public sealed class ZendeskTicketsDataProvider : FileContentProviderBase
             }
 
             var result = ticketsResult.Value;
+            if (!result.HasTickets)
+            {
+                yield return Result<FileHandle, RagError>.Failure(new RagError.HttpFailed(
+                    System.Net.HttpStatusCode.NoContent, "The Zendesk tickets response has no 'tickets' list."));
+                yield break;
+            }
 
             for (int i = 0; i < result.Tickets.Count; i++)
             {
@@ -67,6 +73,13 @@ public sealed class ZendeskTicketsDataProvider : FileContentProviderBase
                 {
                     yield return Result<FileHandle, RagError>.Failure(
                         new RagError.HttpFailed(commentsResult.Error.StatusCode, commentsResult.Error.Message));
+                    yield break;
+                }
+
+                if (!commentsResult.Value.HasComments)
+                {
+                    yield return Result<FileHandle, RagError>.Failure(new RagError.HttpFailed(
+                        System.Net.HttpStatusCode.NoContent, $"The Zendesk comments response for ticket {result.Tickets[i].Id} has no 'comments' list."));
                     yield break;
                 }
 

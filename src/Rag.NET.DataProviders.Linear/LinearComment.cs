@@ -6,7 +6,7 @@ namespace Rag.NET.DataProviders.Linear;
 public sealed class LinearComment
 {
     [JsonPropertyName("body")]
-    public string Body { get; init; } = string.Empty;
+    public string Body { get; init => field = value ?? string.Empty; } = string.Empty;
 
     [JsonPropertyName("createdAt")]
     public DateTimeOffset CreatedAt { get; init; }

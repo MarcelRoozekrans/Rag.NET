@@ -56,11 +56,9 @@ public static class AsanaDataProviderExtensions
         // ITokenProvider into it when the HttpClient pipeline is constructed.
         services.AddTransient<AsanaTokenHandler>(_ => new AsanaTokenHandler(tokenProvider));
 
-        services.AddIAsanaApi(options =>
-            {
-                options.BaseAddress = new Uri(string.IsNullOrEmpty(baseUrl) ? "https://app.asana.com" : baseUrl);
-                options.UseSerializer<ZeroAlloc.Rest.SystemTextJson.SystemTextJsonSerializer>();
-            })
+        services.AddHttpClient<IAsanaApi, AsanaApiClient>(static http =>
+                new AsanaApiClient(http, new ZeroAlloc.Rest.SystemTextJson.SystemTextJsonSerializer(AsanaJsonContext.Default.Options)))
+            .ConfigureHttpClient(client => client.BaseAddress = new Uri(string.IsNullOrEmpty(baseUrl) ? "https://app.asana.com" : baseUrl))
             .ConfigureHttpClient(client =>
             {
                 // ZeroAlloc.Rest 0.2.0 [Header] only supports method/parameter targets, not interface level.

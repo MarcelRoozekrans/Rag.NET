@@ -47,11 +47,9 @@ public static class ZendeskDataProviderExtensions
         if (!services.Any(d => d.ServiceType == typeof(ZendeskApiMarker)))
         {
             services.AddSingleton<ZendeskApiMarker>();
-            services.AddIZendeskApi(options =>
-                {
-                    options.BaseAddress = new Uri(resolvedBaseUrl);
-                    options.UseSerializer<ZeroAlloc.Rest.SystemTextJson.SystemTextJsonSerializer>();
-                })
+            services.AddHttpClient<IZendeskApi, ZendeskApiClient>(static http =>
+                    new ZendeskApiClient(http, new ZeroAlloc.Rest.SystemTextJson.SystemTextJsonSerializer(ZendeskJsonContext.Default.Options)))
+                .ConfigureHttpClient(client => client.BaseAddress = new Uri(resolvedBaseUrl))
                 .ConfigureHttpClient(client =>
                 {
                     client.DefaultRequestHeaders.Authorization =
@@ -103,11 +101,9 @@ public static class ZendeskDataProviderExtensions
         if (!services.Any(d => d.ServiceType == typeof(ZendeskApiMarker)))
         {
             services.AddSingleton<ZendeskApiMarker>();
-            services.AddIZendeskApi(options =>
-                {
-                    options.BaseAddress = new Uri(resolvedBaseUrl);
-                    options.UseSerializer<ZeroAlloc.Rest.SystemTextJson.SystemTextJsonSerializer>();
-                })
+            services.AddHttpClient<IZendeskApi, ZendeskApiClient>(static http =>
+                    new ZendeskApiClient(http, new ZeroAlloc.Rest.SystemTextJson.SystemTextJsonSerializer(ZendeskJsonContext.Default.Options)))
+                .ConfigureHttpClient(client => client.BaseAddress = new Uri(resolvedBaseUrl))
                 .ConfigureHttpClient(client =>
                 {
                     client.DefaultRequestHeaders.Authorization =

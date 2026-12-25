@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <IsAotCompatible>true</IsAotCompatible>
     <RootNamespace>Rag.NET.DataProviders.Zendesk</RootNamespace>
     <PackageId>Rag.NET.DataProviders.Zendesk</PackageId>
     <Description>Zendesk data provider for Rag.NET</Description>

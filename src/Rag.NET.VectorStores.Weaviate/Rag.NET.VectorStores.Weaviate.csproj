@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
+    <IsAotCompatible>true</IsAotCompatible>
     <RootNamespace>Rag.NET.VectorStores.Weaviate</RootNamespace>
     <PackageId>Rag.NET.VectorStores.Weaviate</PackageId>
     <Description>Weaviate vector store for Rag.NET</Description>

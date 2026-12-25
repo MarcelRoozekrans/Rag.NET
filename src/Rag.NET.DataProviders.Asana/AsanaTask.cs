@@ -5,10 +5,10 @@ namespace Rag.NET.DataProviders.Asana;
 public sealed class AsanaTask
 {
     [JsonPropertyName("gid")]
-    public string Gid { get; init; } = string.Empty;
+    public string Gid { get; init => field = value ?? string.Empty; } = string.Empty;
 
     [JsonPropertyName("name")]
-    public string Name { get; init; } = string.Empty;
+    public string Name { get; init => field = value ?? string.Empty; } = string.Empty;
 
     [JsonPropertyName("notes")]
     public string? Notes { get; init; }
