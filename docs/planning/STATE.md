@@ -1,4 +1,21 @@
-**Last updated:** 2026-12-12. **Next:** a new item. **3.10.1 released**: release PR #1267 merged
+**Last updated:** 2026-12-25. **Next:** #1298, on branch `build/rest-source-generated-json`. Its
+first step is to check the breaking changes of ZeroAlloc.Rest 2.0, 3.0 and 4.0 against the eleven
+connectors, before any code changes. After that #1072, telemetry names; settle it together with
+gergroen's PR #1346, which publishes the current names as constants.
+
+**Merged on 2026-12-25:** #1339, `f56ca2ac`: ModelContextProtocol 2.5, MsgReader 6.2.2 and Whisper.net
+1.9.6 on net11.0 only, because their net10.0 assets depend on 11.x runtime packages. #1340,
+`805d396e`: tokenizers 1.0 in the Python benchmark, with the embedder ported. #1341, `1509554d`:
+`CostTrackingChatClient` adds up every usage report of a stream, closes #1255. #1343, `85bea6af`:
+`api-compat-title` names the breaking-title check and the `Main` ruleset now requires it, closes #1073.
+
+**Open:** #1342 removes the RAGNET0001 filter guard and embeds generated sources in the PDBs, for
+#1038 and #1069. It waits for CodeRabbit. Release PR #1347, 3.11.2, lists #1339 and #1341 and waits
+for the operator. gergroen's #1344, #1345 and #1346 add public API and need the operator's request
+before a merge. The operator decided on 2026-12-25 that CodeRabbit must approve before a merge, so the
+admin bypass of the review rule is off. CodeRabbit gives one review an hour here.
+
+**State on 2026-12-12**, before the entries above: **3.10.1 released**: release PR #1267 merged
 on 2026-12-12. Release PR #1274, 3.10.2, lists #1273 under Bug Fixes and waits for the operator.
 Open:
 #1207, remove the simulator's store-certificate override once dotnet/aspnetcore#70027 ships,
