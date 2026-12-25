@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Rag.NET.Telemetry;
 
 namespace Rag.NET.Diagnostics.Internal;
 
@@ -56,15 +57,7 @@ namespace Rag.NET.Diagnostics.Internal;
 internal sealed partial class StageActivityListener : IDisposable
 {
     /// <summary>The name of the <see cref="ActivitySource"/> the pipeline's stage spans come from.</summary>
-    /// <remarks>
-    /// Hard-coded rather than referenced. The real declaration is
-    /// <c>RagTelemetry.SourceName</c> in <c>src/Rag.NET/Telemetry/RagTelemetry.cs</c>, and it is
-    /// <see langword="internal"/> — deliberately, because the OTel surface is a public commitment that
-    /// belongs to its own phase, and widening a telemetry constant so one listener can read it starts
-    /// making that commitment early and by accident. Subscribing by name is what every other consumer
-    /// of an <see cref="ActivitySource"/> does; it is the source's public identity either way.
-    /// </remarks>
-    private const string SourceName = "Rag.NET";
+    private const string SourceName = RagNetTelemetryNames.ActivitySource;
 
     /// <summary>
     /// The prefix every pipeline stage span shares, and the filter that keeps anything else out.

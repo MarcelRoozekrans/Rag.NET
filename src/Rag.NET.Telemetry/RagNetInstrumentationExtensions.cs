@@ -32,15 +32,15 @@ public static class RagNetInstrumentationExtensions
     /// <summary>
     /// The name shared by core's <see cref="System.Diagnostics.ActivitySource"/> and its
     /// <see cref="System.Diagnostics.Metrics.Meter"/> — <c>src/Shared/RagTelemetrySource.cs</c>'s
-    /// <c>RagTelemetrySource.Name</c>, restated here as this package's own constant because that
-    /// type is internal to the assemblies that link it and this package links none of them (see
-    /// the csproj comment).
+    /// <c>RagTelemetrySource.Name</c>, published as <c>RagNetTelemetryNames</c> in
+    /// <c>Rag.NET.Abstractions</c>. Restated here as this package's own constant because it
+    /// references no other Rag.NET package (see the csproj comment); a test keeps them equal.
     /// </summary>
     internal const string SourceName = "Rag.NET";
 
     /// <summary>
-    /// The shadow-capture pipeline's own meter name — <c>ShadowTelemetry.MeterName</c>, internal
-    /// to <c>Rag.NET.Evaluation</c> and documented nowhere else. This is the meter a consumer
+    /// The shadow-capture pipeline's own meter name, published as
+    /// <c>RagNetTelemetryNames.EvaluationMeter</c>. This is the meter a consumer
     /// following only <c>docs/reference/opentelemetry.md</c>'s quick-setup snippet misses.
     /// </summary>
     internal const string EvaluationMeterName = "Rag.NET.Evaluation";

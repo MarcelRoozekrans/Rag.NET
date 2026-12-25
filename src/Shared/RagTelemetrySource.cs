@@ -49,6 +49,11 @@ internal static class RagTelemetrySource
     /// satellite alike — see <c>docs/reference/opentelemetry.md</c> for the span-naming
     /// convention satellites follow so their spans compose with core's.
     /// </summary>
+    /// <remarks>
+    /// Published as <c>RagNetTelemetryNames.ActivitySource</c>, and restated here because
+    /// <c>Rag.NET.Graph</c> links this file without referencing <c>Rag.NET.Abstractions</c>.
+    /// <c>RagNetTelemetryNamesTests</c> keeps the two equal.
+    /// </remarks>
     internal const string Name = "Rag.NET";
 
     /// <summary>

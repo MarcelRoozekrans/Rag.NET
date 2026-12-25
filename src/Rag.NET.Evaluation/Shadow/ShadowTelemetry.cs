@@ -1,4 +1,5 @@
 using System.Diagnostics.Metrics;
+using Rag.NET.Telemetry;
 
 namespace Rag.NET.Evaluation.Shadow;
 
@@ -28,7 +29,7 @@ namespace Rag.NET.Evaluation.Shadow;
 /// </remarks>
 internal static class ShadowTelemetry
 {
-    internal const string MeterName = "Rag.NET.Evaluation";
+    internal const string MeterName = RagNetTelemetryNames.EvaluationMeter;
 
     internal static readonly Meter Meter = new(MeterName, "1.0.0");
 

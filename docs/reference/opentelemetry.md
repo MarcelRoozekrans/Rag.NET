@@ -26,16 +26,18 @@ builder.Services.AddRagNetInstrumentation()
 
 ### The trap this closes: two meters, not one
 
-Hand-wiring the SDK yourself is possible without taking a dependency on `Rag.NET.Telemetry` — `AddSource("Rag.NET")` / `AddMeter("Rag.NET")` on your own `AddOpenTelemetry()` call reaches core and every satellite's spans and the `"Rag.NET"` meter. But it **silently misses every counter `Rag.NET.Evaluation`'s shadow-capture pipeline publishes** under a second, easy-to-miss meter name, `"Rag.NET.Evaluation"` (see [Two meters](#two-meters-ragnet-and-ragnetevaluation) below). `AddRagNetInstrumentation()` registers both names so this cannot happen by omission; hand-wiring both names yourself works identically if you would rather avoid the package dependency:
+Hand-wiring the SDK yourself is possible without taking a dependency on `Rag.NET.Telemetry` — `AddSource("Rag.NET")` / `AddMeter("Rag.NET")` on your own `AddOpenTelemetry()` call reaches core and every satellite's spans and the `"Rag.NET"` meter. But it **silently misses every counter `Rag.NET.Evaluation`'s shadow-capture pipeline publishes** under a second, easy-to-miss meter name, `"Rag.NET.Evaluation"` (see [Two meters](#two-meters-ragnet-and-ragnetevaluation) below). `AddRagNetInstrumentation()` registers both names so this cannot happen by omission; hand-wiring both names yourself works identically if you would rather avoid the package dependency. The names are constants on `RagNetTelemetryNames`, in `Rag.NET.Abstractions`, which the `Rag.NET` package already includes:
 
 ```csharp
+using Rag.NET.Telemetry;
+
 builder.Services.AddOpenTelemetry()
     .WithTracing(t => t
-        .AddSource("Rag.NET")
+        .AddSource(RagNetTelemetryNames.ActivitySource)
         .AddOtlpExporter())
     .WithMetrics(m => m
-        .AddMeter("Rag.NET")
-        .AddMeter("Rag.NET.Evaluation")
+        .AddMeter(RagNetTelemetryNames.Meter)
+        .AddMeter(RagNetTelemetryNames.EvaluationMeter)
         .AddOtlpExporter());
 ```
 
@@ -323,10 +325,12 @@ any of them:
 ## Example: Prometheus + Grafana
 
 ```csharp
+using Rag.NET.Telemetry;
+
 builder.Services.AddOpenTelemetry()
     .WithMetrics(m => m
-        .AddMeter("Rag.NET")
-        .AddMeter("Rag.NET.Evaluation")
+        .AddMeter(RagNetTelemetryNames.Meter)
+        .AddMeter(RagNetTelemetryNames.EvaluationMeter)
         .AddPrometheusExporter());
 
 app.MapPrometheusScrapingEndpoint();
@@ -350,13 +354,15 @@ rate(ragnet_ingest_errors_total[5m])
 ## Example: Console exporter (local development)
 
 ```csharp
+using Rag.NET.Telemetry;
+
 builder.Services.AddOpenTelemetry()
     .WithTracing(t => t
-        .AddSource("Rag.NET")
+        .AddSource(RagNetTelemetryNames.ActivitySource)
         .AddConsoleExporter())
     .WithMetrics(m => m
-        .AddMeter("Rag.NET")
-        .AddMeter("Rag.NET.Evaluation")
+        .AddMeter(RagNetTelemetryNames.Meter)
+        .AddMeter(RagNetTelemetryNames.EvaluationMeter)
         .AddConsoleExporter());
 ```
 
