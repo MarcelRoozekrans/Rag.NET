@@ -3,6 +3,7 @@ using System.Text;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Http.Resilience;
 using Rag.NET.DataProviders;
+using Rag.NET.Rest;
 
 namespace Rag.NET.DataProviders.Zendesk;
 
@@ -50,8 +51,9 @@ public static class ZendeskDataProviderExtensions
             services.AddIZendeskApi(options =>
                 {
                     options.BaseAddress = new Uri(resolvedBaseUrl);
-                    options.UseSerializer<ZeroAlloc.Rest.SystemTextJson.SystemTextJsonSerializer>();
+                    options.UseSerializer(new ZeroAlloc.Rest.SystemTextJson.SystemTextJsonSerializer(ZendeskJsonContext.Default));
                 })
+                .AddHttpMessageHandler(static () => new RestTransportFaultHandler())
                 .ConfigureHttpClient(client =>
                 {
                     client.DefaultRequestHeaders.Authorization =
@@ -106,8 +108,9 @@ public static class ZendeskDataProviderExtensions
             services.AddIZendeskApi(options =>
                 {
                     options.BaseAddress = new Uri(resolvedBaseUrl);
-                    options.UseSerializer<ZeroAlloc.Rest.SystemTextJson.SystemTextJsonSerializer>();
+                    options.UseSerializer(new ZeroAlloc.Rest.SystemTextJson.SystemTextJsonSerializer(ZendeskJsonContext.Default));
                 })
+                .AddHttpMessageHandler(static () => new RestTransportFaultHandler())
                 .ConfigureHttpClient(client =>
                 {
                     client.DefaultRequestHeaders.Authorization =

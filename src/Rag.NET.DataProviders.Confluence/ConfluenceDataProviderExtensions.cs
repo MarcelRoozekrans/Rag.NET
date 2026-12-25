@@ -3,6 +3,7 @@ using System.Text;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Http.Resilience;
 using Rag.NET.DataProviders;
+using Rag.NET.Rest;
 
 namespace Rag.NET.DataProviders.Confluence;
 
@@ -44,8 +45,9 @@ public static class ConfluenceDataProviderExtensions
         services.AddIConfluenceApi(options =>
             {
                 options.BaseAddress = new Uri(opts.BaseUrl);
-                options.UseSerializer<ZeroAlloc.Rest.SystemTextJson.SystemTextJsonSerializer>();
+                options.UseSerializer(new ZeroAlloc.Rest.SystemTextJson.SystemTextJsonSerializer(ConfluenceJsonContext.Default));
             })
+            .AddHttpMessageHandler(static () => new RestTransportFaultHandler())
             .ConfigureHttpClient(client =>
             {
                 client.DefaultRequestHeaders.Authorization =

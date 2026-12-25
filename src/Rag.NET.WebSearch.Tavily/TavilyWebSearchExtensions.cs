@@ -26,7 +26,7 @@ public static class TavilyWebSearchExtensions
         services.AddITavilyApi(options =>
             {
                 options.BaseAddress = new Uri(resolvedBaseUrl);
-                options.UseSerializer<ZeroAlloc.Rest.SystemTextJson.SystemTextJsonSerializer>();
+                options.UseSerializer(new ZeroAlloc.Rest.SystemTextJson.SystemTextJsonSerializer(TavilyJsonContext.Default));
             })
             // The credential goes here and nowhere else. Until #625 it was sent as an "api_key"
             // body field, which Tavily deprecated: their documented method and their own Python

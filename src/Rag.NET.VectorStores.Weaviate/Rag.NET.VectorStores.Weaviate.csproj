@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
+    <IsAotCompatible>true</IsAotCompatible>
     <RootNamespace>Rag.NET.VectorStores.Weaviate</RootNamespace>
     <PackageId>Rag.NET.VectorStores.Weaviate</PackageId>
     <Description>Weaviate vector store for Rag.NET</Description>
@@ -29,4 +30,8 @@
     </AssemblyAttribute>
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- Linked, not published: see src/Shared/RestErrorMapping.cs. -->
+    <Compile Include="..\Shared\RestErrorMapping.cs" Link="Rest\RestErrorMapping.cs" />
+  </ItemGroup>
 </Project>

@@ -13,7 +13,7 @@ namespace Rag.NET.DataProviders.Jira.Tests;
 
 public sealed class JiraDataProviderTests
 {
-    private static readonly IRestSerializer JsonSerializer = new SystemTextJsonSerializer();
+    private static readonly IRestSerializer JsonSerializer = new SystemTextJsonSerializer(JiraJsonContext.Default);
 
     private static JiraDataProvider MakeProvider(
         string responseJson,

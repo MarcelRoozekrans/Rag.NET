@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using Rag.NET.DataProviders;
+using Rag.NET.Rest;
 
 namespace Rag.NET.DataProviders.Asana;
 
@@ -59,8 +60,9 @@ public static class AsanaDataProviderExtensions
         services.AddIAsanaApi(options =>
             {
                 options.BaseAddress = new Uri(string.IsNullOrEmpty(baseUrl) ? "https://app.asana.com" : baseUrl);
-                options.UseSerializer<ZeroAlloc.Rest.SystemTextJson.SystemTextJsonSerializer>();
+                options.UseSerializer(new ZeroAlloc.Rest.SystemTextJson.SystemTextJsonSerializer(AsanaJsonContext.Default));
             })
+            .AddHttpMessageHandler(static () => new RestTransportFaultHandler())
             .ConfigureHttpClient(client =>
             {
                 // ZeroAlloc.Rest 0.2.0 [Header] only supports method/parameter targets, not interface level.

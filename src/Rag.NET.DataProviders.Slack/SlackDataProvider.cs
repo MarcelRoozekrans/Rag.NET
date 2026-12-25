@@ -3,6 +3,8 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using Rag.NET.DataProviders;
 using Rag.NET.Models;
+using Rag.NET.Rest;
+using ZeroAlloc.Rest;
 using ZeroAlloc.Results;
 
 namespace Rag.NET.DataProviders.Slack;
@@ -189,7 +191,7 @@ public sealed class SlackDataProvider : FileContentProviderBase
             var result = await _api.ListChannelsAsync(cursor: cursor, cancellationToken: ct)
                 .ConfigureAwait(false);
             if (result.IsFailure)
-                return (null, new RagError.HttpFailed(result.Error.StatusCode, result.Error.Message ?? string.Empty));
+                return (null, RestErrorMapping.ToRagError(result.Error));
             var data = result.Value;
             if (!data.Ok)
                 throw new InvalidOperationException(
@@ -216,7 +218,7 @@ public sealed class SlackDataProvider : FileContentProviderBase
                 channelId, _options.MessageLimit, oldest, cursor, ct)
                 .ConfigureAwait(false);
             if (result.IsFailure)
-                return (null, new RagError.HttpFailed(result.Error.StatusCode, result.Error.Message ?? string.Empty));
+                return (null, RestErrorMapping.ToRagError(result.Error));
             var data = result.Value;
             if (!data.Ok)
                 throw new InvalidOperationException(
@@ -250,9 +252,9 @@ public sealed class SlackDataProvider : FileContentProviderBase
                     (long)(double.Parse(msg.Ts, CultureInfo.InvariantCulture) * 1000))
                 .ToString("HH:mm", CultureInfo.InvariantCulture);
 
-            var userName = msg.User is not null
-                ? await GetUserNameAsync(msg.User, ct).ConfigureAwait(false)
-                : "unknown";
+            var (userName, userError) = await GetUserNameAsync(msg.User, ct).ConfigureAwait(false);
+            if (userError is not null)
+                return (null, userError);
 
             sb.AppendLine($"**{userName}** ({time}): {msg.Text}");
 
@@ -261,7 +263,7 @@ public sealed class SlackDataProvider : FileContentProviderBase
                 var repliesResult = await _api.GetRepliesAsync(channelId, msg.ThreadTs, ct)
                     .ConfigureAwait(false);
                 if (repliesResult.IsFailure)
-                    return (null, new RagError.HttpFailed(repliesResult.Error.StatusCode, repliesResult.Error.Message ?? string.Empty));
+                    return (null, RestErrorMapping.ToRagError(repliesResult.Error));
 
                 var replies = repliesResult.Value;
                 if (!replies.Ok)
@@ -276,9 +278,10 @@ public sealed class SlackDataProvider : FileContentProviderBase
                         .FromUnixTimeMilliseconds(
                             (long)(double.Parse(reply.Ts, CultureInfo.InvariantCulture) * 1000))
                         .ToString("HH:mm", CultureInfo.InvariantCulture);
-                    var replyUserName = reply.User is not null
-                        ? await GetUserNameAsync(reply.User, ct).ConfigureAwait(false)
-                        : "unknown";
+                    var (replyUserName, replyUserError) = await GetUserNameAsync(reply.User, ct)
+                        .ConfigureAwait(false);
+                    if (replyUserError is not null)
+                        return (null, replyUserError);
                     sb.AppendLine($"> **{replyUserName}** ({replyTime}): {reply.Text}");
                 }
             }
@@ -287,20 +290,26 @@ public sealed class SlackDataProvider : FileContentProviderBase
         return (sb.ToString().TrimEnd(), null);
     }
 
-    private async Task<string> GetUserNameAsync(string userId, CancellationToken ct)
+    private async Task<(string Name, RagError? Error)> GetUserNameAsync(string? userId, CancellationToken ct)
     {
-        if (_userCache.TryGetValue(userId, out var name)) return name;
+        if (userId is null) return ("unknown", null);
+        if (_userCache.TryGetValue(userId, out var name)) return (name, null);
         var result = await _api.GetUserAsync(userId, ct).ConfigureAwait(false);
-        // HTTP failures and ok: false for user lookups are treated as a soft-fail;
-        // fall back to userId rather than throwing — an unresolvable display name
-        // should not abort document processing.
         if (result.IsFailure)
         {
+            // Only an answer from Slack says the name cannot be resolved. Without one, falling back
+            // would index the raw id for the rest of the run because of one dropped connection.
+            if (result.Error.Kind != HttpErrorKind.Status)
+                return (userId, RestErrorMapping.ToRagError(result.Error));
+
+            // HTTP failures and ok: false for user lookups are treated as a soft-fail;
+            // fall back to userId rather than throwing — an unresolvable display name
+            // should not abort document processing.
             _userCache[userId] = userId;
-            return userId;
+            return (userId, null);
         }
         name = result.Value.User?.RealName ?? userId;
         _userCache[userId] = name;
-        return name;
+        return (name, null);
     }
 }

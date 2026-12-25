@@ -1,6 +1,7 @@
 using System.Net.Http.Headers;
 using Microsoft.Extensions.DependencyInjection;
 using Rag.NET.DataProviders;
+using Rag.NET.Rest;
 
 namespace Rag.NET.DataProviders.Slack;
 
@@ -29,8 +30,9 @@ public static class SlackDataProviderExtensions
         services.AddISlackApi(options =>
             {
                 options.BaseAddress = new Uri(string.IsNullOrEmpty(baseUrl) ? "https://slack.com" : baseUrl);
-                options.UseSerializer<ZeroAlloc.Rest.SystemTextJson.SystemTextJsonSerializer>();
+                options.UseSerializer(new ZeroAlloc.Rest.SystemTextJson.SystemTextJsonSerializer(SlackJsonContext.Default));
             })
+            .AddHttpMessageHandler(static () => new RestTransportFaultHandler())
             .ConfigureHttpClient(client =>
             {
                 client.DefaultRequestHeaders.Authorization =

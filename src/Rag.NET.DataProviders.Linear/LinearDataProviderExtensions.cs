@@ -2,6 +2,7 @@ using System.Net.Http.Headers;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Rag.NET.DataProviders;
+using Rag.NET.Rest;
 
 namespace Rag.NET.DataProviders.Linear;
 
@@ -48,8 +49,9 @@ public static class LinearDataProviderExtensions
         services.AddILinearApi(options =>
             {
                 options.BaseAddress = new Uri(string.IsNullOrEmpty(baseUrl) ? "https://api.linear.app" : baseUrl);
-                options.UseSerializer<ZeroAlloc.Rest.SystemTextJson.SystemTextJsonSerializer>();
+                options.UseSerializer(new ZeroAlloc.Rest.SystemTextJson.SystemTextJsonSerializer(LinearJsonContext.Default));
             })
+            .AddHttpMessageHandler(static () => new RestTransportFaultHandler())
             .ConfigureHttpClient(client =>
             {
                 // Linear personal API keys are sent BARE — "Authorization: <API_KEY>" with no

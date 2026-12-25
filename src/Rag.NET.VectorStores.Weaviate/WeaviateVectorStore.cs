@@ -8,6 +8,7 @@ using Polly;
 using Rag.NET.Abstractions;
 using Rag.NET.Models;
 using Rag.NET.Models.Options;
+using Rag.NET.Rest;
 using Rag.NET.Telemetry;
 using Rag.NET.VectorStores;
 using ZeroAlloc.Rest;
@@ -54,7 +55,7 @@ public sealed class WeaviateVectorStore
             throw new ArgumentException("WeaviateOptions.Endpoint must be set.", nameof(options));
         _options = options;
         _ownedHttpClient = CreateHttpClient(options);
-        _api = new WeaviateApiClient(_ownedHttpClient, new ZeroAlloc.Rest.SystemTextJson.SystemTextJsonSerializer());
+        _api = new WeaviateApiClient(_ownedHttpClient, new ZeroAlloc.Rest.SystemTextJson.SystemTextJsonSerializer(WeaviateJsonContext.Default));
     }
 
     /// <summary>Test seam: inject a fake <see cref="IWeaviateApi"/>.</summary>
@@ -331,6 +332,7 @@ public sealed class WeaviateVectorStore
             return true;
         if (result.Error.StatusCode == System.Net.HttpStatusCode.NotFound)
             return false;
+        RestErrorMapping.ThrowOriginal(result.Error);
         throw new InvalidOperationException(
             $"Weaviate class probe for '{name}' failed with {FormatHttpError(result.Error)}.");
     }
@@ -458,6 +460,7 @@ public sealed class WeaviateVectorStore
             // The realistic non-2xx here is a fresh backend: a Weaviate instance whose
             // schema contains no classes at all rejects EVERY GraphQL request with HTTP 422
             // ("no graphql provider present") — searching before initializing/ingesting.
+            RestErrorMapping.ThrowOriginal(result.Error);
             throw new InvalidOperationException(
                 $"Weaviate GraphQL query against class '{_options.ClassName}' failed with " +
                 $"{FormatHttpError(result.Error)}. A Weaviate instance with no classes rejects " +
@@ -842,6 +845,7 @@ public sealed class WeaviateVectorStore
     {
         if (result.IsFailure)
         {
+            RestErrorMapping.ThrowOriginal(result.Error);
             throw new InvalidOperationException(
                 $"Weaviate {operation} failed with {FormatHttpError(result.Error)}.");
         }
@@ -850,8 +854,8 @@ public sealed class WeaviateVectorStore
     }
 
     /// <summary>
-    /// ZeroAlloc.Rest's failure path discards the response body, so <c>Error.Message</c> is
-    /// frequently empty — omit the tail instead of ending the message in a dangling colon.
+    /// ZeroAlloc.Rest leaves <c>Error.Message</c> empty for a failure status, so omit the tail
+    /// instead of ending the message in a dangling colon.
     /// </summary>
     private static string FormatHttpError(HttpError error) =>
         string.IsNullOrEmpty(error.Message)

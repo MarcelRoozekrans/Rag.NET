@@ -2,6 +2,7 @@ using System.Net.Http.Headers;
 using System.Text;
 using Microsoft.Extensions.DependencyInjection;
 using Rag.NET.DataProviders;
+using Rag.NET.Rest;
 
 namespace Rag.NET.DataProviders.Bitbucket;
 
@@ -43,8 +44,9 @@ public static class BitbucketDataProviderExtensions
         services.AddIBitbucketApi(options =>
             {
                 options.BaseAddress = new Uri("https://api.bitbucket.org");
-                options.UseSerializer<ZeroAlloc.Rest.SystemTextJson.SystemTextJsonSerializer>();
+                options.UseSerializer(new ZeroAlloc.Rest.SystemTextJson.SystemTextJsonSerializer(BitbucketJsonContext.Default));
             })
+            .AddHttpMessageHandler(static () => new RestTransportFaultHandler())
             .ConfigureHttpClient(client =>
             {
                 client.DefaultRequestHeaders.Authorization =

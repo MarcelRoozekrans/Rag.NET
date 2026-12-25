@@ -101,6 +101,20 @@ public class TavilyWebSearchTests
             () => sut.SearchAsync("query", topK: 5, TestContext.Current.CancellationToken));
     }
 
+    [Fact]
+    public async Task SearchAsync_RefusedConnection_ThrowsTheOriginalException()
+    {
+        var refused = new HttpRequestException(HttpRequestError.ConnectionError, "refused");
+        using var http = Rag.NET.Testing.RestStubHandler.Client((_, _) => throw refused);
+        var sut = new TavilyWebSearch(new TavilyApiClient(
+            http, new ZeroAlloc.Rest.SystemTextJson.SystemTextJsonSerializer(TavilyJsonContext.Default)));
+
+        var thrown = await Assert.ThrowsAsync<HttpRequestException>(
+            () => sut.SearchAsync("query", topK: 5, TestContext.Current.CancellationToken));
+
+        Assert.Same(refused, thrown);
+    }
+
     // ── DI registration ───────────────────────────────────────────────────────
 
     [Fact]

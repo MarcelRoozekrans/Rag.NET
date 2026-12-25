@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 using Rag.NET.DataProviders;
 using Rag.NET.DataProviders.Http;
 using Rag.NET.Models;
+using Rag.NET.Rest;
 using ZeroAlloc.Results;
 
 namespace Rag.NET.DataProviders.Bitbucket;
@@ -58,7 +59,7 @@ public sealed class BitbucketDataProvider : FileContentProviderBase
             if (result.IsFailure)
             {
                 yield return Result<FileHandle, RagError>.Failure(
-                    new RagError.HttpFailed(result.Error.StatusCode, result.Error.Message));
+                    RestErrorMapping.ToRagError(result.Error));
                 yield break;
             }
 
@@ -98,7 +99,7 @@ public sealed class BitbucketDataProvider : FileContentProviderBase
             if (result.IsFailure)
             {
                 yield return Result<FileHandle, RagError>.Failure(
-                    new RagError.HttpFailed(result.Error.StatusCode, result.Error.Message));
+                    RestErrorMapping.ToRagError(result.Error));
                 yield break;
             }
 

@@ -6,5 +6,5 @@ namespace Rag.NET.DataProviders.Linear;
 public sealed class LinearGraphQlError
 {
     [JsonPropertyName("message")]
-    public string Message { get; init; } = string.Empty;
+    public string Message { get; init => field = value ?? string.Empty; } = string.Empty;
 }

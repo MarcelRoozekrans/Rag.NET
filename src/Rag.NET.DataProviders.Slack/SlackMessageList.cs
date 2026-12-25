@@ -11,7 +11,7 @@ public sealed class SlackMessageList
     public string? Error { get; init; }
 
     [JsonPropertyName("messages")]
-    public IList<SlackMessage> Messages { get; init; } = [];
+    public IList<SlackMessage> Messages { get; init => field = value ?? []; } = [];
 
     [JsonPropertyName("response_metadata")]
     public SlackCursor? ResponseMetadata { get; init; }

@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using Rag.NET.DataProviders;
 using Rag.NET.Models;
+using Rag.NET.Rest;
 using ZeroAlloc.Results;
 
 namespace Rag.NET.DataProviders.Zendesk;
@@ -52,7 +53,7 @@ public sealed partial class ZendeskArticlesDataProvider : FileContentProviderBas
             if (articlesResult.IsFailure)
             {
                 yield return Result<FileHandle, RagError>.Failure(
-                    new RagError.HttpFailed(articlesResult.Error.StatusCode, articlesResult.Error.Message));
+                    RestErrorMapping.ToRagError(articlesResult.Error));
                 yield break;
             }
 

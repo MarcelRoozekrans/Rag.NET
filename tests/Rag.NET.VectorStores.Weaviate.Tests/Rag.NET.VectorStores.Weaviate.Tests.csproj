@@ -16,7 +16,7 @@
       <PrivateAssets>all</PrivateAssets>
       <IncludeAssets>runtime; build; native; contentfiles; analyzers</IncludeAssets>
     </PackageReference>
-    <!-- 10.* (not the AzureAISearch template's 9.*): ZeroAlloc.Rest transitively pins
+    <!-- 10.* (not the AzureAISearch template's 9.*): Microsoft.Extensions.Http.Resilience pins
          Microsoft.Extensions.DependencyInjection 10.x — 9.* would be a NU1605 downgrade. -->
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
     <PackageReference Include="Testcontainers" />
@@ -24,4 +24,9 @@
     <PackageReference Include="SSH.NET" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- Linked: there is no shared unit-test library. Checks the source-generated JSON context (#1298). -->
+    <Compile Include="..\Shared\JsonContextParity.cs" Link="JsonContextParity.cs" />
+    <Compile Include="..\Shared\RestStubHandler.cs" Link="RestStubHandler.cs" />
+  </ItemGroup>
 </Project>

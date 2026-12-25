@@ -8,6 +8,7 @@ using Polly;
 using Rag.NET.Abstractions;
 using Rag.NET.Models;
 using Rag.NET.Models.Options;
+using Rag.NET.Rest;
 using Rag.NET.Telemetry;
 using Rag.NET.VectorStores;
 using ZeroAlloc.Rest;
@@ -72,7 +73,7 @@ public sealed class ChromaVectorStore
             throw new ArgumentException("ChromaOptions.Endpoint must be set.", nameof(options));
         _options = options;
         _ownedHttpClient = CreateHttpClient(options);
-        _api = new ChromaApiClient(_ownedHttpClient, new ZeroAlloc.Rest.SystemTextJson.SystemTextJsonSerializer());
+        _api = new ChromaApiClient(_ownedHttpClient, new ZeroAlloc.Rest.SystemTextJson.SystemTextJsonSerializer(ChromaJsonContext.Default));
     }
 
     /// <summary>Test seam: inject a fake <see cref="IChromaApi"/>.</summary>
@@ -262,6 +263,7 @@ public sealed class ChromaVectorStore
         // Chroma itself answers 404, so exactly that case is swallowed; other failures throw.
         if (result.IsFailure && result.Error.StatusCode != HttpStatusCode.NotFound)
         {
+            RestErrorMapping.ThrowOriginal(result.Error);
             throw new InvalidOperationException(
                 $"Chroma delete collection '{name}' failed with {FormatHttpError(result.Error)}.");
         }
@@ -282,6 +284,7 @@ public sealed class ChromaVectorStore
             return true;
         if (result.Error.StatusCode == HttpStatusCode.NotFound)
             return false;
+        RestErrorMapping.ThrowOriginal(result.Error);
         throw new InvalidOperationException(
             $"Chroma collection probe for '{name}' failed with {FormatHttpError(result.Error)}.");
     }
@@ -721,6 +724,7 @@ public sealed class ChromaVectorStore
     {
         if (result.IsFailure)
         {
+            RestErrorMapping.ThrowOriginal(result.Error);
             throw new InvalidOperationException(
                 $"Chroma {operation} failed with {FormatHttpError(result.Error)}.");
         }
@@ -729,8 +733,8 @@ public sealed class ChromaVectorStore
     }
 
     /// <summary>
-    /// ZeroAlloc.Rest's failure path discards the response body, so <c>Error.Message</c> is
-    /// frequently empty — omit the tail instead of ending the message in a dangling colon.
+    /// ZeroAlloc.Rest leaves <c>Error.Message</c> empty for a failure status, so omit the tail
+    /// instead of ending the message in a dangling colon.
     /// </summary>
     private static string FormatHttpError(HttpError error) =>
         string.IsNullOrEmpty(error.Message)

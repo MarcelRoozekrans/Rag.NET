@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using Rag.NET.DataProviders;
 using Rag.NET.Models;
+using Rag.NET.Rest;
 using ZeroAlloc.Results;
 
 namespace Rag.NET.DataProviders.Jira;
@@ -98,7 +99,7 @@ public sealed partial class JiraDataProvider : FileContentProviderBase
         if (firstResult.IsFailure)
         {
             yield return Result<FileHandle, RagError>.Failure(
-                new RagError.HttpFailed(firstResult.Error.StatusCode, firstResult.Error.Message));
+                RestErrorMapping.ToRagError(firstResult.Error));
             yield break;
         }
 
@@ -118,7 +119,7 @@ public sealed partial class JiraDataProvider : FileContentProviderBase
             if (pageResult.IsFailure)
             {
                 yield return Result<FileHandle, RagError>.Failure(
-                    new RagError.HttpFailed(pageResult.Error.StatusCode, pageResult.Error.Message));
+                    RestErrorMapping.ToRagError(pageResult.Error));
                 yield break;
             }
 
@@ -149,7 +150,7 @@ public sealed partial class JiraDataProvider : FileContentProviderBase
             if (apiResult.IsFailure)
             {
                 yield return Result<FileHandle, RagError>.Failure(
-                    new RagError.HttpFailed(apiResult.Error.StatusCode, apiResult.Error.Message));
+                    RestErrorMapping.ToRagError(apiResult.Error));
                 yield break;
             }
 

@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using Rag.NET.DataProviders;
 using Rag.NET.Models;
+using Rag.NET.Rest;
 using ZeroAlloc.Results;
 
 namespace Rag.NET.DataProviders.Zendesk;
@@ -50,7 +51,7 @@ public sealed class ZendeskTicketsDataProvider : FileContentProviderBase
             if (ticketsResult.IsFailure)
             {
                 yield return Result<FileHandle, RagError>.Failure(
-                    new RagError.HttpFailed(ticketsResult.Error.StatusCode, ticketsResult.Error.Message));
+                    RestErrorMapping.ToRagError(ticketsResult.Error));
                 yield break;
             }
 
@@ -66,7 +67,7 @@ public sealed class ZendeskTicketsDataProvider : FileContentProviderBase
                 if (commentsResult.IsFailure)
                 {
                     yield return Result<FileHandle, RagError>.Failure(
-                        new RagError.HttpFailed(commentsResult.Error.StatusCode, commentsResult.Error.Message));
+                        RestErrorMapping.ToRagError(commentsResult.Error));
                     yield break;
                 }
 

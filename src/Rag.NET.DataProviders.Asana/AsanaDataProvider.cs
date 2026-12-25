@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using Rag.NET.DataProviders;
 using Rag.NET.Models;
+using Rag.NET.Rest;
 using ZeroAlloc.Results;
 
 namespace Rag.NET.DataProviders.Asana;
@@ -60,7 +61,7 @@ public sealed class AsanaDataProvider : FileContentProviderBase
             if (result.IsFailure)
             {
                 yield return Result<FileHandle, RagError>.Failure(
-                    new RagError.HttpFailed(result.Error.StatusCode, result.Error.Message));
+                    RestErrorMapping.ToRagError(result.Error));
                 yield break;
             }
 
@@ -76,7 +77,7 @@ public sealed class AsanaDataProvider : FileContentProviderBase
                 if (subtasksResult.IsFailure)
                 {
                     yield return Result<FileHandle, RagError>.Failure(
-                        new RagError.HttpFailed(subtasksResult.Error.StatusCode, subtasksResult.Error.Message));
+                        RestErrorMapping.ToRagError(subtasksResult.Error));
                     yield break;
                 }
 

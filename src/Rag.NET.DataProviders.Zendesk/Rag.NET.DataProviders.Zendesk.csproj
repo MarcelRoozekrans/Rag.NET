@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <IsAotCompatible>true</IsAotCompatible>
     <RootNamespace>Rag.NET.DataProviders.Zendesk</RootNamespace>
     <PackageId>Rag.NET.DataProviders.Zendesk</PackageId>
     <Description>Zendesk data provider for Rag.NET</Description>
@@ -15,6 +16,7 @@
   <ItemGroup>
     <ProjectReference Include="..\Rag.NET.DataProviders\Rag.NET.DataProviders.csproj" />
     <PackageReference Include="ZeroAlloc.Rest" />
+    <PackageReference Include="ZeroAlloc.Rest.DependencyInjection" />
     <PackageReference Include="ZeroAlloc.Rest.SystemTextJson" />
     <PackageReference Include="Microsoft.Extensions.Http.Resilience" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
@@ -31,5 +33,10 @@
     <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
       <_Parameter1>Rag.NET.DataProviders.IntegrationTests</_Parameter1>
     </AssemblyAttribute>
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Linked, not published: see src/Shared/RestErrorMapping.cs. -->
+    <Compile Include="..\Shared\RestErrorMapping.cs" Link="Rest\RestErrorMapping.cs" />
+    <Compile Include="..\Shared\RestTransportFaultHandler.cs" Link="Rest\RestTransportFaultHandler.cs" />
   </ItemGroup>
 </Project>

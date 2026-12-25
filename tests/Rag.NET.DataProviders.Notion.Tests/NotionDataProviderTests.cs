@@ -14,7 +14,7 @@ namespace Rag.NET.DataProviders.Notion.Tests;
 
 public sealed class NotionDataProviderTests
 {
-    private static readonly IRestSerializer JsonSerializer = new SystemTextJsonSerializer();
+    private static readonly IRestSerializer JsonSerializer = new SystemTextJsonSerializer(NotionJsonContext.Default);
 
     private static NotionDataProvider MakeProvider(
         HttpMessageHandler handler, NotionOptions? options = null)

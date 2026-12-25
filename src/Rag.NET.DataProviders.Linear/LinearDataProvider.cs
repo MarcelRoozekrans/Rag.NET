@@ -5,6 +5,7 @@ using System.Text;
 using Microsoft.Extensions.Logging;
 using Rag.NET.DataProviders;
 using Rag.NET.Models;
+using Rag.NET.Rest;
 using ZeroAlloc.Results;
 
 namespace Rag.NET.DataProviders.Linear;
@@ -204,8 +205,7 @@ public sealed class LinearDataProvider : FileContentProviderBase
         var result = await _api.QueryAsync(request, ct).ConfigureAwait(false);
         if (result.IsFailure)
         {
-            return Result<LinearIssueConnection, RagError>.Failure(new RagError.HttpFailed(
-                result.Error.StatusCode, result.Error.Message ?? string.Empty));
+            return Result<LinearIssueConnection, RagError>.Failure(RestErrorMapping.ToRagError(result.Error));
         }
 
         var response = result.Value;

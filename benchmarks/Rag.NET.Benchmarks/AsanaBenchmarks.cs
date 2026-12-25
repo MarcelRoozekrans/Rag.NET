@@ -63,7 +63,7 @@ public class AsanaBenchmarks
             ["/subtasks"]      = subtasksJson
         });
         var http = new HttpClient(handler) { BaseAddress = new Uri("https://app.asana.com") };
-        var api = new AsanaApiClient(http, new SystemTextJsonSerializer());
+        var api = new AsanaApiClient(http, new SystemTextJsonSerializer(AsanaJsonContext.Default));
         return new AsanaDataProvider(api, new AsanaOptions { WorkspaceGid = "ws-bench" });
     }
 

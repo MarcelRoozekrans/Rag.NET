@@ -12,7 +12,7 @@ namespace Rag.NET.DataProviders.Confluence.Tests;
 
 public sealed class ConfluenceDataProviderTests
 {
-    private static readonly IRestSerializer JsonSerializer = new SystemTextJsonSerializer();
+    private static readonly IRestSerializer JsonSerializer = new SystemTextJsonSerializer(ConfluenceJsonContext.Default);
 
     private static ConfluenceDataProvider MakeProvider(
         string responseJson,

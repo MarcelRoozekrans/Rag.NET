@@ -11,7 +11,7 @@ namespace Rag.NET.DataProviders.Bitbucket.Tests;
 
 public sealed class BitbucketDataProviderTests
 {
-    private static readonly IRestSerializer JsonSerializer = new SystemTextJsonSerializer();
+    private static readonly IRestSerializer JsonSerializer = new SystemTextJsonSerializer(BitbucketJsonContext.Default);
 
     private static BitbucketDataProvider MakeProvider(
         string sourceJson,

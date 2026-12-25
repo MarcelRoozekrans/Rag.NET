@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using Rag.NET.DataProviders;
 using Rag.NET.Models;
+using Rag.NET.Rest;
 using ZeroAlloc.Results;
 
 namespace Rag.NET.DataProviders.Confluence;
@@ -67,7 +68,7 @@ public sealed partial class ConfluenceDataProvider : FileContentProviderBase
             if (result.IsFailure)
             {
                 yield return Result<FileHandle, RagError>.Failure(
-                    new RagError.HttpFailed(result.Error.StatusCode, result.Error.Message));
+                    RestErrorMapping.ToRagError(result.Error));
                 yield break;
             }
 
@@ -111,7 +112,7 @@ public sealed partial class ConfluenceDataProvider : FileContentProviderBase
         if (firstResult.IsFailure)
         {
             yield return Result<FileHandle, RagError>.Failure(
-                new RagError.HttpFailed(firstResult.Error.StatusCode, firstResult.Error.Message));
+                RestErrorMapping.ToRagError(firstResult.Error));
             yield break;
         }
 
@@ -133,7 +134,7 @@ public sealed partial class ConfluenceDataProvider : FileContentProviderBase
             if (result.IsFailure)
             {
                 yield return Result<FileHandle, RagError>.Failure(
-                    new RagError.HttpFailed(result.Error.StatusCode, result.Error.Message));
+                    RestErrorMapping.ToRagError(result.Error));
                 yield break;
             }
 

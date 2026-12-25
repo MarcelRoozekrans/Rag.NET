@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <IsAotCompatible>true</IsAotCompatible>
     <RootNamespace>Rag.NET.WebSearch.Tavily</RootNamespace>
     <PackageId>Rag.NET.WebSearch.Tavily</PackageId>
     <Description>Tavily web search provider for Rag.NET's corrective RAG (CRAG) fallback</Description>
@@ -30,10 +31,15 @@
   <ItemGroup>
     <ProjectReference Include="..\Rag.NET.Abstractions\Rag.NET.Abstractions.csproj" />
     <PackageReference Include="ZeroAlloc.Rest" />
+    <PackageReference Include="ZeroAlloc.Rest.DependencyInjection" />
     <PackageReference Include="ZeroAlloc.Rest.SystemTextJson" />
     <PackageReference Include="Microsoft.Extensions.Http.Resilience" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
   </ItemGroup>
   <ItemGroup>
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Linked, not published: see src/Shared/RestErrorMapping.cs. -->
+    <Compile Include="..\Shared\RestErrorMapping.cs" Link="Rest\RestErrorMapping.cs" />
   </ItemGroup>
 </Project>

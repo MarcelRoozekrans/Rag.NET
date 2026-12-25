@@ -1,5 +1,6 @@
 using Rag.NET.Abstractions;
 using Rag.NET.Models;
+using Rag.NET.Rest;
 
 namespace Rag.NET.WebSearch.Tavily;
 
@@ -26,7 +27,10 @@ internal sealed class TavilyWebSearch : IWebSearch
         var result = await _api.SearchAsync(body: request, cancellationToken).ConfigureAwait(false);
 
         if (!result.IsSuccess)
+        {
+            RestErrorMapping.ThrowOriginal(result.Error);
             throw new HttpRequestException($"Tavily search failed: {result.Error.StatusCode}");
+        }
 
         return result.Value.Results
             .Select(r => new SearchResult
