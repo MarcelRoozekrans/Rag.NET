@@ -13,7 +13,9 @@ permissions:
   pull-requests: read
 
 jobs:
-  check:
+  # The job name is the check name the "Main" ruleset can require. Rename it only together with the
+  # ruleset.
+  api-compat-title:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
