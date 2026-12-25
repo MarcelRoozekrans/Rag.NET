@@ -186,6 +186,8 @@ flowchart LR
 A production-ready observability setup:
 
 ```csharp
+using Rag.NET.Telemetry;
+
 services.AddLogging(logging => logging
     .AddConsole()
     .SetMinimumLevel(LogLevel.Information));
