@@ -63,7 +63,7 @@
     <PackageVersion Include="Testcontainers.PostgreSql" Version="4.17.0" />
     <PackageVersion Include="Testcontainers.Redis" Version="4.17.0" />
     <PackageVersion Include="VersOne.Epub" Version="3.3.6" />
-    <PackageVersion Include="WireMock.Net" Version="2.37.0" />
+    <PackageVersion Include="WireMock.Net" Version="2.38.0" />
     <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.2" />
     <PackageVersion Include="xunit.v3" Version="4.0.4" />
     <PackageVersion Include="xunit.v3.extensibility.core" Version="4.0.4" />
