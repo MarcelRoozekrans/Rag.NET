@@ -63,6 +63,8 @@ public sealed class RestMalformedListingTests
     [InlineData("""{"data":{"issues":{"pageInfo":{"hasNextPage":false}}}}""")]
     [InlineData("""{"data":{"issues":{"nodes":[{"identifier":"E-1","updatedAt":"2026-07-01T00:00:00Z"}],"pageInfo":null}}}""")]
     [InlineData("""{"data":{"issues":{"nodes":[{"identifier":"E-1","updatedAt":"2026-07-01T00:00:00Z"}]}}}""")]
+    [InlineData("""{"data":{"issues":{"nodes":[{"identifier":"E-1","updatedAt":"2026-07-01T00:00:00Z","comments":{"nodes":null}}],"pageInfo":{"hasNextPage":false}}}}""")]
+    [InlineData("""{"data":{"issues":{"nodes":[{"identifier":"E-1","updatedAt":"2026-07-01T00:00:00Z","comments":{}}],"pageInfo":{"hasNextPage":false}}}}""")]
     public async Task Linear_AlsoWithholdsTheDeltaToken(string page)
     {
         LinearDataProvider? sut = null;
@@ -115,6 +117,16 @@ public sealed class RestMalformedListingTests
             .OpenContentAsync(TestContext.Current.CancellationToken);
         using var reader = new StreamReader(content, Encoding.UTF8);
         Assert.Contains("**U1**", await reader.ReadToEndAsync(TestContext.Current.CancellationToken), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Slack_DefaultLists_KeepWhatIsAddedToThem()
+    {
+        var channels = new SlackChannelList { Channels = { new SlackChannel("C1", "general") } };
+        var messages = new SlackMessageList { Messages = { new SlackMessage { Ts = "1" } } };
+
+        Assert.Single(channels.Channels);
+        Assert.Single(messages.Messages);
     }
 
     private const string Channels = """{"ok":true,"channels":[{"id":"C1","name":"general"}]}""";

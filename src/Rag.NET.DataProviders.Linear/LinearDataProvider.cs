@@ -140,6 +140,13 @@ public sealed class LinearDataProvider : FileContentProviderBase
             for (int i = 0; i < nodes.Count; i++)
             {
                 var issue = nodes[i];
+                if (issue.Comments is { HasNodes: false })
+                {
+                    yield return Result<FileHandle, RagError>.Failure(new RagError.HttpFailed(
+                        HttpStatusCode.OK, $"Linear GraphQL response has no 'nodes' for the comments of {issue.Identifier}."));
+                    yield break;
+                }
+
                 if (_maxUpdated is null || issue.UpdatedAt > _maxUpdated)
                     _maxUpdated = issue.UpdatedAt;
 
