@@ -23,11 +23,9 @@ public static class TavilyWebSearchExtensions
 
         var resolvedBaseUrl = string.IsNullOrEmpty(baseUrl) ? "https://api.tavily.com" : baseUrl;
 
-        services.AddITavilyApi(options =>
-            {
-                options.BaseAddress = new Uri(resolvedBaseUrl);
-                options.UseSerializer<ZeroAlloc.Rest.SystemTextJson.SystemTextJsonSerializer>();
-            })
+        services.AddHttpClient<ITavilyApi, TavilyApiClient>(static http =>
+                new TavilyApiClient(http, new ZeroAlloc.Rest.SystemTextJson.SystemTextJsonSerializer(TavilyJsonContext.Default.Options)))
+            .ConfigureHttpClient(client => client.BaseAddress = new Uri(resolvedBaseUrl))
             // The credential goes here and nowhere else. Until #625 it was sent as an "api_key"
             // body field, which Tavily deprecated: their documented method and their own Python
             // SDK both use this header, and dev-tier keys reject the body form outright. Nothing

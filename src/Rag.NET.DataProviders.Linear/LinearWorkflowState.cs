@@ -6,9 +6,9 @@ namespace Rag.NET.DataProviders.Linear;
 public sealed class LinearWorkflowState
 {
     [JsonPropertyName("name")]
-    public string Name { get; init; } = string.Empty;
+    public string Name { get; init => field = value ?? string.Empty; } = string.Empty;
 
     /// <summary>State-type category; see <see cref="LinearOptions.ValidStateTypes"/>.</summary>
     [JsonPropertyName("type")]
-    public string Type { get; init; } = string.Empty;
+    public string Type { get; init => field = value ?? string.Empty; } = string.Empty;
 }

@@ -20,4 +20,8 @@
     <!-- Phase 4.10 Task 4: shared updated_at chunk-tag probe, linked the same way. -->
     <Compile Include="..\Rag.NET.DataProviders.Tests\UpdatedAtChunkTagAssertion.cs" Link="UpdatedAtChunkTagAssertion.cs" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- Linked: there is no shared unit-test library. Checks the source-generated JSON context (#1298). -->
+    <Compile Include="..\Shared\JsonContextParity.cs" Link="JsonContextParity.cs" />
+  </ItemGroup>
 </Project>

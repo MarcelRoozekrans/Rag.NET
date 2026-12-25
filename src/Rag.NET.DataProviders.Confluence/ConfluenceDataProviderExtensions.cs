@@ -41,11 +41,9 @@ public static class ConfluenceDataProviderExtensions
 
         var credentials = Convert.ToBase64String(Encoding.UTF8.GetBytes($"{opts.Email}:{apiToken}"));
 
-        services.AddIConfluenceApi(options =>
-            {
-                options.BaseAddress = new Uri(opts.BaseUrl);
-                options.UseSerializer<ZeroAlloc.Rest.SystemTextJson.SystemTextJsonSerializer>();
-            })
+        services.AddHttpClient<IConfluenceApi, ConfluenceApiClient>(static http =>
+                new ConfluenceApiClient(http, new ZeroAlloc.Rest.SystemTextJson.SystemTextJsonSerializer(ConfluenceJsonContext.Default.Options)))
+            .ConfigureHttpClient(client => client.BaseAddress = new Uri(opts.BaseUrl))
             .ConfigureHttpClient(client =>
             {
                 client.DefaultRequestHeaders.Authorization =

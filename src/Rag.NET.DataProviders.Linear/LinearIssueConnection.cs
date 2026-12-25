@@ -6,8 +6,8 @@ namespace Rag.NET.DataProviders.Linear;
 public sealed class LinearIssueConnection
 {
     [JsonPropertyName("nodes")]
-    public IReadOnlyList<LinearIssue> Nodes { get; init; } = [];
+    public IReadOnlyList<LinearIssue> Nodes { get; init => field = value ?? []; } = [];
 
     [JsonPropertyName("pageInfo")]
-    public LinearPageInfo PageInfo { get; init; } = new();
+    public LinearPageInfo PageInfo { get; init => field = value ?? new(); } = new();
 }

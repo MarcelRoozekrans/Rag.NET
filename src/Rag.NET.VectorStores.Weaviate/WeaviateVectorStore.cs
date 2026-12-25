@@ -54,7 +54,7 @@ public sealed class WeaviateVectorStore
             throw new ArgumentException("WeaviateOptions.Endpoint must be set.", nameof(options));
         _options = options;
         _ownedHttpClient = CreateHttpClient(options);
-        _api = new WeaviateApiClient(_ownedHttpClient, new ZeroAlloc.Rest.SystemTextJson.SystemTextJsonSerializer());
+        _api = new WeaviateApiClient(_ownedHttpClient, new ZeroAlloc.Rest.SystemTextJson.SystemTextJsonSerializer(WeaviateJsonContext.Default.Options));
     }
 
     /// <summary>Test seam: inject a fake <see cref="IWeaviateApi"/>.</summary>

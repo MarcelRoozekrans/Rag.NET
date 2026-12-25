@@ -45,11 +45,9 @@ public static class LinearDataProviderExtensions
                 nameof(configure));
         }
 
-        services.AddILinearApi(options =>
-            {
-                options.BaseAddress = new Uri(string.IsNullOrEmpty(baseUrl) ? "https://api.linear.app" : baseUrl);
-                options.UseSerializer<ZeroAlloc.Rest.SystemTextJson.SystemTextJsonSerializer>();
-            })
+        services.AddHttpClient<ILinearApi, LinearApiClient>(static http =>
+                new LinearApiClient(http, new ZeroAlloc.Rest.SystemTextJson.SystemTextJsonSerializer(LinearJsonContext.Default.Options)))
+            .ConfigureHttpClient(client => client.BaseAddress = new Uri(string.IsNullOrEmpty(baseUrl) ? "https://api.linear.app" : baseUrl))
             .ConfigureHttpClient(client =>
             {
                 // Linear personal API keys are sent BARE — "Authorization: <API_KEY>" with no

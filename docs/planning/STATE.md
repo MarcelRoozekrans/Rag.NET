@@ -1,17 +1,23 @@
-**Last updated:** 2026-12-25. **Next:** #1298, on branch `build/rest-source-generated-json`. Its
-first step is to check the breaking changes of ZeroAlloc.Rest 2.0, 3.0 and 4.0 against the eleven
-connectors, before any code changes. After that #1072, telemetry names; settle it together with
-gergroen's PR #1346, which publishes the current names as constants.
+**Last updated:** 2026-12-25. **Next:** #1072, telemetry names; settle it together with gergroen's
+PR #1346, which publishes the current names as constants.
+
+**#1298**, branch `build/rest-source-generated-json`: each of the eleven REST connectors serializes
+through its own source-generated `JsonSerializerContext` and sets `IsAotCompatible`, still on
+ZeroAlloc.Rest 1.3.4. The upgrade to ZeroAlloc.Rest 4 is done and tested on
+`feat/zeroalloc-rest-4`, but it makes 22 generated public types internal, which `pack-validate`
+reports as a break. The operator chose on 2026-12-25 to ship the non-breaking part in 3.x and the
+upgrade in 4.0.0, #1157, together with yielding `TransportFailed` where the REST data providers
+throw today.
 
 **Merged on 2026-12-25:** #1339, `f56ca2ac`: ModelContextProtocol 2.5, MsgReader 6.2.2 and Whisper.net
 1.9.6 on net11.0 only, because their net10.0 assets depend on 11.x runtime packages. #1340,
 `805d396e`: tokenizers 1.0 in the Python benchmark, with the embedder ported. #1341, `1509554d`:
 `CostTrackingChatClient` adds up every usage report of a stream, closes #1255. #1343, `85bea6af`:
 `api-compat-title` names the breaking-title check and the `Main` ruleset now requires it, closes #1073.
+#1342, `bcf23417`: removes the RAGNET0001 filter guard and embeds generated sources in the PDBs,
+closes #1038 and #1069.
 
-**Open:** #1342 removes the RAGNET0001 filter guard and embeds generated sources in the PDBs, for
-#1038 and #1069. It waits for CodeRabbit. Release PR #1347, 3.11.2, lists #1339 and #1341 and waits
-for the operator. gergroen's #1344, #1345 and #1346 add public API and need the operator's request
+**Open:** Release PR #1347, 3.11.2, waits for the operator. gergroen's #1344, #1345 and #1346 add public API and need the operator's request
 before a merge. The operator decided on 2026-12-25 that CodeRabbit must approve before a merge, so the
 admin bypass of the review rule is off. CodeRabbit gives one review an hour here.
 

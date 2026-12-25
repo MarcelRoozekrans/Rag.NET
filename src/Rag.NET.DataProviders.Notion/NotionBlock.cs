@@ -5,7 +5,7 @@ namespace Rag.NET.DataProviders.Notion;
 public sealed class NotionBlock
 {
     [JsonPropertyName("type")]
-    public string Type { get; init; } = string.Empty;
+    public string Type { get; init => field = value ?? string.Empty; } = string.Empty;
 
     [JsonPropertyName("paragraph")]
     public NotionBlockContent? Paragraph { get; init; }

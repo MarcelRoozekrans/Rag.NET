@@ -14,7 +14,7 @@ namespace Rag.NET.DataProviders.Asana.Tests;
 
 public sealed class AsanaDataProviderTests
 {
-    private static readonly IRestSerializer JsonSerializer = new SystemTextJsonSerializer();
+    private static readonly IRestSerializer JsonSerializer = new SystemTextJsonSerializer(AsanaJsonContext.Default.Options);
 
     private static AsanaDataProvider MakeProvider(
         Dictionary<string, string> responses,

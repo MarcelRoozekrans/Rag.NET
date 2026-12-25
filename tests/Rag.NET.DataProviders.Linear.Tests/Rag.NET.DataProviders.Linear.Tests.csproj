@@ -19,4 +19,8 @@
          its whole assembly along. Same pattern as src/Shared/GraphErrorMapping.cs. -->
     <Compile Include="..\Rag.NET.DataProviders.Tests\MetadataContract.cs" Link="MetadataContract.cs" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- Linked: there is no shared unit-test library. Checks the source-generated JSON context (#1298). -->
+    <Compile Include="..\Shared\JsonContextParity.cs" Link="JsonContextParity.cs" />
+  </ItemGroup>
 </Project>

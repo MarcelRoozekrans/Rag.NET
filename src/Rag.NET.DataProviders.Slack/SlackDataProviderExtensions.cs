@@ -26,11 +26,9 @@ public static class SlackDataProviderExtensions
         var opts = new SlackOptions();
         configure?.Invoke(opts);
 
-        services.AddISlackApi(options =>
-            {
-                options.BaseAddress = new Uri(string.IsNullOrEmpty(baseUrl) ? "https://slack.com" : baseUrl);
-                options.UseSerializer<ZeroAlloc.Rest.SystemTextJson.SystemTextJsonSerializer>();
-            })
+        services.AddHttpClient<ISlackApi, SlackApiClient>(static http =>
+                new SlackApiClient(http, new ZeroAlloc.Rest.SystemTextJson.SystemTextJsonSerializer(SlackJsonContext.Default.Options)))
+            .ConfigureHttpClient(client => client.BaseAddress = new Uri(string.IsNullOrEmpty(baseUrl) ? "https://slack.com" : baseUrl))
             .ConfigureHttpClient(client =>
             {
                 client.DefaultRequestHeaders.Authorization =
