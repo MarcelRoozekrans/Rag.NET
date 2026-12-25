@@ -20,8 +20,8 @@ namespace Rag.NET.Benchmarks.Quality.IntegrationTests;
 /// <para>
 /// Every pinned figure in this project comes from <see cref="BeirHarness"/>, which calls
 /// <c>store.SearchAsync</c> directly. A user goes through <c>AddRagNet</c>, whose default retrieval
-/// chain is seventeen behaviours deep — sixteen of them before the one the harness calls. All
-/// sixteen are supposed to no-op at shipped defaults, and until this type existed nothing asserted
+/// chain is eighteen behaviours deep — seventeen of them before the one the harness calls. All
+/// seventeen are supposed to no-op at shipped defaults, and until this type existed nothing asserted
 /// it: a behaviour that quietly stopped no-opping would change what every user gets while the
 /// figures went on describing the old path, with the suite green.
 /// </para>
@@ -33,7 +33,7 @@ internal static class PipelineParity
     /// </summary>
     /// <param name="store">
     /// The populated store, handed to the container as an instance. Sharing it by identity is what
-    /// leaves the sixteen behaviours as the only variable — rebuilding an equivalent store would
+    /// leaves the seventeen behaviours as the only variable — rebuilding an equivalent store would
     /// reintroduce indexing as a second one and make a failure unattributable.
     /// </param>
     /// <param name="embedder">The same embedder the store was indexed through.</param>

@@ -100,6 +100,7 @@ internal static class RagOptionsWire
             UseMmr = options.UseMmr,
             MmrLambda = options.MmrLambda,
             MmrCandidateCount = options.MmrCandidateCount,
+            MaxResultsPerDocument = options.MaxResultsPerDocument,
             UseMultiQuery = options.UseMultiQuery,
             UseReranking = options.UseReranking,
             CandidateCount = options.CandidateCount,

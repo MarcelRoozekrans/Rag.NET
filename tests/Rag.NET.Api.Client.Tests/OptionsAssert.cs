@@ -105,6 +105,7 @@ internal static class OptionsAssert
         UseMmr = true,
         MmrLambda = 0.3f,
         MmrCandidateCount = 21,
+        MaxResultsPerDocument = 2,
         UseMultiQuery = false,
         UseReranking = false,
         CandidateCount = 40,

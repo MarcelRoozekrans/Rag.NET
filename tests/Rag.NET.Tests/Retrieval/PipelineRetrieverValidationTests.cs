@@ -240,6 +240,21 @@ public class PipelineRetrieverValidationTests
         Assert.Contains(error.Failures, f => f.PropertyName.Contains("MmrCandidateCount", StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public async Task RetrieveAsync_NonPositiveMaxResultsPerDocument_ReturnsValidationFailed(int max)
+    {
+        var sut = CreateSut();
+        var options = new RetrievalOptions { MaxResultsPerDocument = max };
+
+        var result = await sut.RetrieveAsync("query", options, TestContext.Current.CancellationToken);
+
+        Assert.False(result.IsSuccess);
+        var error = Assert.IsType<RagError.ValidationFailed>(result.Error);
+        Assert.Contains(error.Failures, f => f.PropertyName.Contains("MaxResultsPerDocument", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task RetrieveAsync_NullCandidateCounts_Succeed()
     {
