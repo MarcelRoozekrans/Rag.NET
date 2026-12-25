@@ -20,7 +20,7 @@ namespace Rag.NET.Resilience;
 /// Token counts come from <see cref="ChatResponse.Usage"/> when the
 /// provider reports BOTH input and output counts; otherwise both sides are estimated with
 /// the tiktoken cl100k tokenizer. Streaming responses record ONCE after the stream
-/// completes, using the last <see cref="UsageContent"/> the provider emitted in the
+/// completes, adding up every <see cref="UsageContent"/> the provider emitted in the
 /// updates when present, else estimating from the accumulated text; a stream abandoned
 /// mid-way (cancellation or fault) is deliberately NOT recorded — its true usage is
 /// unknown and guessing would corrupt the ledger. Ledger read/write failures degrade to
@@ -78,7 +78,15 @@ public sealed class CostTrackingChatClient : IChatClient
         UsageDetails? usage = null;
         await foreach (var update in _inner.GetStreamingResponseAsync(messageList, options, cancellationToken).ConfigureAwait(false))
         {
-            usage = ExtractUsage(update) ?? usage; // providers emit usage in a (typically final) update
+            foreach (var content in update.Contents)
+            {
+                // Each report adds to the total, as ChatResponseExtensions aggregates updates.
+                if (content is UsageContent reported)
+                {
+                    (usage ??= new UsageDetails()).Add(reported.Details);
+                }
+            }
+
             accumulatedText.Append(update.Text);
             yield return update;
         }
@@ -86,21 +94,6 @@ public sealed class CostTrackingChatClient : IChatClient
         // Reached only when the stream completed normally: cancellation or a fault mid-stream
         // skips recording on purpose (partial usage is unknown; see class remarks).
         await RecordUsageAsync(messageList, accumulatedText.ToString(), usage, cancellationToken).ConfigureAwait(false);
-    }
-
-    /// <summary>Last <see cref="UsageContent"/> in the update's contents, if any.</summary>
-    private static UsageDetails? ExtractUsage(ChatResponseUpdate update)
-    {
-        UsageDetails? details = null;
-        foreach (var content in update.Contents)
-        {
-            if (content is UsageContent usage)
-            {
-                details = usage.Details;
-            }
-        }
-
-        return details;
     }
 
     private Task RecordUsageAsync(
