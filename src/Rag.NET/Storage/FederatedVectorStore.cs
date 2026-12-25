@@ -30,7 +30,7 @@ namespace Rag.NET.Storage;
 /// support it contributes nothing rather than failing the lookup.
 /// </para>
 /// </remarks>
-public sealed class FederatedVectorStore : IVectorStore, IScoreScaleAware, IChunkLookup, IChunkMetadataCountable, IChunkMetadataWritable, ISparseVectorHolder
+public sealed class FederatedVectorStore : IVectorStore, IScoreScaleAware, IChunkLookup, IChunkEmbeddingLookup, IChunkMetadataCountable, IChunkMetadataWritable, ISparseVectorHolder
 {
     private const string SourceStoreMetadataKey = "source.store";
 
@@ -195,6 +195,53 @@ public sealed class FederatedVectorStore : IVectorStore, IScoreScaleAware, IChun
             {
                 var chunk = chunks[j];
                 _ = found.TryAdd(new ChunkKey(chunk.DocumentId.Value, chunk.ChunkIndex), chunk);
+            }
+        }
+
+        return found.Values.ToList();
+    }
+
+    /// <summary>Whether any federated store can return stored embeddings.</summary>
+    /// <remarks>Any, not all, as for <see cref="SupportsChunkLookup"/>: a chunk that is not returned is embedded again.</remarks>
+    public bool SupportsChunkEmbeddingLookup
+    {
+        get
+        {
+            for (var i = 0; i < _stores.Count; i++)
+            {
+                if (_stores[i] is IChunkEmbeddingLookup { SupportsChunkEmbeddingLookup: true })
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// First store to hold a key wins, in registration order, as in <see cref="GetChunksAsync"/>.
+    /// </remarks>
+    public async Task<IReadOnlyList<EmbeddedChunk>> GetEmbeddedChunksAsync(
+        IReadOnlyList<ChunkKey> keys, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(keys);
+
+        var found = new Dictionary<ChunkKey, EmbeddedChunk>(keys.Count);
+
+        for (var i = 0; i < _stores.Count; i++)
+        {
+            if (_stores[i] is not IChunkEmbeddingLookup { SupportsChunkEmbeddingLookup: true } lookup)
+            {
+                continue;
+            }
+
+            var chunks = await lookup.GetEmbeddedChunksAsync(keys, cancellationToken).ConfigureAwait(false);
+            for (var j = 0; j < chunks.Count; j++)
+            {
+                var chunk = chunks[j].Chunk;
+                _ = found.TryAdd(new ChunkKey(chunk.DocumentId.Value, chunk.ChunkIndex), chunks[j]);
             }
         }
 

@@ -263,6 +263,34 @@ key *is* the identity, so it reads hashes directly and never queries the index a
 GraphQL `where` of Or-composed And pairs, built as its own query because a keyed read has no vector,
 no hybrid argument and no `_additional` to select.
 
+### Optional: `IChunkEmbeddingLookup`
+
+Implement if your backend can return stored chunks together with their embeddings:
+
+```csharp
+public interface IChunkEmbeddingLookup
+{
+    bool SupportsChunkEmbeddingLookup => true;
+
+    Task<IReadOnlyList<EmbeddedChunk>> GetEmbeddedChunksAsync(
+        IReadOnlyList<ChunkKey> keys,
+        CancellationToken cancellationToken = default);
+}
+```
+
+MMR and the redundancy filter use it to compare candidates by the vectors you already store. Without
+it they embed every candidate again on every query. Return the chunk's stored text with its vector:
+the pipeline uses a vector only when that text equals the result's, because parent-document retrieval
+and rewriting guards change a result's text and keep its key.
+
+Keys with no stored embedding are absent from the result, and the order is unspecified, as for
+`IChunkLookup`. `SupportsChunkEmbeddingLookup` works like `SupportsChunkLookup`:
+`ResilientVectorStore` reports what its inner store can do, and `FederatedVectorStore` whether *any*
+member can.
+
+**Currently implemented by:** `InMemoryVectorStore` and `PgVectorStore`, and forwarded by
+`ResilientVectorStore` and `FederatedVectorStore`. With any other store the candidates are embedded.
+
 ### Optional: `IChunkMetadataCountable`
 
 Implement if your backend can count stored chunks by metadata without a query vector:

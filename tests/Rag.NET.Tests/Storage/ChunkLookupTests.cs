@@ -154,6 +154,50 @@ public class ChunkLookupTests
         Assert.Single(await mixed.GetChunksAsync([new ChunkKey("doc-a", 0)], ct));
     }
 
+    /// <summary>The embedding lookup returns the chunk with the vector it was stored with.</summary>
+    [Fact]
+    public async Task EmbeddedChunksComeBackByKeyWithTheirStoredVectors()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var store = new InMemoryVectorStore();
+        var stored = MakeChunk("doc-a", 1) with { Embedding = new float[] { 0.5f, 2f } };
+        await store.StoreAsync([MakeChunk("doc-a", 0), stored], ct);
+
+        var found = await store.GetEmbeddedChunksAsync([new ChunkKey("doc-a", 1), new ChunkKey("doc-gone", 7)], ct);
+
+        var only = Assert.Single(found);
+        Assert.Equal("doc-a-1", only.Chunk.Text, StringComparer.Ordinal);
+        Assert.Equal([0.5f, 2f], only.Embedding.ToArray());
+    }
+
+    /// <summary>
+    /// Federation answers embedding lookups like chunk lookups: from every store that can, the first
+    /// one to hold a key winning, and it claims the capability only when a member has it.
+    /// </summary>
+    [Fact]
+    public async Task FederationUnionsTheEmbeddingsOfTheStoresItCanRead()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var first = new InMemoryVectorStore();
+        using var second = new InMemoryVectorStore();
+        await first.StoreAsync([MakeChunk("doc-a", 0) with { Embedding = new float[] { 0f, 1f } }], ct);
+        await second.StoreAsync([MakeChunk("doc-a", 0), MakeChunk("doc-b", 0)], ct);
+        ChunkKey[] keys = [new("doc-a", 0), new("doc-b", 0)];
+
+        var federated = new FederatedVectorStore([new NoLookupStore(), first, second], new FederatedStoreOptions());
+        var found = await federated.GetEmbeddedChunksAsync(keys, ct);
+
+        Assert.True(federated.SupportsChunkEmbeddingLookup);
+        Assert.Equal(2, found.Count);
+        Assert.Equal(
+            [0f, 1f],
+            Assert.Single(found, c => string.Equals(c.Chunk.DocumentId.Value, "doc-a", StringComparison.Ordinal)).Embedding.ToArray());
+
+        var without = new FederatedVectorStore([new NoLookupStore(), new NoLookupStore()], new FederatedStoreOptions());
+        Assert.False(without.SupportsChunkEmbeddingLookup);
+        Assert.Empty(await without.GetEmbeddedChunksAsync(keys, ct));
+    }
+
     /// <summary>A store implementing only the required surface, with no keyed read.</summary>
     private sealed class NoLookupStore : IVectorStore
     {

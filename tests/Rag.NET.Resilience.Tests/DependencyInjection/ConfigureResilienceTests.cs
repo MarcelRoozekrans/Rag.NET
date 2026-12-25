@@ -909,6 +909,8 @@ public class ConfigureResilienceTests
         Assert.IsAssignableFrom<IChunkLookup>(withoutLookup);
         Assert.False(((IChunkLookup)withoutLookup).SupportsChunkLookup);
         Assert.Empty(await ((IChunkLookup)withoutLookup).GetChunksAsync([new ChunkKey("d", 0)], ct));
+        Assert.False(((IChunkEmbeddingLookup)withoutLookup).SupportsChunkEmbeddingLookup);
+        Assert.Empty(await ((IChunkEmbeddingLookup)withoutLookup).GetEmbeddedChunksAsync([new ChunkKey("d", 0)], ct));
     }
 
     /// <summary>And a capability the inner store does have survives decoration.</summary>
@@ -936,6 +938,11 @@ public class ConfigureResilienceTests
         Assert.True(decorated.SupportsChunkLookup);
         var found = await decorated.GetChunksAsync([new ChunkKey("doc", 0)], ct);
         Assert.Equal("kept", Assert.Single(found).Text, StringComparer.Ordinal);
+
+        var embeddings = (IChunkEmbeddingLookup)decorated;
+        Assert.True(embeddings.SupportsChunkEmbeddingLookup);
+        var embedded = Assert.Single(await embeddings.GetEmbeddedChunksAsync([new ChunkKey("doc", 0)], ct));
+        Assert.Equal([1f, 0f], embedded.Embedding.ToArray());
     }
 
     /// <summary>

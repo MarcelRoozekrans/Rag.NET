@@ -77,7 +77,7 @@ Redundant retrieved chunks waste context window space. When multiple chunks cont
 
 ```mermaid
 flowchart TD
-    A["TopK chunks (score-sorted)"] --> B["Re-embed all chunks<br>(single batch call)"]
+    A["TopK chunks (score-sorted)"] --> B["Read the stored vectors,<br>embed chunks without one"]
     B --> C["Iterate chunks in relevance order"]
     C --> D{Cosine similarity to any<br>accepted chunk >= threshold?}
     D -- yes --> E["Drop chunk"]
@@ -88,7 +88,7 @@ flowchart TD
     G -- no --> H["Return accepted list<br>(order preserved)"]
 ```
 
-1. All `TopK` retrieved chunk texts are re-embedded in a single batch call to `IEmbeddingGenerator`.
+1. The chunks' vectors are read from the store when it implements [`IChunkEmbeddingLookup`](extending.md#optional-ichunkembeddinglookup). Chunks it has no vector for, or whose text changed since the search, are embedded in a single batch call to `IEmbeddingGenerator`; with a store without the capability that is all of them.
 2. The filter iterates through the chunks in order (by relevance score, descending). Each chunk is accepted if its cosine similarity to every previously accepted chunk is below `RedundancyThreshold`.
 3. The accepted list is returned. Order is preserved.
 
@@ -124,7 +124,7 @@ var response = await pipeline.AskAsync("question", new RagOptions
 
 ### Cost
 
-The re-embedding call dominates the cost. For a batch of 10 chunks, expect 10–50 ms depending on your embedding provider. The cosine similarity loop is O(accepted × candidates) — quadratic in `TopK` — but is CPU-only and typically under 1 ms for `TopK <= 20`.
+With a store that implements `IChunkEmbeddingLookup`, the cost is one keyed read. Otherwise the embedding call dominates. For a batch of 10 chunks, expect 10–50 ms depending on your embedding provider. The cosine similarity loop is O(accepted × candidates) — quadratic in `TopK` — but is CPU-only and typically under 1 ms for `TopK <= 20`.
 
 See [benchmarks](../reference/benchmarks.md#redundancy-filter) for measured values.
 
@@ -175,7 +175,7 @@ Where:
 ```mermaid
 flowchart TD
     INNER["Inner retriever<br>fetches MmrCandidateCount results"]
-    EMBED["Embed query + all candidates<br>(single batch call)"]
+    EMBED["Embed query + candidates<br>without a stored vector"]
     MMR["MmrSelector<br>greedy selection — TopK iterations"]
     OUT["TopK diverse, relevant results"]
 
@@ -183,6 +183,8 @@ flowchart TD
 
     style MMR fill:#e8f4fd,stroke:#4a90d9
 ```
+
+The candidates' vectors come from the store when it implements [`IChunkEmbeddingLookup`](extending.md#optional-ichunkembeddinglookup), so only the query is embedded. A candidate the store has no vector for, or whose text changed since the search, is embedded with it. These are the vectors written at ingestion, so a chunk embedded with added context is compared with that context.
 
 If embedding fails, the pipeline logs a warning and returns candidates in their original score order.
 
@@ -263,7 +265,7 @@ flowchart TD
     style LITM fill:#e8f4fd,stroke:#4a90d9
 ```
 
-1. **Redundancy filter** — removes near-duplicate chunks (cheap, cosine similarity on existing embeddings)
+1. **Redundancy filter** — removes near-duplicate chunks (cheap when the store returns its embeddings)
 2. **MMR** — selects `TopK` diverse, query-relevant results from the de-duplicated candidate pool. Opt-in (`UseMmr = true` required).
 3. **Cross-encoder reranking** — rescores each (query, passage) pair with a cross-encoder model (expensive, per-pair inference). Trims to `TopK` after scoring. Only active when an `IReranker` is registered via `UseReranking<T>()` or `UseOnnxReranking()`.
 4. **Lost-in-the-Middle reordering** — places highest-scoring chunks at context extremes for better LLM attention (presentation concern, zero cost)
