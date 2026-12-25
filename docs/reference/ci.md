@@ -663,9 +663,8 @@ RAGNET_SELF_QUERY_GENERATE=1   tests/Rag.NET.Benchmarks.Quality.IntegrationTests
 tests/Rag.NET.Benchmarks.Quality.IntegrationTests/bin/Release/net11.0/Rag.NET.Benchmarks.Quality.IntegrationTests.exe   -class Rag.NET.Benchmarks.Quality.IntegrationTests.BeirSelfQueryPilotTests
 ```
 
-**These invoke the built executable rather than `dotnet test --filter`**, which the xunit v3
-in-process runner silently discards — a filtered `dotnet test` runs the whole project and reports
-success, which reads identically to a filtered run that passed. The `-class` argument is honoured.
+**These invoke the built executable rather than `dotnet test --filter`**, because it prints per-test
+output and the reason for each skip. See [Narrowing a run](#narrowing-a-run).
 
 ### Mind-map extraction, `RAGNET_MIND_MAP_GENERATE`
 
@@ -766,8 +765,8 @@ RAGNET_BEIR_LONG_RUNS=scifact,fiqa RAGNET_METADATA_EXTRACTION_GENERATE=1   tests
 RAGNET_BEIR_LONG_RUNS=scifact,fiqa   tests/Rag.NET.Benchmarks.Quality.IntegrationTests/bin/Release/net11.0/Rag.NET.Benchmarks.Quality.IntegrationTests.exe   -class Rag.NET.Benchmarks.Quality.IntegrationTests.BeirMetadataExtractionTests -showLiveOutput
 ```
 
-As with the self-query gate above, these invoke the built executable with `-class` rather than
-`dotnet test --filter`, which the xunit v3 in-process runner silently discards.
+As with the self-query gate above, these invoke the built executable with `-class`, for its per-test
+output and skip reasons.
 
 The split keeps the *parity* number under nightly regression guard on two datasets, which is the
 number the milestone exists to protect and the only one that can be checked against a published
@@ -1293,27 +1292,22 @@ The explicit `dotnet build` before any `--no-build` run is load-bearing rather t
 Warnings are errors across the whole solution (`Directory.Build.props`), so CI needs no extra
 strictness flag — a warning fails the build wherever it is built.
 
-### Narrowing a run: `--filter` is refused everywhere
+### Narrowing a run
 
-**`--filter` no longer works with `dotnet test` anywhere in this repository.** It is **refused with
-`error RAGNET0001`** rather than silently ignored, on every test project.
+`dotnet test --filter` works for every test project. `global.json` selects Microsoft.Testing.Platform
+as the `dotnet test` runner, and that runner applies the filter:
 
-Since phase 6.2.41, `tests/Directory.Build.props` sets `TestingPlatformDotnetTestSupport` for every
-test project, so Microsoft.Testing.Platform is the runner throughout. Before that it was one project,
-and this section described the exception; the exception is now the rule.
-`--filter` sets the MSBuild property `VSTestTestCaseFilter`, which MTP does not apply: it raises the
-warning `MTP0001` and then **runs every test in the assembly**. Measured 2026-09-10 — a filter naming
-one class ran **267** tests, 149 of them for real. The failure mode is not an error but a long green
-run whose results are attributed to the wrong test; during #495 it produced exactly that, sampling
-self-query prompts while they were read as deep-research ones.
+```bash
+dotnet test --project tests/Rag.NET.Storage.Sqlite.Tests -c Release --filter "FullyQualifiedName~SqliteCostLedgerTests"
+```
 
-The guard lives in the repository root `Directory.Build.targets` and arms itself for any project MTP
-runs. **That is why the 6.2.41 migration needed no change to it**: it was written to key on the
-runner rather than on the property, and it began covering all 78 projects the moment the property
-moved into the shared props file.
+A filter that matches nothing ends with exit code 8, "Zero tests ran", instead of a green run.
 
-**Use the native xunit v3 runner instead**, which honours `-class`, `-method` and `-filter` (query
-syntax):
+Until #813 the runner ignored the filter and ran every test in the assembly, so the build refused it
+with `error RAGNET0001`. Older design records and commit messages still describe that.
+
+**The native xunit v3 runner** is the alternative. It takes `-class`, `-method` and `-filter`, not
+`--filter`:
 
 ```bash
 dotnet build tests/Rag.NET.Benchmarks.Quality.IntegrationTests -c Release
@@ -1321,37 +1315,23 @@ dotnet build tests/Rag.NET.Benchmarks.Quality.IntegrationTests -c Release
 ./tests/Rag.NET.Benchmarks.Quality.IntegrationTests/bin/Release/net11.0/Rag.NET.Benchmarks.Quality.IntegrationTests.exe   -class Rag.NET.Benchmarks.Quality.IntegrationTests.BeirDeepResearchTests
 ```
 
+It prints per-test output and the **skip reason** for skipped tests, which `dotnet test` suppresses.
+In the benchmark project, where almost everything is gated behind `RAGNET_*` environment variables,
+the skip reason is usually what you need to read: it names the variable to set.
+
 #### Selecting one dataset
 
-**One thing `--filter` could do that the native runner cannot: select a single theory data row.**
-Commands in this file used to read `--filter "DisplayName~BeirRealChunkingTests&DisplayName~arguana"`
-to run one BEIR dataset. Neither the simple filters nor the query filter language addresses a data
-row — `-method` and `-filter` both select the *theory* and run **all** of its rows. Verified
-2026-09-12.
+`dotnet test --filter` can select a single theory data row by display name, for example
+`--filter "DisplayName~BeirRealChunkingTests&DisplayName~arguana"`. Use `DisplayName`, because
+`FullyQualifiedName` stops at the method name and carries no theory arguments. The native runner's
+`-method` and `-filter` select the theory and run **all** of its rows.
 
-For BEIR that is a real cost difference, so the converted commands in this file say so inline rather
-than quietly running every dataset.
-
-**Corrected 2026-09-13.** This section previously said there was no environment variable that
-narrowed the dataset either, and then listed the one that does. **`RAGNET_BEIR_LONG_RUNS` takes a
-comma-separated list of dataset names** — `1` or `true` opts every dataset in, `0` or `false` opts
-out, and anything else is read as dataset names, *throwing* on a name the suite does not know rather
-than falling back to "everything" and turning a typo into the most expensive run available. See
-`BeirRunBudget.IsOptedInFor`.
-
-So the cost *is* narrowable for every cell the budget gates: a row for a dataset you did not select
-skips, and the run pays for the one you asked for.
+The expensive cells also need an opt-in. **`RAGNET_BEIR_LONG_RUNS` takes a comma-separated list of
+dataset names**: `1` or `true` opts every dataset in, `0` or `false` opts out, and anything else is
+read as dataset names, *throwing* on a name the suite does not know rather than falling back to
+"everything". See `BeirRunBudget.IsOptedInFor`. A row for a dataset you did not name skips, so the run
+pays only for the one you asked for:
 
 ```bash
 RAGNET_BEIR_LONG_RUNS=arguana   tests/Rag.NET.Benchmarks.Quality.IntegrationTests/bin/Release/net11.0/Rag.NET.Benchmarks.Quality.IntegrationTests.exe   -class "*BeirRealChunkingTests"
 ```
-
-**The filter-level limitation above is unchanged and still true**: no filter selects a theory data
-row, so the theory still *runs* and its other rows still appear — they skip rather than work. What
-was wrong was only the claim about environment variables, and the error came from enumerating the
-three names without reading what the second one does with its value.
-
-**It is worth preferring for a second reason:** it prints per-test output and the **skip reason** for
-skipped tests, which `dotnet test` suppresses. On this project, where almost everything is gated
-behind `RAGNET_*` environment variables, the skip reason is usually the thing you actually needed to
-read — it names the variable to set.

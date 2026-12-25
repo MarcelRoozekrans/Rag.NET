@@ -629,14 +629,9 @@ dotnet test tests/Rag.NET.Benchmarks.Quality.IntegrationTests
 
 **Run one dataset at a time.** SciFact is minutes; FiQA's parity leg alone is over an hour.
 
-**Corrected 2026-09-14.** This paragraph used to say to select with
-`--filter "DisplayName~arguana"`. That command no longer runs: `--filter` is **refused repo-wide**
-with `error RAGNET0001` since every test project moved to Microsoft.Testing.Platform — see
-[Narrowing a run](./ci.md#narrowing-a-run---filter-is-refused-everywhere). Phase 6.2.41 converted
-thirteen such commands and enumerated only `ci.md`'s, so this page kept telling readers to run
-something that errors before a test starts.
+Select it with `--filter "DisplayName~arguana"`; see [Narrowing a run](./ci.md#narrowing-a-run).
 
-**The expensive cells narrow by environment variable, not by filter.** `RAGNET_BEIR_LONG_RUNS`
+**The expensive cells also need an opt-in through an environment variable.** `RAGNET_BEIR_LONG_RUNS`
 takes a comma-separated list of dataset names, so only the ones you name opt in:
 
 ```bash
