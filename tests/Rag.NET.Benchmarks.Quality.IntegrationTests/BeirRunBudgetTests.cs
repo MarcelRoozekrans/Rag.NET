@@ -434,9 +434,8 @@ public sealed class BeirRunBudgetTests
             var printed = BeirRunBudget.ExplainFor(dataset, protocol);
             var expected = BeirRunBudget.OptInVariable + "=" + dataset;
 
-            // The COMMAND line, not the whole message. The message also warns against the VSTest
-            // filter by name, and a check over the prose would fail on its own caution — as this
-            // one did when it was first written.
+            // The COMMAND line, not the whole message. The prose around it may name the
+            // variable or a filter without being something a reader runs.
             var command = string.Empty;
             foreach (var line in printed.Split('\n'))
             {
@@ -456,15 +455,15 @@ public sealed class BeirRunBudgetTests
             if (command.Contains("--filter", StringComparison.Ordinal))
             {
                 failures.Add(
-                    $"{dataset} / {protocol} still prints --filter, which raises RAGNET0001 under " +
-                    "Microsoft.Testing.Platform and fails before a test runs.");
+                    $"{dataset} / {protocol} prints --filter, which only `dotnet test` takes. The built " +
+                    "executable this command starts stops with \"unknown option: --filter\".");
             }
         }
 
         Assert.True(
             failures.Count == 0,
-            "A cell's printed command must narrow to its own dataset, and must not use the VSTest " +
-            "filter the build refuses:" + Environment.NewLine +
+            "A cell's printed command must narrow to its own dataset, and must not pass the " +
+            "executable an option it does not have:" + Environment.NewLine +
             "  - " + string.Join(Environment.NewLine + "  - ", failures));
     }
 

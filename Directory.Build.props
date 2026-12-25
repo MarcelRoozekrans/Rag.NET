@@ -35,6 +35,9 @@
          PDB lives changed. dotnet pack says nothing when a DLL has no PDB, so the guard is
          tests/Rag.NET.PackageValidation.Tests, not the SDK. -->
     <DebugType>embedded</DebugType>
+    <!-- Files generated under obj/, such as AssemblyInfo.cs, are not in git, so their Source Link URL
+         returns 404. Their source is embedded in the PDB instead (#1069). -->
+    <EmbedUntrackedSources>true</EmbedUntrackedSources>
   </PropertyGroup>
 
   <!-- Deterministic build, CI only, and only for the shipped projects, which all live under src/.

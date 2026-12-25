@@ -100,6 +100,9 @@ internal static class EmbeddedPdbInspector
     /// <returns>The key and URL pairs, or <see langword="null"/> when the map is unusable.</returns>
     internal static List<(string Key, string Url)>? ParseSourceLinkMap(string json, List<string> problems)
     {
+        // Only this method's own problems decide the result. The caller's list may already hold others,
+        // and those must not hide what is wrong with the map or the documents (#1069).
+        var before = problems.Count;
         var map = new List<(string Key, string Url)>();
         try
         {
@@ -143,12 +146,12 @@ internal static class EmbeddedPdbInspector
             return null;
         }
 
-        if (map.Count == 0 && problems.Count == 0)
+        if (map.Count == 0 && problems.Count == before)
         {
             problems.Add("has a Source Link map with no documents");
         }
 
-        return problems.Count == 0 ? map : null;
+        return problems.Count == before ? map : null;
     }
 
     /// <summary>
@@ -251,8 +254,7 @@ internal static class EmbeddedPdbInspector
         return (sourceLinkJson, withEmbeddedSource);
     }
 
-    // A document with embedded source needs no URL. Every other document must sit under the
-    // deterministic /_/ root that ContinuousIntegrationBuild writes, and resolve through the map.
+    // A document with embedded source needs no URL.
     private static void AddDocumentProblems(
         MetadataReader pdb,
         List<(string Key, string Url)> map,
@@ -262,20 +264,39 @@ internal static class EmbeddedPdbInspector
         foreach (var handle in pdb.Documents)
         {
             var name = pdb.GetString(pdb.GetDocument(handle).Name);
-            if (withEmbeddedSource.Contains(handle))
+            if (!withEmbeddedSource.Contains(handle) && FindDocumentProblem(map, name) is { } problem)
             {
-                continue;
-            }
-
-            if (!name.StartsWith("/_/", StringComparison.Ordinal))
-            {
-                problems.Add($"has the document {name}, which is not under /_/; was it built with ContinuousIntegrationBuild?");
-            }
-            else if (ResolveSourceLink(map, name) is null)
-            {
-                problems.Add($"has the document {name}, which no Source Link entry maps");
+                problems.Add(problem);
             }
         }
+    }
+
+    /// <summary>
+    /// Finds why a document without embedded source would not open from its Source Link URL.
+    /// </summary>
+    /// <remarks>
+    /// The document must sit under the deterministic <c>/_/</c> root that
+    /// <c>ContinuousIntegrationBuild</c> writes, and resolve through the map. A generated file under
+    /// <c>obj/</c> matches the map too, but it is not in git, so its URL returns 404.
+    /// </remarks>
+    /// <param name="map">The pairs from <see cref="ParseSourceLinkMap"/>.</param>
+    /// <param name="name">The document path recorded in the PDB.</param>
+    /// <returns>The problem as a phrase, or <see langword="null"/> when there is none.</returns>
+    internal static string? FindDocumentProblem(List<(string Key, string Url)> map, string name)
+    {
+        if (!name.StartsWith("/_/", StringComparison.Ordinal))
+        {
+            return $"has the document {name}, which is not under /_/; was it built with ContinuousIntegrationBuild?";
+        }
+
+        if (name.Contains("/obj/", StringComparison.Ordinal))
+        {
+            return $"has the generated document {name} without its source; EmbedUntrackedSources embeds it";
+        }
+
+        return ResolveSourceLink(map, name) is null
+            ? $"has the document {name}, which no Source Link entry maps"
+            : null;
     }
 
     private static int CountWildcards(string text)
