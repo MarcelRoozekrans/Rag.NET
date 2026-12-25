@@ -88,7 +88,7 @@ flowchart TD
     G -- no --> H["Return accepted list<br>(order preserved)"]
 ```
 
-1. The chunks' vectors are read from the store when it implements [`IChunkEmbeddingLookup`](extending.md#optional-ichunkembeddinglookup). Chunks it has no vector for, or whose text changed since the search, are embedded in a single batch call to `IEmbeddingGenerator`; with a store without the capability that is all of them.
+1. In a pipeline call, the chunks' vectors are read from the store when it implements [`IChunkEmbeddingLookup`](extending.md#optional-ichunkembeddinglookup). Chunks it has no vector for, or whose text changed since the search, are embedded in a single batch call to `IEmbeddingGenerator`; with a store without the capability that is all of them.
 2. The filter iterates through the chunks in order (by relevance score, descending). Each chunk is accepted if its cosine similarity to every previously accepted chunk is below `RedundancyThreshold`.
 3. The accepted list is returned. Order is preserved.
 
@@ -124,7 +124,7 @@ var response = await pipeline.AskAsync("question", new RagOptions
 
 ### Cost
 
-With a store that implements `IChunkEmbeddingLookup`, the cost is one keyed read. Otherwise the embedding call dominates. For a batch of 10 chunks, expect 10–50 ms depending on your embedding provider. The cosine similarity loop is O(accepted × candidates) — quadratic in `TopK` — but is CPU-only and typically under 1 ms for `TopK <= 20`.
+In a pipeline call with a store that implements `IChunkEmbeddingLookup`, the cost is a keyed read, one per member for a federated store, and chunks without a usable stored vector are still embedded. Otherwise the embedding call dominates. For a batch of 10 chunks, expect 10–50 ms depending on your embedding provider. The cosine similarity loop is O(accepted × candidates) — quadratic in `TopK` — but is CPU-only and typically under 1 ms for `TopK <= 20`.
 
 See [benchmarks](../reference/benchmarks.md#redundancy-filter) for measured values.
 
@@ -141,7 +141,7 @@ public static class RedundancyFilter
 }
 ```
 
-`FilterAsync` is called internally by `RagPipeline.RetrieveAsync`. You can call it directly if you are composing your own retrieval pipeline outside of `IRagPipeline`.
+`FilterAsync` is called internally by `RagPipeline.RetrieveAsync`. You can call it directly if you are composing your own retrieval pipeline outside of `IRagPipeline`. A direct call does not read stored vectors and embeds every chunk.
 
 ## Maximal Marginal Relevance (MMR)
 
@@ -184,7 +184,7 @@ flowchart TD
     style MMR fill:#e8f4fd,stroke:#4a90d9
 ```
 
-The candidates' vectors come from the store when it implements [`IChunkEmbeddingLookup`](extending.md#optional-ichunkembeddinglookup), so only the query is embedded. A candidate the store has no vector for, or whose text changed since the search, is embedded with it. These are the vectors written at ingestion, so a chunk embedded with added context is compared with that context.
+In a pipeline call, the candidates' vectors come from the store when it implements [`IChunkEmbeddingLookup`](extending.md#optional-ichunkembeddinglookup), so only the query is embedded. A candidate the store has no vector for, or whose text changed since the search, is embedded with it. These are the vectors written at ingestion, so a chunk embedded with added context is compared with that context.
 
 If embedding fails, the pipeline logs a warning and returns candidates in their original score order.
 
@@ -219,7 +219,7 @@ var results = await pipeline.RetrieveAsync("query", new RetrievalOptions
 | **Goal** | Remove near-duplicates | Select diverse, relevant results |
 | **Scoring** | Binary (keep / drop) | Continuous MMR score |
 | **Query-aware** | No | Yes — relevance to query is part of the score |
-| **Cost** | One batch embed | Two embed calls (query + chunks) |
+| **Cost** | Embeds the chunks without a stored vector | Embeds the query, and the chunks without a stored vector |
 
 They can be used together. The redundancy filter runs before MMR in the decorator chain — MMR then selects the diverse subset from the already-deduplicated candidates.
 
@@ -242,7 +242,7 @@ public static class MmrSelector
 }
 ```
 
-`SelectAsync` is called internally by `MmrRetriever`. You can call it directly if you are composing your own retrieval pipeline outside of `IRagPipeline`.
+`SelectAsync` is called internally by `MmrRetriever`. You can call it directly if you are composing your own retrieval pipeline outside of `IRagPipeline`. A direct call does not read stored vectors and embeds the query and every candidate.
 
 ## Execution order
 

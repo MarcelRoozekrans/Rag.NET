@@ -21,6 +21,12 @@ namespace Rag.NET.Abstractions;
 /// pipeline embeds that result instead.
 /// </para>
 /// <para>
+/// <b>The vectors are not checked against the current embedding model.</b> A store does not record
+/// which model wrote a vector. A different width is noticed and the candidates are embedded instead;
+/// another model of the same width is not. The search compares the query with those same vectors, so
+/// re-index after changing the model.
+/// </para>
+/// <para>
 /// <b>Probed on the registered instance, like <see cref="IChunkLookup"/>.</b> A decorator
 /// implements the interface so that it can forward, and overrides
 /// <see cref="SupportsChunkEmbeddingLookup"/> to report what its inner store can do. Check that

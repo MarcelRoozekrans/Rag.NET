@@ -130,13 +130,19 @@ public class ResilientVectorStore : IVectorStore, IScoreScaleAware, IChunkLookup
 
     /// <inheritdoc/>
     /// <remarks>
-    /// Not retried, like <see cref="GetChunksAsync"/>: a caller that gets no embeddings computes them.
-    /// An unsupported inner store returns nothing; check <see cref="SupportsChunkEmbeddingLookup"/> first.
+    /// Runs through the resilience pipeline, unlike <see cref="GetChunksAsync"/>: it follows a search
+    /// in the same query, and an open circuit breaker has to stop it too. The caller embeds the
+    /// chunks itself when it fails. An unsupported inner store returns nothing; check
+    /// <see cref="SupportsChunkEmbeddingLookup"/> first.
     /// </remarks>
     public Task<IReadOnlyList<EmbeddedChunk>> GetEmbeddedChunksAsync(
         IReadOnlyList<ChunkKey> keys, CancellationToken cancellationToken = default) =>
         Inner is IChunkEmbeddingLookup { SupportsChunkEmbeddingLookup: true } lookup
-            ? lookup.GetEmbeddedChunksAsync(keys, cancellationToken)
+            ? Pipeline.ExecuteAsync(
+                static async (state, ct) =>
+                    await state.lookup.GetEmbeddedChunksAsync(state.keys, ct).ConfigureAwait(false),
+                (lookup, keys),
+                cancellationToken).AsTask()
             : Task.FromResult<IReadOnlyList<EmbeddedChunk>>([]);
 
     /// <summary>Whether the inner store can count chunks by metadata.</summary>

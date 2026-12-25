@@ -201,48 +201,66 @@ public sealed class FederatedVectorStore : IVectorStore, IScoreScaleAware, IChun
         return found.Values.ToList();
     }
 
-    /// <summary>Whether any federated store can return stored embeddings.</summary>
-    /// <remarks>Any, not all, as for <see cref="SupportsChunkLookup"/>: a chunk that is not returned is embedded again.</remarks>
+    /// <summary>Whether every federated store can return stored embeddings.</summary>
+    /// <remarks>
+    /// All, not any, unlike <see cref="SupportsChunkLookup"/>: a member that cannot answer may hold
+    /// the chunk with another vector, and the lookup could not tell.
+    /// </remarks>
     public bool SupportsChunkEmbeddingLookup
     {
         get
         {
             for (var i = 0; i < _stores.Count; i++)
             {
-                if (_stores[i] is IChunkEmbeddingLookup { SupportsChunkEmbeddingLookup: true })
+                if (_stores[i] is not IChunkEmbeddingLookup { SupportsChunkEmbeddingLookup: true })
                 {
-                    return true;
+                    return false;
                 }
             }
 
-            return false;
+            return true;
         }
     }
 
     /// <inheritdoc/>
     /// <remarks>
-    /// First store to hold a key wins, in registration order, as in <see cref="GetChunksAsync"/>.
+    /// A chunk that the stores hold with different vectors is left out, so the caller embeds it. A
+    /// search hit comes from one store, possibly the only one its filter let through, and a key does
+    /// not say which. Taking the first store's vector, as <see cref="GetChunksAsync"/> takes its
+    /// chunk, could let a store that did not supply the hit decide what is selected.
     /// </remarks>
     public async Task<IReadOnlyList<EmbeddedChunk>> GetEmbeddedChunksAsync(
         IReadOnlyList<ChunkKey> keys, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(keys);
 
+        if (!SupportsChunkEmbeddingLookup)
+        {
+            return [];
+        }
+
         var found = new Dictionary<ChunkKey, EmbeddedChunk>(keys.Count);
+        var disputed = new HashSet<ChunkKey>();
 
         for (var i = 0; i < _stores.Count; i++)
         {
-            if (_stores[i] is not IChunkEmbeddingLookup { SupportsChunkEmbeddingLookup: true } lookup)
-            {
-                continue;
-            }
-
-            var chunks = await lookup.GetEmbeddedChunksAsync(keys, cancellationToken).ConfigureAwait(false);
+            var chunks = await ((IChunkEmbeddingLookup)_stores[i])
+                .GetEmbeddedChunksAsync(keys, cancellationToken).ConfigureAwait(false);
             for (var j = 0; j < chunks.Count; j++)
             {
                 var chunk = chunks[j].Chunk;
-                _ = found.TryAdd(new ChunkKey(chunk.DocumentId.Value, chunk.ChunkIndex), chunks[j]);
+                var key = new ChunkKey(chunk.DocumentId.Value, chunk.ChunkIndex);
+                if (!found.TryAdd(key, chunks[j])
+                    && !found[key].Embedding.Span.SequenceEqual(chunks[j].Embedding.Span))
+                {
+                    _ = disputed.Add(key);
+                }
             }
+        }
+
+        foreach (var key in disputed)
+        {
+            _ = found.Remove(key);
         }
 
         return found.Values.ToList();

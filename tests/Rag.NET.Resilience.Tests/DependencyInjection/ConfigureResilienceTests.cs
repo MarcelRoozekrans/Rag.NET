@@ -946,6 +946,29 @@ public class ConfigureResilienceTests
     }
 
     /// <summary>
+    /// The embedding lookup follows a search in the same query, so an open circuit breaker must stop
+    /// it too. Its caller then embeds the candidates instead.
+    /// </summary>
+    [Fact]
+    public async Task EmbeddingLookup_RunsThroughTheResiliencePipeline()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var inner = new InMemoryVectorStore();
+        var breaker = new Polly.CircuitBreaker.CircuitBreakerManualControl();
+        var decorated = (IChunkEmbeddingLookup)ResilientVectorStore.Create(
+            inner,
+            new ResiliencePipelineBuilder()
+                .AddCircuitBreaker(new Polly.CircuitBreaker.CircuitBreakerStrategyOptions { ManualControl = breaker })
+                .Build());
+
+        Assert.Empty(await decorated.GetEmbeddedChunksAsync([new ChunkKey("doc", 0)], ct));
+        await breaker.IsolateAsync(ct);
+
+        await Assert.ThrowsAsync<Polly.CircuitBreaker.IsolatedCircuitException>(
+            () => decorated.GetEmbeddedChunksAsync([new ChunkKey("doc", 0)], ct));
+    }
+
+    /// <summary>
     /// The defect #544 names: <c>EnsembleBehavior</c> probes the resolved <see cref="IVectorStore"/>,
     /// so a decorator that does not implement <see cref="IHybridSearchable"/> makes native hybrid
     /// dispatch unreachable — silently, and since 6.2.36 taking semantic ranking with it.

@@ -285,8 +285,13 @@ and rewriting guards change a result's text and keep its key.
 
 Keys with no stored embedding are absent from the result, and the order is unspecified, as for
 `IChunkLookup`. `SupportsChunkEmbeddingLookup` works like `SupportsChunkLookup`:
-`ResilientVectorStore` reports what its inner store can do, and `FederatedVectorStore` whether *any*
-member can.
+`ResilientVectorStore` reports what its inner store can do, and `FederatedVectorStore` whether *every*
+member can. A federation leaves out a chunk that its members hold with different vectors, and that
+candidate is embedded.
+
+The vectors are not checked against the current embedding model. A different width is noticed, and the
+candidates are embedded instead. Another model of the same width is not noticed: until re-indexing is
+done, MMR and the redundancy filter compare old and new vectors, as the search itself does.
 
 **Currently implemented by:** `InMemoryVectorStore` and `PgVectorStore`, and forwarded by
 `ResilientVectorStore` and `FederatedVectorStore`. With any other store the candidates are embedded.
