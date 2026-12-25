@@ -13,7 +13,8 @@ documents. Round 2: the same for an issue's comments in Linear. CodeRabbit revie
 `TransportFailed` where they throw today; the operator chose both. It was cut before the review
 rounds of #1349, so rebase it on main first, and it needs the suppression files.
 
-**Filed from #1349's CI:** #1350, the one-second regex timeout in `BookChunkingStrategy`.
+**Filed from CI on 2026-12-25:** #1350, the one-second regex timeout in `BookChunkingStrategy`, and
+#1352, the WireMock fixture that releases and rebinds its port in record mode.
 
 **Merged on 2026-12-25:** #1339, `f56ca2ac`: ModelContextProtocol 2.5, MsgReader 6.2.2 and Whisper.net
 1.9.6 on net11.0 only, because their net10.0 assets depend on 11.x runtime packages. #1340,
@@ -23,8 +24,9 @@ rounds of #1349, so rebase it on main first, and it needs the suppression files.
 #1342, `bcf23417`: removes the RAGNET0001 filter guard and embeds generated sources in the PDBs,
 closes #1038 and #1069.
 
-**Open:** Release PR #1347, 3.11.2, waits for the operator. gergroen's #1344, #1345 and #1346 add public API and need the operator's request
-before a merge. The operator decided on 2026-12-25 that CodeRabbit must approve before a merge, so the
+**3.11.2 released** on 2026-12-25: release PR #1347, `9c0e0abc`.
+
+**Open:** gergroen's #1344, #1345 and #1346 add public API and need the operator's request before a merge. The operator decided on 2026-12-25 that CodeRabbit must approve before a merge, so the
 admin bypass of the review rule is off. CodeRabbit gives one review an hour here.
 
 **State on 2026-12-12**, before the entries above: **3.10.1 released**: release PR #1267 merged
