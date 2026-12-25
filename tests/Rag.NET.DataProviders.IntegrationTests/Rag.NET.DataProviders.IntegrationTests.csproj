@@ -35,4 +35,9 @@
     <Content Include="Cassettes\**\*" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- Linked: there is no shared unit-test library. Used by the REST connector tests (#1298). -->
+    <Compile Include="..\Shared\JsonContextParity.cs" Link="JsonContextParity.cs" />
+    <Compile Include="..\Shared\RestStubHandler.cs" Link="RestStubHandler.cs" />
+  </ItemGroup>
 </Project>

@@ -195,6 +195,8 @@ public sealed class SlackDataProvider : FileContentProviderBase
                 throw new InvalidOperationException(
                     string.Create(CultureInfo.InvariantCulture,
                         $"Slack API error: {data.Error}"));
+            if (!data.HasChannels)
+                return (null, new RagError.HttpFailed(System.Net.HttpStatusCode.NoContent, "The Slack channel list response has no 'channels' list."));
             channels.AddRange(data.Channels);
             cursor = string.IsNullOrEmpty(data.ResponseMetadata?.NextCursor)
                 ? null : data.ResponseMetadata.NextCursor;
@@ -222,6 +224,9 @@ public sealed class SlackDataProvider : FileContentProviderBase
                 throw new InvalidOperationException(
                     string.Create(CultureInfo.InvariantCulture,
                         $"Slack API error: {data.Error}"));
+            if (!data.HasMessages)
+                return (null, new RagError.HttpFailed(
+                    System.Net.HttpStatusCode.NoContent, $"The Slack history response for channel {channelId} has no 'messages' list."));
             messages.AddRange(data.Messages);
             cursor = string.IsNullOrEmpty(data.ResponseMetadata?.NextCursor)
                 ? null : data.ResponseMetadata.NextCursor;
@@ -269,6 +274,10 @@ public sealed class SlackDataProvider : FileContentProviderBase
                         string.Create(CultureInfo.InvariantCulture,
                             $"Slack API error: {replies.Error}"));
 
+                if (!replies.HasMessages)
+                    return (null, new RagError.HttpFailed(
+                        System.Net.HttpStatusCode.NoContent, $"The Slack replies response for thread {msg.ThreadTs} has no 'messages' list."));
+
                 for (int ri = 1; ri < replies.Messages.Count; ri++)  // skip parent (index 0)
                 {
                     var reply     = replies.Messages[ri];
@@ -299,7 +308,7 @@ public sealed class SlackDataProvider : FileContentProviderBase
             _userCache[userId] = userId;
             return userId;
         }
-        name = result.Value.User?.RealName ?? userId;
+        name = result.Value.User is { RealName.Length: > 0 } user ? user.RealName : userId;
         _userCache[userId] = name;
         return name;
     }

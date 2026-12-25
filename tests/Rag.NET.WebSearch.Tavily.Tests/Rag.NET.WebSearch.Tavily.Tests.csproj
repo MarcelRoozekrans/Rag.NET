@@ -14,8 +14,7 @@
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
   </ItemGroup>
   <ItemGroup>
-    <!-- Linked: there is no shared unit-test library. Checks the source-generated JSON context (#1298). -->
-    <Compile Include="..\Shared\JsonContextParity.cs" Link="JsonContextParity.cs" />
+    <!-- Linked: there is no shared unit-test library. Drives the real generated client (#1298). -->
     <Compile Include="..\Shared\RestStubHandler.cs" Link="RestStubHandler.cs" />
   </ItemGroup>
 </Project>

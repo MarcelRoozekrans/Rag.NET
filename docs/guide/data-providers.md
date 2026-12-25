@@ -1263,6 +1263,7 @@ Only step 2 is reserved-key guarded. Base metadata is deliberately left unguarde
 | 429 Too Many Requests (Confluence / Jira) | Atlassian rate limits; the ZeroAlloc.Rest HTTP client retries automatically via the resilience pipeline |
 | 429 Too Many Requests (Notion) | Notion API rate-limits at ~3 requests/second; the resilience pipeline retries with back-off |
 | 429 Too Many Requests (Asana / Slack) | Handled by the resilience pipeline; consider reducing concurrency if limits are hit frequently |
+| Success response without its list (Asana, Linear, Notion, Slack, Zendesk) | A `null` or missing list, such as Asana's `data`, surfaces as `RagError.HttpFailed` and ends the listing, so full cleanup is skipped rather than treating every document as deleted |
 | Slack `invalid_auth` / `token_revoked` | Exception propagated; re-issue the bot token and redeploy |
 | Microsoft Teams Graph errors | Handled the same way as SharePoint/OneDrive Graph errors; check app permissions (`ChannelMessage.Read.All`) |
 | Gmail IMAP connection refused | Check that IMAP is enabled for the mailbox and that the OAuth2 token has the `https://mail.google.com/` scope |
