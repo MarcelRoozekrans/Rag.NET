@@ -64,9 +64,11 @@ public class QdrantSparseClearTests : IAsyncLifetime
         Assert.True(_sut.SupportsDeleteSparseVectors);
         await _sut.DeleteSparseVectorsAsync("clear-range", -1, 1, ct);
 
+        using var recorder = new SpanRecorder();
         var hits = await _sut.SearchSparseAsync(Sparse(), new SearchOptions { TopK = 20 }, ct);
         string[] found = [.. hits.Select(h => $"{h.Chunk.DocumentId.Value}#{h.Chunk.ChunkIndex}").Order(StringComparer.Ordinal)];
         Assert.Equal(["clear-other#0", "clear-range#-2", "clear-range#2"], found);
+        Assert.Equal($"retrieval {CollectionName}", Assert.Single(recorder.Spans).DisplayName);
 
         var dense = await _sut.SearchAsync(new[] { 1f, 0f, 0f }, new SearchOptions { TopK = 20 }, ct);
         Assert.Equal(6, dense.Count);

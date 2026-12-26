@@ -25,7 +25,7 @@ public sealed class ParseBehavior : IIngestionBehavior
         Func<IngestionContext, CancellationToken, ValueTask<IngestionResult>> next)
     {
         using var activity = RagTelemetry.ActivitySource.StartActivity("ragnet.parse");
-        activity?.SetTag("document.id", ctx.Metadata.DocumentId.Value);
+        activity?.SetRagNetTag("ragnet.document.id", ctx.Metadata.DocumentId.Value);
 
         var contentType = ctx.Metadata.ResolveContentType();
         var parser = Parsers.FirstOrDefault(p => p.CanParse(contentType));
@@ -35,15 +35,15 @@ public sealed class ParseBehavior : IIngestionBehavior
             throw new NoParserFoundException(contentType);
         }
 
-        activity?.SetTag("parser.type", parser.GetType().Name);
+        activity?.SetRagNetTag("ragnet.parser.type", parser.GetType().Name);
 
         if (ChunkingStrategy is IDocumentChunkingStrategy docStrategy)
             await ChunkDocumentAsync(ctx, parser, docStrategy, ct).ConfigureAwait(false);
         else
             await ChunkPerSectionAsync(ctx, parser, ct).ConfigureAwait(false);
 
-        activity?.SetTag("section.count", ctx.Sections.Count);
-        activity?.SetTag("chunk.count", ctx.Chunks.Count);
+        activity?.SetRagNetTag("ragnet.section.count", ctx.Sections.Count);
+        activity?.SetRagNetTag("ragnet.chunk.count", ctx.Chunks.Count);
 
         if (RefinementStrategy is not null)
             await ApplyRefinementAsync(ctx, ct).ConfigureAwait(false);

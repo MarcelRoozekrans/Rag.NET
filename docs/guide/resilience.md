@@ -121,7 +121,7 @@ The per-minute budget is spread over 1-second replenishment periods (`TokensPerP
 - An embedding call acquires one permit per *call*, not per embedded value — chunk batching makes the call the natural unit of provider load.
 - **Under the documented stacking** (rate limiter outside the fallback chain — see below), one permit covers the *entire* fallback sequence: a request that falls through three providers consumed one permit, not three.
 
-Wait time is observable via the `ragnet.ratelimit.wait.duration` histogram (ms; tagged `surface=chat|embedding`, `outcome=granted|rejected|cancelled|faulted`).
+Wait time is observable via the `ragnet.ratelimit.wait.duration` histogram (ms, seconds from 4.0.0; tagged `ragnet.surface=chat|embedding`, `ragnet.outcome=granted|rejected|cancelled|faulted`).
 
 ## Cost budgeting
 
@@ -162,7 +162,7 @@ Things to know:
 - Windows are UTC calendar windows: `Day` is the current UTC date, `Month` runs from the first of the current UTC month.
 - Every gated call currently reads the ledger (once per configured window). Caching gate reads for a short interval is noted as future work should ledger reads ever become a bottleneck.
 
-Usage is also observable via the `ragnet.llm.tokens` counter (tagged `direction=in|out`, `surface=chat|embedding`) and the `ragnet.llm.cost` counter (tagged `surface`; unit nominally "usd" — actually the options' currency). The `surface` tag name is shared with the rate-limit histogram.
+Usage is also observable via the `ragnet.llm.tokens` counter (tagged `ragnet.direction=in|out`, `ragnet.surface=chat|embedding`) and the `ragnet.llm.cost` counter (tagged `ragnet.surface`; unit nominally "usd" — actually the options' currency). The `ragnet.surface` tag name is shared with the rate-limit histogram.
 
 ## Per-operation call budgets
 
@@ -191,7 +191,7 @@ This is the one refusal that degrades. `CallRefusedException.AllowsDegradation` 
 - **Per-call overrides.** `RetrievalOptions.MaxLlmCalls` and `MaxLlmTokens`, and the same two on `IngestionOptions`, replace the defaults for one call. `AskAsync` takes them through `RagOptions.Retrieval`. Without `UseCallBudgets` nothing would enforce them, so the call fails with `RagError.ValidationFailed`.
 - **What counts.** Chat calls only; embedding calls are not counted. A call that fails still counts. Calls are admitted atomically, so parallel calls in one scope never exceed the call cap. The token cap is checked before each call against the tokens recorded so far, so a scope can go over it by the calls in flight. Tokens come from the provider's reported usage, or a `cl100k_base` estimate when it reports none.
 - **Strict mode.** With `Strict = true`, a chat call outside any scope is refused with `UnbudgetedCallException`, which does not degrade: it means something calls the model outside a Rag.NET operation. Rebuilds, answer engines called directly, conversation memory, GraphRAG local search, the query sanitiser decorator and the evaluation package open an uncapped scope, so strict mode lets them through. Wrap your own calls in `LlmCallScope.BeginUncapped()`.
-- **Telemetry.** The `ragnet.query`, `ragnet.retrieve` and `ragnet.ingest` spans carry `llm.calls` and `llm.tokens`, plus `llm.calls.limit` and `llm.tokens.limit` when a cap applied. A refused call logs a warning naming the scope and the cap.
+- **Telemetry.** The `ragnet.query`, `ragnet.retrieve` and `ragnet.ingest` spans carry `ragnet.llm.calls` and `ragnet.llm.tokens`, plus `ragnet.llm.calls.limit` and `ragnet.llm.tokens.limit` when a cap applied. A refused call logs a warning naming the scope and the cap.
 
 Register `UseCallBudgets` after the client, and after any retry or fallback decorator: each call through it counts once, so retries and fallbacks registered before it, inside it, spend one call between them. A retry registered after it, outside it, calls through it on every attempt and spends a call per attempt.
 

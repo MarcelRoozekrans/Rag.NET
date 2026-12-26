@@ -170,9 +170,9 @@ public sealed class GraphGlobalSearchBehavior : IRetrievalBehavior
             return handedDown.Count == 0 ? results : otherResults.AsReadOnly();
 
         using var activity = RagTelemetrySource.ActivitySource.StartActivity("ragnet.graphrag.search");
-        activity?.SetTag("graphrag.search.mode", "global");
-        activity?.SetTag("graphrag.community.count", communityReports.Count);
-        activity?.SetTag("graphrag.community.refetched", fetched);
+        activity?.SetRagNetTag("ragnet.graphrag.search.mode", "global");
+        activity?.SetRagNetTag("ragnet.graphrag.community.count", communityReports.Count);
+        activity?.SetRagNetTag("ragnet.graphrag.community.refetched", fetched);
 
         var synthesized = await MapReduce(ctx, communityReports, ct).ConfigureAwait(false);
         return PrependSynthesized(synthesized, otherResults);

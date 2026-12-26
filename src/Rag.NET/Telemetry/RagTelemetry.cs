@@ -23,6 +23,7 @@ internal static class RagTelemetry
         Meter.CreateHistogram<double>("ragnet.retrieve.duration", "ms", "End-to-end retrieval time per query");
     internal static readonly Histogram<double> AskDuration =
         Meter.CreateHistogram<double>("ragnet.ask.duration", "ms", "Answer generation time per query");
+    // Tag names below are written without their "ragnet." prefix; see AddRagNetTag.
     // Tagged surface=chat|embedding and outcome=granted|rejected|cancelled|faulted
     // ("rejected" only for the two deliberate rejections — queue overflow and
     // over-capacity permits; unexpected failures record "faulted"). Recorded for
@@ -56,4 +57,17 @@ internal static class RagTelemetry
     // user-supplied CostBudgetOptions prices are quoted in.
     internal static readonly Counter<double> LlmCost =
         Meter.CreateCounter<double>("ragnet.llm.cost", "usd", "LLM spend computed from configured prices");
+
+    /// <summary>
+    /// Adds a metric tag Rag.NET defines, under its name and, until 4.0.0, under the name without
+    /// the <c>ragnet.</c> prefix. The counterpart of <see cref="RagTelemetrySource.SetRagNetTag"/>.
+    /// </summary>
+    /// <param name="tags">The tags of one measurement.</param>
+    /// <param name="name">The tag's full name, <c>ragnet.</c> included.</param>
+    /// <param name="value">The value.</param>
+    internal static void AddRagNetTag(ref this TagList tags, string name, object? value)
+    {
+        tags.Add(name, value);
+        tags.Add(name[RagTelemetrySource.AttributePrefix.Length..], value);
+    }
 }

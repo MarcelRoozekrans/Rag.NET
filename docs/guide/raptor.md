@@ -426,9 +426,9 @@ count can come in below the floor. A hard per-cluster bound would need clusters 
 assignment, which this deliberately does not do. Whether that is needed in practice is a question
 for measurement on real corpora, not an assumption to make ahead of the data.
 
-**How the average-versus-maximum gap is observed in practice.** `raptor.cluster.count` alone cannot
+**How the average-versus-maximum gap is observed in practice.** `ragnet.raptor.cluster.count` alone cannot
 tell an even split from one lopsided cluster absorbing most of the level — both produce the same
-count. The `ragnet.raptor.summarize` span also carries `raptor.cluster.max.size`, the largest
+count. The `ragnet.raptor.summarize` span also carries `ragnet.raptor.cluster.max.size`, the largest
 delivered cluster's chunk count, specifically so that gap is visible rather than assumed: if it
 tracks close to `count / raptor.cluster.count` across real corpora, the floor is sufficient on its
 own; if it runs far above that, that is evidence a hard per-cluster split is needed. See

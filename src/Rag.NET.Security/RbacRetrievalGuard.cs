@@ -45,8 +45,8 @@ public sealed partial class RbacRetrievalGuard : IRetrievalGuard
     public IReadOnlyList<SearchResult> Inspect(IReadOnlyList<SearchResult> results)
     {
         using var activity = RagTelemetrySource.ActivitySource.StartActivity("ragnet.security.guard");
-        activity?.SetTag("security.guard.type", "rbac");
-        activity?.SetTag("security.guard.action", "drop");
+        activity?.SetRagNetTag("ragnet.security.guard.type", "rbac");
+        activity?.SetRagNetTag("ragnet.security.guard.action", "drop");
 
         var callerRoles = callerContext.GetRoles();
 
@@ -76,7 +76,7 @@ public sealed partial class RbacRetrievalGuard : IRetrievalGuard
 
             filtered?.Add(result);
         }
-        activity?.SetTag("security.chunks.affected", results.Count - (filtered?.Count ?? results.Count));
+        activity?.SetRagNetTag("ragnet.security.chunks.affected", results.Count - (filtered?.Count ?? results.Count));
         return filtered is not null ? filtered.AsReadOnly() : results;
     }
 

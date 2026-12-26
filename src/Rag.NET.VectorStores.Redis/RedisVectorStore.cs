@@ -377,8 +377,8 @@ public sealed class RedisVectorStore
         await EnsureInitialisedAsync(cancellationToken).ConfigureAwait(false);
 
         using var activity = RagTelemetrySource.ActivitySource.StartActivity("ragnet.vectorstore.upsert");
-        activity?.SetTag("vector.store", nameof(RedisVectorStore));
-        activity?.SetTag("chunk.count", chunks.Count);
+        activity?.SetRagNetTag("ragnet.vector.store", nameof(RedisVectorStore));
+        activity?.SetRagNetTag("ragnet.chunk.count", chunks.Count);
 
         var database = Database;
         for (var i = 0; i < chunks.Count; i++)
@@ -433,8 +433,8 @@ public sealed class RedisVectorStore
         }
 
         using var activity = RagTelemetrySource.ActivitySource.StartActivity("ragnet.vectorstore.search");
-        activity?.SetTag("vector.store", nameof(RedisVectorStore));
-        activity?.SetTag("top.k", options.TopK);
+        activity?.SetRagNetTag("ragnet.vector.store", nameof(RedisVectorStore));
+        activity?.SetRagNetTag("ragnet.top.k", options.TopK);
 
         var filterPrefix = BuildFilterPrefix(options.MetadataFilter);
         var query = new Query($"{filterPrefix}=>[KNN {options.TopK.ToString(CultureInfo.InvariantCulture)} @{EmbeddingField} $vec AS {ScoreField}]")
@@ -444,7 +444,8 @@ public sealed class RedisVectorStore
             .Dialect(2);
         query.Limit(0, options.TopK);
 
-        var response = await Database.FT().SearchAsync(_indexName, query).ConfigureAwait(false);
+        var response = await RetrievalSpan.TraceAsync(
+            _indexName, () => Database.FT().SearchAsync(_indexName, query)).ConfigureAwait(false);
 
         var results = new List<SearchResult>(response.Documents.Count);
         foreach (ref readonly var document in CollectionsMarshal.AsSpan(response.Documents))
@@ -471,7 +472,7 @@ public sealed class RedisVectorStore
             });
         }
 
-        activity?.SetTag("result.count", results.Count);
+        activity?.SetRagNetTag("ragnet.result.count", results.Count);
         return results;
     }
 

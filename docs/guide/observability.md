@@ -63,7 +63,7 @@ The pipeline creates `Activity` spans for the three pipeline operations using an
 
 ### Activity names
 
-Every span name is prefixed `ragnet.`. The names are string literals in the pipeline rather than public constants — the source name and the span names are the public identity, and the `ActivitySource` itself is internal.
+The pipeline's own spans are prefixed `ragnet.`. The model-call and retrieval spans below the table are not, so a filter on that prefix leaves them out. The names are string literals in the pipeline rather than public constants — the source name and the span names are the public identity, and the `ActivitySource` itself is internal.
 
 | Span | Opened by |
 |------|-----------|
@@ -77,6 +77,8 @@ Every span name is prefixed `ragnet.`. The names are string literals in the pipe
 | `ragnet.store` | `StorageBehavior` |
 
 `RetrieveAsync` opens `ragnet.query` too, even though it usually encloses a single `ragnet.retrieve`. It reads like redundancy and is not: a fan-out retriever such as `DeepResearchRetriever` calls the inner retriever once per sub-question, so one `RetrieveAsync` can open several sibling `ragnet.retrieve` spans with nothing above them. The enclosing span is what keeps those one operation rather than several.
+
+Inside these, the model calls and vector store searches emit the `chat`, `embeddings` and `retrieval` spans of the OpenTelemetry GenAI conventions, so a tool that knows those conventions can read a pipeline's traces. Searches of `InMemoryVectorStore` emit no `retrieval` span, and a model client registered after `AddRagNet` returned is not instrumented. See [GenAI spans](../reference/opentelemetry.md#genai-spans-chat-embeddings-and-retrieval).
 
 ### Setup with OpenTelemetry SDK
 

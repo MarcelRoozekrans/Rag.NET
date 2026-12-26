@@ -147,11 +147,11 @@ public sealed partial class GraphRagSearch : IGraphRagSearch
         ArgumentNullException.ThrowIfNull(history);
 
         using var activity = RagTelemetrySource.ActivitySource.StartActivity("ragnet.graphrag.search");
-        activity?.SetTag("graphrag.search.mode", "local");
+        activity?.SetRagNetTag("ragnet.graphrag.search.mode", "local");
 
         var foldedQuery = FoldHistoryIntoQuery(query, history);
         var entities = await SelectEntitiesAsync(foldedQuery, cancellationToken).ConfigureAwait(false);
-        activity?.SetTag("graphrag.entity.count", entities.Count);
+        activity?.SetRagNetTag("ragnet.graphrag.entity.count", entities.Count);
 
         if (entities.Count == 0)
         {
@@ -166,9 +166,9 @@ public sealed partial class GraphRagSearch : IGraphRagSearch
         var inputs = await CollectAsync(entities, cancellationToken).ConfigureAwait(false);
         var context = _builder.Build(inputs with { ConversationHistory = history });
 
-        activity?.SetTag("graphrag.context.tokens", context.TokenCount);
-        activity?.SetTag("graphrag.context.relationships", context.Relationships.Rendered);
-        activity?.SetTag("graphrag.context.sources", context.Sources.Rendered);
+        activity?.SetRagNetTag("ragnet.graphrag.context.tokens", context.TokenCount);
+        activity?.SetRagNetTag("ragnet.graphrag.context.relationships", context.Relationships.Rendered);
+        activity?.SetRagNetTag("ragnet.graphrag.context.sources", context.Sources.Rendered);
         return context;
     }
 

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Rag.NET.Models;
 using Rag.NET.Models.Options;
+using Rag.NET.Testing;
 using Xunit;
 
 namespace Rag.NET.Pinecone.Tests;
@@ -66,9 +67,10 @@ public class PineconeVectorStoreTelemetryTests(PineconeContainerFixture fixture)
             Assert.Equal(indexName, upsertSpan.GetTagItem("vectorstore.collection"));
             Assert.Equal(1, upsertSpan.GetTagItem("vectorstore.batch.size"));
 
-            var searchSpan = ours.SingleOrDefault(a => string.Equals(a.OperationName, "ragnet.vectorstore.search", StringComparison.Ordinal));
-            Assert.NotNull(searchSpan);
+            var searchSpan = Assert.Single(ours, a => string.Equals(a.OperationName, "ragnet.vectorstore.search", StringComparison.Ordinal));
             Assert.Equal(nameof(PineconeVectorStore), searchSpan.GetTagItem("vector.store"));
+
+            RetrievalSpanAssert.InsideTheSearchSpan(ours);
 
             var deleteSpan = ours.SingleOrDefault(a => string.Equals(a.OperationName, "ragnet.vectorstore.delete", StringComparison.Ordinal));
             Assert.NotNull(deleteSpan);

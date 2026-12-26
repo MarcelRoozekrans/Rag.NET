@@ -15,7 +15,7 @@ public sealed class NamedPipelineTests
         var embedder = Substitute.For<IEmbeddingGenerator<string, Embedding<float>>>();
         embedder.GenerateAsync(Arg.Any<IEnumerable<string>>(), Arg.Any<EmbeddingGenerationOptions?>(), Arg.Any<CancellationToken>())
             .Returns(new GeneratedEmbeddings<Embedding<float>>([new Embedding<float>(new float[] { 0.1f })]));
-        return embedder;
+        return embedder.Findable();
     }
 
     [Fact]
@@ -135,8 +135,8 @@ public sealed class NamedPipelineTests
         _ = factory.Get("support");
 
         // Resolved through each child, it is the one the root holds — not "docs"'s own registration.
-        Assert.Same(embedder, factory.ProviderFor("docs").GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>());
-        Assert.Same(embedder, factory.ProviderFor("support").GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>());
+        Assert.Same(embedder, factory.ProviderFor("docs").GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>().Registered());
+        Assert.Same(embedder, factory.ProviderFor("support").GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>().Registered());
         Assert.Single(factory.ProviderFor("docs").GetServices<IEmbeddingGenerator<string, Embedding<float>>>());
     }
 

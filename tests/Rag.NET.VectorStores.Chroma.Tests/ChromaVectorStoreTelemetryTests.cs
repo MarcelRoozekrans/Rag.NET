@@ -76,6 +76,8 @@ public class ChromaVectorStoreTelemetryTests : IAsyncLifetime
         Assert.Equal(nameof(ChromaVectorStore), searchSpan.GetTagItem("vector.store"));
         Assert.Equal(1, searchSpan.GetTagItem("vectorstore.result.count"));
 
+        RetrievalSpanAssert.InsideTheSearchSpan(ours);
+
         var deleteSpan = ours.SingleOrDefault(a => string.Equals(a.OperationName, "ragnet.vectorstore.delete", StringComparison.Ordinal));
         Assert.NotNull(deleteSpan);
         Assert.Equal(nameof(ChromaVectorStore), deleteSpan.GetTagItem("vector.store"));

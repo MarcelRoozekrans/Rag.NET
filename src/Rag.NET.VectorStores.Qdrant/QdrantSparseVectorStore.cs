@@ -2,6 +2,7 @@ using Qdrant.Client.Grpc;
 using Rag.NET.Abstractions;
 using Rag.NET.Models;
 using Rag.NET.Models.Options;
+using Rag.NET.Telemetry;
 using static Qdrant.Client.Grpc.Conditions;
 // The Qdrant client also declares a Grpc SparseVector message; the Rag.NET contract type wins.
 using SparseVector = Rag.NET.Models.SparseVector;
@@ -142,14 +143,14 @@ public sealed class QdrantSparseVectorStore : QdrantVectorStore, ISparseSearchab
         if (query.Count == 0)
             return [];
 
-        var results = await Client.QueryAsync(
+        var results = await RetrievalSpan.TraceAsync(CollectionName, () => Client.QueryAsync(
             CollectionName,
             query: (query.Values.ToArray(), ToUnsignedIndices(query)),
             usingVector: SparseVectorName,
             filter: BuildMetadataFilter(options.MetadataFilter),
             scoreThreshold: (float)options.MinScore,
             limit: (ulong)options.TopK,
-            cancellationToken: cancellationToken).ConfigureAwait(false);
+            cancellationToken: cancellationToken)).ConfigureAwait(false);
 
         return results.Select(MapScoredPoint).ToList();
     }

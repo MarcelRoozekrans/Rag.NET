@@ -17,7 +17,7 @@ public sealed partial class RegexChunkSanitiser(
         if (text is null) return string.Empty;
 
         using var activity = RagTelemetrySource.ActivitySource.StartActivity("ragnet.security.sanitize");
-        activity?.SetTag("security.sanitizer.type", "regex-chunk");
+        activity?.SetRagNetTag("ragnet.security.sanitizer.type", "regex-chunk");
 
         try
         {
@@ -29,7 +29,7 @@ public sealed partial class RegexChunkSanitiser(
                 LogInjectionDetected(_logger, fileName, m.Value);
                 return "[REDACTED]";
             });
-            activity?.SetTag("security.matches.count", matchCount);
+            activity?.SetRagNetTag("ragnet.security.matches.count", matchCount);
             return result;
         }
         // Non-blocking by design: RegexMatchTimeoutException and other infrastructure failures

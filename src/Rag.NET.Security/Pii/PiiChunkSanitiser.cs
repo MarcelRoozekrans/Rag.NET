@@ -27,7 +27,7 @@ public sealed partial class PiiChunkSanitiser : IChunkSanitiser
         if (text is null) return string.Empty;
 
         using var activity = RagTelemetrySource.ActivitySource.StartActivity("ragnet.security.sanitize");
-        activity?.SetTag("security.sanitizer.type", "pii-chunk");
+        activity?.SetRagNetTag("ragnet.security.sanitizer.type", "pii-chunk");
 
         try
         {
@@ -43,7 +43,7 @@ public sealed partial class PiiChunkSanitiser : IChunkSanitiser
                     return placeholder;
                 });
             }
-            activity?.SetTag("security.matches.count", matchCount);
+            activity?.SetRagNetTag("ragnet.security.matches.count", matchCount);
             return result;
         }
         catch (RegexMatchTimeoutException ex)

@@ -292,7 +292,7 @@ public sealed class CallBudgetPipelineTests
         var tags = new List<KeyValuePair<string, object?>>();
         using var listener = new ActivityListener
         {
-            ShouldListenTo = source => string.Equals(source.Name, RagTelemetry.ActivitySource.Name, StringComparison.Ordinal),
+            ShouldListenTo = source => string.Equals(source.Name, RagTelemetry.SourceName, StringComparison.Ordinal),
             Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
             ActivityStopped = activity =>
             {

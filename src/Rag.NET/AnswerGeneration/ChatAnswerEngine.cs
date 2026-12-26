@@ -60,8 +60,8 @@ public sealed class ChatAnswerEngine(
         var opts = options ?? new RagOptions();
 
         using var activity = RagTelemetry.ActivitySource.StartActivity("ragnet.ask");
-        activity?.SetTag("source.count", sources.Count);
-        activity?.SetTag("synthesis.strategy", opts.SynthesisStrategy.ToString());
+        activity?.SetRagNetTag("ragnet.source.count", sources.Count);
+        activity?.SetRagNetTag("ragnet.synthesis.strategy", opts.SynthesisStrategy.ToString());
         TagGenAi(activity, streaming: false);
 
         sources = await MaybeCompressAsync(sources, query, opts, cancellationToken).ConfigureAwait(false);
@@ -114,8 +114,8 @@ public sealed class ChatAnswerEngine(
         var opts = options ?? new RagOptions();
 
         using var activity = RagTelemetry.ActivitySource.StartActivity("ragnet.ask");
-        activity?.SetTag("source.count", sources.Count);
-        activity?.SetTag("synthesis.strategy", opts.SynthesisStrategy.ToString());
+        activity?.SetRagNetTag("ragnet.source.count", sources.Count);
+        activity?.SetRagNetTag("ragnet.synthesis.strategy", opts.SynthesisStrategy.ToString());
         TagGenAi(activity, streaming: true);
 
         sources = await MaybeCompressAsync(sources, query, opts, cancellationToken).ConfigureAwait(false);

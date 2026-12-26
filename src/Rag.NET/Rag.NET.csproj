@@ -36,6 +36,9 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The OpenTelemetry chat client and embedding generator that record the model-call spans;
+         see Telemetry/ModelCallTelemetry.cs. It brings Microsoft.Extensions.AI.Abstractions. -->
+    <PackageReference Include="Microsoft.Extensions.AI" />
     <PackageReference Include="Microsoft.Extensions.AI.Abstractions" />
     <!-- HybridCache (the abstract class the cache behaviours inject) is defined here, not in
          Microsoft.Extensions.Caching.Hybrid — that package carries the implementation and is

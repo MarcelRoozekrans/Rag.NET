@@ -329,8 +329,8 @@ thing on this page.
 
 ### Confirming a guard actually ran
 
-Both retrieval guards emit a `ragnet.security.guard` activity carrying `security.guard.type`
-(`regex`, `trustlevel`) and `security.guard.action` (`redact`, `drop`). Redactions and drops are also
+Both retrieval guards emit a `ragnet.security.guard` activity carrying `ragnet.security.guard.type`
+(`regex`, `trustlevel`) and `ragnet.security.guard.action` (`redact`, `drop`). Redactions and drops are also
 logged with the document id.
 
 **Registration is not protection** — a guard registered over untagged content, or a sanitiser whose
@@ -589,6 +589,13 @@ services.AddRagNet(b => b
 ```
 
 An `IChatClient` must be registered in DI before calling `UseLlmPiiDetection()`.
+
+The prompt to the model holds the text before redaction. `AddRagNet` traces the registered client, so
+if you turned on message capture, that text also reaches your trace backend, personal data included.
+Capture is off by default. Before you enable this detector, check that
+`OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT` is not `true` and that no OpenTelemetry client
+sets `EnableSensitiveData`. See
+[GenAI spans](../reference/opentelemetry.md#genai-spans-chat-embeddings-and-retrieval).
 
 ### Chaining regex and LLM detection
 

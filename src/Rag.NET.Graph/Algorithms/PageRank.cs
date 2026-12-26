@@ -14,8 +14,8 @@ public static class PageRank
         double tolerance = 1e-6)
     {
         using var activity = RagTelemetrySource.ActivitySource.StartActivity("ragnet.graph.pagerank");
-        activity?.SetTag("graph.node.count", graph.Entities.Count);
-        activity?.SetTag("graph.relationship.count", graph.Relationships.Count);
+        activity?.SetRagNetTag("ragnet.graph.node.count", graph.Entities.Count);
+        activity?.SetRagNetTag("ragnet.graph.relationship.count", graph.Relationships.Count);
 
         var entities = graph.Entities;
         int n = entities.Count;

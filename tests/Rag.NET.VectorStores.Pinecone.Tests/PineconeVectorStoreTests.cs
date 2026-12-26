@@ -1,6 +1,7 @@
 using Rag.NET.Abstractions;
 using Rag.NET.Models;
 using Rag.NET.Models.Options;
+using Rag.NET.Testing;
 using Xunit;
 
 namespace Rag.NET.Pinecone.Tests;
@@ -548,6 +549,7 @@ public class PineconeVectorStoreTests
         {
             await store.CreateCollectionAsync(indexName, 3, TestContext.Current.CancellationToken);
 
+            using var recorder = new SpanRecorder();
             var results = await store.SearchSparseAsync(
                 Sparse((5, 1.0f), (42, 1.0f)),
                 new SearchOptions { TopK = 5 },
@@ -555,6 +557,7 @@ public class PineconeVectorStoreTests
 
             // Empty (nothing stored) but NOT an exception — the dimension was corrected.
             Assert.Empty(results);
+            Assert.Equal($"retrieval {indexName}", Assert.Single(recorder.Spans).DisplayName);
         }
         finally
         {

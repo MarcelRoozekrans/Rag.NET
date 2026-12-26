@@ -2,6 +2,7 @@ using Npgsql;
 using Rag.NET.Abstractions;
 using Rag.NET.Models;
 using Rag.NET.Models.Options;
+using Rag.NET.Telemetry;
 // Pgvector ships its own SparseVector (the wire representation); the Rag.NET contract type keeps
 // the plain name and the pgvector one is addressed through an alias.
 using PgSparseVector = Pgvector.SparseVector;
@@ -360,7 +361,8 @@ public sealed class PgVectorSparseVectorStore : PgVectorStore, ISparseSearchable
             await using (cmd.ConfigureAwait(false))
             {
                 AddSparseSearchParameters(cmd, ToPgSparseVector(query), options, hasFilter);
-                return await ReadSearchResultsAsync(cmd, cancellationToken).ConfigureAwait(false);
+                return await RetrievalSpan.TraceAsync(
+                    TableName, () => ReadSearchResultsAsync(cmd, cancellationToken)).ConfigureAwait(false);
             }
         }
     }

@@ -29,7 +29,7 @@ public sealed partial class LlmChunkSanitiser(
         if (text is null) return string.Empty;
 
         using var activity = RagTelemetrySource.ActivitySource.StartActivity("ragnet.security.sanitize");
-        activity?.SetTag("security.sanitizer.type", "llm-chunk");
+        activity?.SetRagNetTag("ragnet.security.sanitizer.type", "llm-chunk");
 
         var fileName = metadata.TryGetValue(ReservedMetadataKeys.FileName, out var fn) ? fn.ToString() : "<unknown>";
         try
@@ -42,10 +42,10 @@ public sealed partial class LlmChunkSanitiser(
             if (verdict.StartsWith("injection", StringComparison.OrdinalIgnoreCase))
             {
                 LogInjectionDetected(_logger, fileName, verdict);
-                activity?.SetTag("security.matches.count", 1);
+                activity?.SetRagNetTag("ragnet.security.matches.count", 1);
                 return "[REDACTED — LLM classifier]";
             }
-            activity?.SetTag("security.matches.count", 0);
+            activity?.SetRagNetTag("ragnet.security.matches.count", 0);
             return text;
         }
         catch (OperationCanceledException) { throw; }

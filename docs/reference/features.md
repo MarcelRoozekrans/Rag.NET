@@ -244,7 +244,7 @@ Combine results from multiple retrievers (e.g., BM25 + dense vector) using Recip
 
 **Why:** RRF consistently outperforms individual retrievers by combining rank signals.
 
-**Status:** ✅ Done. `EnsembleBehavior` fuses dense/BM25/(sparse) arms client-side with weighted RRF. Since native-hybrid dispatch landed, a store implementing `IHybridSearchable` (Azure AI Search, Weaviate) serves the hybrid call server-side instead **when nothing native fusion cannot express is configured** — supplying `EnsembleOptions`, a non-zero `MinScore`, or an active sparse arm keeps the client-side ensemble. The chosen path is observable via the `retrieval.hybrid.path` activity tag.
+**Status:** ✅ Done. `EnsembleBehavior` fuses dense/BM25/(sparse) arms client-side with weighted RRF. Since native-hybrid dispatch landed, a store implementing `IHybridSearchable` (Azure AI Search, Weaviate) serves the hybrid call server-side instead **when nothing native fusion cannot express is configured** — supplying `EnsembleOptions`, a non-zero `MinScore`, or an active sparse arm keeps the client-side ensemble. The chosen path is observable via the `ragnet.retrieval.hybrid.path` activity tag.
 
 **Exercised by:** test — `HybridFusionParityTests` retrieves through a real `IRagPipeline` with `UseHybridSearch` set and an `IBm25Index` registered, so `EnsembleBehavior` fuses a dense and a lexical arm through `RrfMerger`, and holds the result to the fusion the `+BM25` ablation cell composes by hand — the same documents in the same order AND the same scores. The score half is what gives the line its teeth: mutating the row's rank constant from 60 to 10 leaves an order-only comparison green, because RRF rankings barely move with k. What is NOT covered: the native `IHybridSearchable` dispatch path, which bypasses `RrfMerger` entirely and is a store-side concern (`InMemoryVectorStore` does not implement it), and the sparse third arm, which needs a registered sparse generator.
 
@@ -852,20 +852,21 @@ The regex implementations share one case-insensitive pattern with a 1000 ms matc
 ## Observability
 
 ### OpenTelemetry Tracing & Metrics
-**Status:** ⏳ Planned — Phase 4.4. Core instrumentation exists today; first-class OTel wiring does not.
-**Package:** `Rag.NET` (core)
+**Status:** ✅ Done.
+**Package:** `Rag.NET` (core), `Rag.NET.Telemetry` for the SDK wiring
 
-What exists today is the core package's built-in instrumentation: `RagTelemetry`, an `internal static` class holding one `ActivitySource` and one `Meter`, both named `Rag.NET`. It is always active and zero-overhead when no listener is attached — subscribers opt in with `.AddSource("Rag.NET")` / `.AddMeter("Rag.NET")` on their own OpenTelemetry SDK setup; there is no registration call on the `RagBuilder`.
+`RagTelemetry`, an `internal static` class, holds one `ActivitySource` and one `Meter`, both named `Rag.NET`. The instrumentation is always active and zero-overhead when no listener is attached. `AddRagNetInstrumentation()` from `Rag.NET.Telemetry` subscribes the OpenTelemetry SDK to it; a host can also do that itself with `.AddSource("Rag.NET")` and `.AddMeter("Rag.NET")`.
 
-- **Spans:** `ragnet.query`, `ragnet.ingest`, `ragnet.parse`, `ragnet.chunk`, `ragnet.embed`, `ragnet.store`, `ragnet.retrieve`, `ragnet.ask`
-- **Histograms (ms):** `ragnet.ingest.duration`, `ragnet.embed.duration`, `ragnet.retrieve.duration`, `ragnet.ask.duration`, `ragnet.ratelimit.wait.duration`
+- **Pipeline spans:** `ragnet.query`, `ragnet.ingest`, `ragnet.parse`, `ragnet.chunk`, `ragnet.embed`, `ragnet.store`, `ragnet.retrieve`, `ragnet.ask`
+- **GenAI spans:** `chat`, `embeddings` and `retrieval`, from the OpenTelemetry GenAI semantic conventions v1.41.0
+- **Histograms (ms, seconds from 4.0.0):** `ragnet.ingest.duration`, `ragnet.embed.duration`, `ragnet.retrieve.duration`, `ragnet.ask.duration`, `ragnet.ratelimit.wait.duration`
 - **Counters:** `ragnet.chunks.stored`, `ragnet.chunks.retrieved`, `ragnet.ingest.errors`, `ragnet.retrieve.errors`, `ragnet.llm.tokens`, `ragnet.llm.cost`
 
 Span attributes, nesting, and exporter examples are documented in [OpenTelemetry Integration](opentelemetry.md).
 
-What this feature adds — and what Phase 4.4 delivers — is first-class OTel wiring on top of that: exporter guidance, resource attributes, sample dashboards, and OpenTelemetry GenAI semantic conventions (`gen_ai.system`, `gen_ai.request.model`, `gen_ai.usage.input_tokens`, etc.). None of that is built, which is why this feature's matrix row below is unchecked.
+**Why:** Production RAG systems need latency breakdowns to answer "is it slow at retrieval or at generation?" and cost visibility via token counters.
 
-**Why:** Production RAG systems need latency breakdowns to answer "is it slow at retrieval or at generation?" and cost visibility via token counters. The raw spans and instruments exist; the packaged wiring and GenAI conventions do not yet.
+**Exercised by:** test — `ModelCallTelemetryTests` calls the clients a real `AddRagNet` container resolves and asserts their `chat` and `embeddings` spans, `RagNetInstrumentationExtensionsTests` covers the SDK wiring, and each vector store's telemetry test asserts its `retrieval` span against the real store in the Docker tier.
 
 ---
 
@@ -1377,7 +1378,7 @@ Curated, runnable sample projects demonstrating real-world Rag.NET usage:
 | [x] | Corrective RAG (CRAG) | Medium | `IChatClient` + web search |
 | [x] | Proposition Extraction Chunking | Medium | `IChatClient` |
 | [x] | Webhook / Event-Driven Ingestion | Medium | ASP.NET Core minimal API + `System.Threading.Channels`; polling trigger; Azure Service Bus trigger (`Azure.Messaging.ServiceBus`) |
-| [ ] | OpenTelemetry Tracing & Metrics | Medium | `System.Diagnostics.ActivitySource` |
+| [x] | OpenTelemetry Tracing & Metrics | Medium | `System.Diagnostics.ActivitySource` |
 | [x] | Email Connector (Outlook/Exchange) | Medium | Microsoft Graph SDK |
 | [x] | PII Detection and Redaction | Medium | Regex / `IChatClient` |
 | [x] | Role-Based Access Control (RBAC) | Medium | `IRetrievalGuard` extension |

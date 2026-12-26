@@ -23,6 +23,9 @@ under a second, undocumented meter name, `"Rag.NET.Evaluation"`. A consumer who 
 `.AddMeter("Rag.NET")` — the quick-setup snippet elsewhere in these docs — silently never sees any
 of them. Calling this method instead closes that gap.
 
+The names follow the [telemetry conventions](https://github.com/MarcelRoozekrans/product-line/blob/main/docs/telemetry.md)
+of the product line, based on the OpenTelemetry GenAI semantic conventions v1.41.0.
+
 ## Install
 
 ```bash

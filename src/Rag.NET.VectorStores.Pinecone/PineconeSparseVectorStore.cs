@@ -2,6 +2,7 @@ using Pinecone;
 using Rag.NET.Abstractions;
 using Rag.NET.Models;
 using Rag.NET.Models.Options;
+using Rag.NET.Telemetry;
 using PineconeIndexModel = Pinecone.Index;
 // The Pinecone SDK also declares a SparseValues message; the Rag.NET contract type wins.
 using SparseVector = Rag.NET.Models.SparseVector;
@@ -111,7 +112,7 @@ public sealed class PineconeSparseVectorStore : PineconeVectorStore, ISparseSear
             return [];
 
         var index = await GetIndexAsync(cancellationToken).ConfigureAwait(false);
-        var response = await index.QueryAsync(
+        var response = await RetrievalSpan.TraceAsync(IndexName, () => index.QueryAsync(
             new QueryRequest
             {
                 // Pinecone requires a dense vector on every query, even for sparse-only
@@ -127,7 +128,7 @@ public sealed class PineconeSparseVectorStore : PineconeVectorStore, ISparseSear
                 IncludeMetadata = true,
                 Namespace = Namespace,
             },
-            cancellationToken: cancellationToken).ConfigureAwait(false);
+            cancellationToken: cancellationToken)).ConfigureAwait(false);
         return MapMatches(response, options.MinScore);
     }
 

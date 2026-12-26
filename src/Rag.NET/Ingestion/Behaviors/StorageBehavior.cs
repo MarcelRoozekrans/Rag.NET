@@ -45,9 +45,9 @@ public sealed class StorageBehavior : IIngestionBehavior
         Func<IngestionContext, CancellationToken, ValueTask<IngestionResult>> next)
     {
         using var activity = RagTelemetry.ActivitySource.StartActivity("ragnet.store");
-        activity?.SetTag("document.id", ctx.Metadata.DocumentId.Value);
-        activity?.SetTag("chunk.count", ctx.EmbeddedChunks.Count);
-        activity?.SetTag("vector.store", VectorStore.GetType().Name);
+        activity?.SetRagNetTag("ragnet.document.id", ctx.Metadata.DocumentId.Value);
+        activity?.SetRagNetTag("ragnet.chunk.count", ctx.EmbeddedChunks.Count);
+        activity?.SetRagNetTag("ragnet.vector.store", VectorStore.GetType().Name);
 
         await StoreVectorsAsync(ctx, ct).ConfigureAwait(false);
         await StoreSparseVectorsAsync(ctx, ct).ConfigureAwait(false);

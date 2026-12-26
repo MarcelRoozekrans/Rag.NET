@@ -34,7 +34,7 @@ public sealed partial class LlmPiiChunkSanitiser(
         if (text is null) return string.Empty;
 
         using var activity = RagTelemetrySource.ActivitySource.StartActivity("ragnet.security.sanitize");
-        activity?.SetTag("security.sanitizer.type", "llm-pii-chunk");
+        activity?.SetRagNetTag("ragnet.security.sanitizer.type", "llm-pii-chunk");
 
         var fileName = metadata.TryGetValue(ReservedMetadataKeys.FileName, out var fn) ? fn.ToString() : "<unknown>";
         try
@@ -49,7 +49,7 @@ public sealed partial class LlmPiiChunkSanitiser(
                 var changed = !string.Equals(result, text, StringComparison.Ordinal);
                 if (changed)
                     LogLlmPiiRedacted(_logger, fileName);
-                activity?.SetTag("security.matches.count", changed ? 1 : 0);
+                activity?.SetRagNetTag("ragnet.security.matches.count", changed ? 1 : 0);
                 return result;
             }
             LogLlmEmptyResponse(_logger, fileName);

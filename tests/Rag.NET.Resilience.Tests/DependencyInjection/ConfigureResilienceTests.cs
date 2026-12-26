@@ -737,7 +737,7 @@ public class ConfigureResilienceTests
             })
             .BuildServiceProvider();
 
-        Assert.Same(embedding, provider.GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>());
+        Assert.Null(provider.GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>().GetService<ResilientEmbeddingGenerator>());
         Assert.Same(store, provider.GetRequiredService<IVectorStore>());
         Assert.Null(provider.GetService<ResiliencePipelineProvider<string>>());
     }

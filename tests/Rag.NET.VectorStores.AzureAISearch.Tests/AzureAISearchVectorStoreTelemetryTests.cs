@@ -5,6 +5,7 @@ using AzureSearchClientOptions = Azure.Search.Documents.SearchClientOptions;
 using DotNet.Testcontainers.Containers;
 using Rag.NET.Models;
 using Rag.NET.Models.Options;
+using Rag.NET.Testing;
 using Xunit;
 
 namespace Rag.NET.AzureAISearch.Tests;
@@ -89,6 +90,8 @@ public class AzureAISearchVectorStoreTelemetryTests : IAsyncLifetime
         var searchSpan = ours.SingleOrDefault(a => string.Equals(a.OperationName, "ragnet.vectorstore.search", StringComparison.Ordinal));
         Assert.NotNull(searchSpan);
         Assert.Equal(nameof(AzureAISearchVectorStore), searchSpan.GetTagItem("vector.store"));
+
+        RetrievalSpanAssert.InsideTheSearchSpan(ours);
 
         var deleteSpan = ours.SingleOrDefault(a => string.Equals(a.OperationName, "ragnet.vectorstore.delete", StringComparison.Ordinal));
         Assert.NotNull(deleteSpan);

@@ -15,8 +15,8 @@ public sealed partial class RegexRetrievalGuard(
     public IReadOnlyList<SearchResult> Inspect(IReadOnlyList<SearchResult> results)
     {
         using var activity = RagTelemetrySource.ActivitySource.StartActivity("ragnet.security.guard");
-        activity?.SetTag("security.guard.type", "regex");
-        activity?.SetTag("security.guard.action", "redact");
+        activity?.SetRagNetTag("ragnet.security.guard.type", "regex");
+        activity?.SetRagNetTag("ragnet.security.guard.action", "redact");
 
         List<SearchResult>? modified = null;
         var redactedCount = 0;
@@ -45,7 +45,7 @@ public sealed partial class RegexRetrievalGuard(
                 LogInspectFailed(_logger, ex);
             }
         }
-        activity?.SetTag("security.chunks.affected", redactedCount);
+        activity?.SetRagNetTag("ragnet.security.chunks.affected", redactedCount);
         return modified is not null ? modified.AsReadOnly() : results;
     }
 

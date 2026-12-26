@@ -80,6 +80,8 @@ public class WeaviateVectorStoreTelemetryTests : IAsyncLifetime
         Assert.Equal(nameof(WeaviateVectorStore), searchSpan.GetTagItem("vector.store"));
         Assert.Equal(1, searchSpan.GetTagItem("vectorstore.result.count"));
 
+        RetrievalSpanAssert.InsideTheSearchSpan(ours);
+
         var deleteSpan = ours.SingleOrDefault(a => string.Equals(a.OperationName, "ragnet.vectorstore.delete", StringComparison.Ordinal));
         Assert.NotNull(deleteSpan);
         Assert.Equal(nameof(WeaviateVectorStore), deleteSpan.GetTagItem("vector.store"));

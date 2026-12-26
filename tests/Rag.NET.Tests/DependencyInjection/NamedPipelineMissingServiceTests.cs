@@ -30,7 +30,7 @@ public class NamedPipelineMissingServiceTests
         var embedder = Substitute.For<IEmbeddingGenerator<string, Embedding<float>>>();
         embedder.GenerateAsync(Arg.Any<IEnumerable<string>>(), Arg.Any<EmbeddingGenerationOptions?>(), Arg.Any<CancellationToken>())
             .Returns(new GeneratedEmbeddings<Embedding<float>>([new Embedding<float>(new float[] { 0.1f })]));
-        return embedder;
+        return embedder.Findable();
     }
 
     [Fact]
@@ -105,7 +105,7 @@ public class NamedPipelineMissingServiceTests
         using var provider = services.BuildServiceProvider();
         var factory = (RagPipelineFactory)provider.GetRequiredService<IRagPipelineFactory>();
 
-        Assert.Same(shared, factory.ProviderFor("abc").GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>());
+        Assert.Same(shared, factory.ProviderFor("abc").GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>().Registered());
     }
 
     [Fact]

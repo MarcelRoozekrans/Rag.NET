@@ -56,8 +56,8 @@ public sealed class PipelineRetriever : IRetriever
         // string allocations nothing read since. The two readers have independent lifetimes, so
         // the guard asks about both — and still computes the hash at most once.
         var queryHash = activity is null && logger is null ? null : HashQuery(query);
-        activity?.SetTag("query.hash", queryHash);
-        activity?.SetTag("top.k", resolvedOptions.TopK);
+        activity?.SetRagNetTag("ragnet.query.hash", queryHash);
+        activity?.SetRagNetTag("ragnet.top.k", resolvedOptions.TopK);
 
         using var scope = queryHash is null
             ? null
@@ -67,7 +67,7 @@ public sealed class PipelineRetriever : IRetriever
         try
         {
             var result = await Pipeline.ExecuteAsync(ctx, cancellationToken).ConfigureAwait(false);
-            activity?.SetTag("result.count", result.Count);
+            activity?.SetRagNetTag("ragnet.result.count", result.Count);
             RagTelemetry.ChunksRetrieved.Add(result.Count);
             return Result<IReadOnlyList<SearchResult>, RagError>.Success(result);
         }

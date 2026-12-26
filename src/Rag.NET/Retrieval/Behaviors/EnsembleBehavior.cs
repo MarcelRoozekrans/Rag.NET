@@ -6,6 +6,7 @@ using Rag.NET.Logging;
 using Rag.NET.Models;
 using Rag.NET.Models.Options;
 using Rag.NET.Search;
+using Rag.NET.Telemetry;
 using ZeroAlloc.Inject;
 
 namespace Rag.NET.Retrieval.Behaviors;
@@ -58,7 +59,7 @@ public sealed class EnsembleBehavior : IRetrievalBehavior
 
         if (VectorStore is IHybridSearchable nativeStore && CanDispatchNatively(opts))
         {
-            Activity.Current?.SetTag("retrieval.hybrid.path", "native");
+            Activity.Current?.SetRagNetTag("ragnet.retrieval.hybrid.path", "native");
             RagPipelineLog.EnsembleNativeHybrid(ctx.Logger, VectorStore.GetType().Name);
             // The text side searches the raw query (like the BM25 arm below) even when HyDE
             // resolved the dense vector from a hypothesis — lexical matching wants the user's
@@ -66,7 +67,7 @@ public sealed class EnsembleBehavior : IRetrievalBehavior
             return await nativeStore.HybridSearchAsync(ctx.Query, queryVector, searchOptions, ct).ConfigureAwait(false);
         }
 
-        Activity.Current?.SetTag("retrieval.hybrid.path", "client");
+        Activity.Current?.SetRagNetTag("ragnet.retrieval.hybrid.path", "client");
         return await FuseClientSideAsync(ctx, searchOptions, queryVector, ct).ConfigureAwait(false);
     }
 

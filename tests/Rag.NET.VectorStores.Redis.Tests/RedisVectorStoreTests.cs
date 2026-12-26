@@ -45,6 +45,30 @@ public sealed class RedisVectorStoreTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task SearchAsync_EmitsARetrievalSpanInsideTheSearchSpan()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await _store.StoreAsync([Chunk("doc-a", 0, "alpha", [1f, 0f, 0f, 0f])], ct);
+        using var recorder = new SpanRecorder();
+
+        await _store.SearchAsync(new[] { 1f, 0f, 0f, 0f }, new SearchOptions { TopK = 1 }, ct);
+
+        Assert.Collection(
+            recorder.Spans,
+            retrieval =>
+            {
+                Assert.Equal("retrieval test-idx", retrieval.DisplayName);
+                Assert.Equal("test-idx", retrieval.GetTagItem("gen_ai.data_source.id"));
+            },
+            search =>
+            {
+                Assert.Equal("ragnet.vectorstore.search", search.DisplayName);
+                Assert.Equal(nameof(RedisVectorStore), search.GetTagItem("ragnet.vector.store"));
+                Assert.Equal(1, search.GetTagItem("ragnet.result.count"));
+            });
+    }
+
+    [Fact]
     public async Task SearchAsync_RanksTheNearestChunkFirst()
     {
         var ct = TestContext.Current.CancellationToken;

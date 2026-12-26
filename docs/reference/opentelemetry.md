@@ -58,18 +58,80 @@ Hand-wiring the SDK yourself does not set these — only `AddRagNetInstrumentati
 
 | Span name | Emitted by | Key attributes |
 |---|---|---|
-| `ragnet.ingest` | Top-level ingest call | `document.id`, `content.type`, `chunk.count` |
-| `ragnet.parse` | Document parser behavior | `document.id`, `parser.type`, `section.count`, `chunk.count` |
-| `ragnet.chunk` | Chunking behavior | `document.id`, `chunk.count` |
-| `ragnet.embed` | Embedding behavior | `document.id`, `chunk.count` |
-| `ragnet.store` | Vector store write behavior | `document.id`, `chunk.count`, `vector.store` |
+| `ragnet.ingest` | Top-level ingest call | `ragnet.document.id`, `ragnet.content.type`, `ragnet.chunk.count` |
+| `ragnet.parse` | Document parser behavior | `ragnet.document.id`, `ragnet.parser.type`, `ragnet.section.count`, `ragnet.chunk.count` |
+| `ragnet.chunk` | Chunking behavior | `ragnet.document.id`, `ragnet.chunk.count` |
+| `ragnet.embed` | Embedding behavior | `ragnet.document.id`, `ragnet.chunk.count` |
+| `ragnet.store` | Vector store write behavior | `ragnet.document.id`, `ragnet.chunk.count`, `ragnet.vector.store` |
 | `ragnet.query` | `IRagPipeline.RetrieveAsync`, `AskAsync`, `AskStreamingAsync` | *(none)* |
-| `ragnet.retrieve` | Top-level retrieval call | `query.hash`, `top.k`, `result.count` |
-| `ragnet.ask` | Answer generation engine | `source.count`, `synthesis.strategy`, `gen_ai.*` (see below) |
+| `ragnet.retrieve` | Top-level retrieval call | `ragnet.query.hash`, `ragnet.top.k`, `ragnet.result.count` |
+| `ragnet.ask` | Answer generation engine | `ragnet.source.count`, `ragnet.synthesis.strategy`, `gen_ai.*` (see below) |
+
+### GenAI spans: `chat`, `embeddings` and `retrieval`
+
+Rag.NET follows the [telemetry conventions of its product line](https://github.com/MarcelRoozekrans/product-line/blob/main/docs/telemetry.md), which take their names from OpenTelemetry's GenAI semantic conventions v1.41.0. A tool that reads those conventions finds the model calls and retrievals of a pipeline without knowing any `ragnet.*` name. The spans are on the same `Rag.NET` source, as children of the `ragnet.*` spans, which all stay:
+
+```
+ragnet.query
+  ragnet.retrieve
+    embeddings text-embedding-3-small
+    ragnet.vectorstore.search
+      retrieval manuals
+  ragnet.ask
+    chat gpt-4o
+```
+
+| Span name | Emitted for | `gen_ai.operation.name` |
+|---|---|---|
+| `chat {model}` | Every call to the registered `IChatClient` | `chat` |
+| `embeddings {model}` | Every call to the registered `IEmbeddingGenerator<string, Embedding<float>>` | `embeddings` |
+| `retrieval {collection}` | Every dense, sparse or hybrid search of a vector store package | `retrieval` |
+
+**Model calls** are recorded by the OpenTelemetry clients of Microsoft.Extensions.AI, which `AddRagNet` puts directly around the client you registered. They also record the `gen_ai.client.operation.duration` and `gen_ai.client.token.usage` histograms on the `Rag.NET` meter.
+
+- The span covers one call to the model. `UseCostBudgeting`, `UseCallBudgets`, `UseRateLimiting` and `ConfigureResilience` sit outside it: a refused call has no span, waiting for a permit is not model time, and each retry has its own span. With `UseFallbackChain`, each client that is tried has its own span too.
+- A client you already instrumented with `UseOpenTelemetry()` is left alone. Its spans stay on the source name you gave it.
+- A named pipeline instruments the client it inherits from the host too.
+- A client registered after `AddRagNet` returned, or passed through an option such as `SummaryChatClient`, is not instrumented. Call `UseOpenTelemetry(sourceName: "Rag.NET")` on it yourself.
+- Your own calls through the same registered client emit these spans as well, because it is the same registration.
+- The container resolves the instrumented client, not the object you registered. To reach yours, use `GetService<T>()` on the client instead of a cast.
+- Prompts and answers are not recorded by default. Two settings of Microsoft.Extensions.AI turn that on for sampled spans: the environment variable `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=true`, and `EnableSensitiveData = true` on an OpenTelemetry client, which applies even when the variable is unset or `false`. `AddRagNet` leaves a client you instrumented as it is, so a client on which you set `EnableSensitiveData` records content.
+
+**Retrievals** carry `gen_ai.data_source.id`, the collection, index, class or table that was searched. A failed search sets `error.type` and the span's error status, without the store's message, which can repeat the query or the data. The in-memory store and a store you wrote yourself emit no such span; to add one, open it around your query:
+
+```csharp
+using System.Diagnostics;
+
+public static class MyStoreTelemetry
+{
+    // Create the source once: new ActivitySource("Rag.NET").
+    public static Activity? StartRetrieval(ActivitySource source, string collection)
+    {
+        var activity = source.StartActivity($"retrieval {collection}", ActivityKind.Client);
+        activity?.SetTag("gen_ai.operation.name", "retrieval");
+        activity?.SetTag("gen_ai.data_source.id", collection);
+        return activity;
+    }
+}
+```
+
+### Attribute names, and what changes in 4.0.0
+
+Every attribute and metric tag Rag.NET defines starts with `ragnet.`. Before that rule they had no prefix: `document.id`, `vector.store`, `surface`. Every 3.x release from this one emits both names with the same value, so existing queries keep working. This page lists the prefixed names only; the old name is the same without `ragnet.`.
+
+4.0.0 makes three breaking changes. Move to the new names before you upgrade:
+
+| 3.x | 4.0.0 |
+|---|---|
+| Attributes and metric tags under both names | Only the names with `ragnet.` |
+| `gen_ai.*` attributes on `ragnet.ask` and on its `chat` child span | Only on the `chat` span |
+| `ragnet.*.duration` histograms in milliseconds | In seconds, under the same names |
+
+Until then an answer's token counts are on two spans. A query that adds up `gen_ai.usage.*` over all spans counts them twice, so filter on the span name `chat {model}`, or leave `ragnet.ask` out. Do that only when the answer's `chat` span is collected. A client that is not instrumented has none, and then `ragnet.ask` is the only span with the usage the provider reported.
 
 ### GenAI semantic-convention attributes on `ragnet.ask`
 
-`ragnet.ask` additionally carries the subset of [OpenTelemetry's GenAI semantic conventions]
+Until 4.0.0, `ragnet.ask` itself also carries the subset of [OpenTelemetry's GenAI semantic conventions]
 (https://github.com/open-telemetry/semantic-conventions/blob/v1.41.0/docs/gen-ai/gen-ai-spans.md)
 that genuinely applies to a chat completion call, pinned against **v1.41.0** — the last version
 tagged in `open-telemetry/semantic-conventions` before `gen_ai.*` moved to the dedicated
@@ -93,7 +155,7 @@ where `ChatResponse.Usage` is a single already-in-scope property; the streaming 
 scan every update for a trailing `UsageContent`, which is `CostTrackingChatClient`'s job for the
 cost ledger, not this span's.
 
-`source.count` and `synthesis.strategy` stay `ragnet.*` deliberately: OpenTelemetry's GenAI
+`ragnet.source.count` and `ragnet.synthesis.strategy` are `ragnet.*` deliberately: OpenTelemetry's GenAI
 conventions have no equivalent for "how many retrieved sources fed the prompt" or "which RAG
 synthesis strategy combined them" — those are RAG concepts, not LLM-call concepts, and a
 plausible-looking `gen_ai.rag.*` name would misrepresent them as standardized when they are not.
@@ -151,7 +213,7 @@ Multi-query (`RetrievalOptions.UseMultiQuery`) fans out too, but it does so as a
 
 ### PII note
 
-Raw query text is never stored as a span attribute. The `query.hash` attribute on `ragnet.retrieve` is an 8-character hex prefix of the SHA-256 hash of the query string — sufficient for correlation without exposing sensitive content.
+Raw query text is never stored as a span attribute. The `ragnet.query.hash` attribute on `ragnet.retrieve` is an 8-character hex prefix of the SHA-256 hash of the query string — sufficient for correlation without exposing sensitive content.
 
 ### Error recording
 
@@ -163,19 +225,21 @@ When an operation fails the span status is set to `Error` with the exception mes
 
 All 11 instruments below are defined in `src/Rag.NET/Telemetry/RagTelemetry.cs`, on the `"Rag.NET"` meter. A test (`RagTelemetryMetricsDocumentationTests` in `Rag.NET.RepoConventions.Tests`) asserts this table's instrument names against that file directly, so the two cannot silently drift apart the way they did once already — this table used to list 8 of the 11, predating `ragnet.ratelimit.wait.duration`, `ragnet.llm.tokens` and `ragnet.llm.cost`.
 
+The duration histograms switch to seconds in 4.0.0; see [what changes](#attribute-names-and-what-changes-in-400). The instrumented model clients add `gen_ai.client.operation.duration`, in seconds, and `gen_ai.client.token.usage` to the same meter.
+
 | Instrument | Type | Unit | Description |
 |---|---|---|---|
 | `ragnet.ingest.duration` | Histogram | ms | Total ingestion time per document |
 | `ragnet.embed.duration` | Histogram | ms | Embedding generation time per batch |
 | `ragnet.retrieve.duration` | Histogram | ms | End-to-end retrieval time per query |
 | `ragnet.ask.duration` | Histogram | ms | Answer generation time per query |
-| `ragnet.ratelimit.wait.duration` | Histogram | ms | Time spent waiting for a rate-limit permit. Tagged `surface=chat\|embedding` and `outcome=granted\|rejected\|cancelled\|faulted` (`rejected` only for the two deliberate rejections — queue overflow and over-capacity permits; unexpected failures record `faulted`). Recorded for every acquire outcome; rejection *details* remain observable through the caller's exception handling |
+| `ragnet.ratelimit.wait.duration` | Histogram | ms | Time spent waiting for a rate-limit permit. Tagged `ragnet.surface=chat\|embedding` and `ragnet.outcome=granted\|rejected\|cancelled\|faulted` (`rejected` only for the two deliberate rejections — queue overflow and over-capacity permits; unexpected failures record `faulted`). Recorded for every acquire outcome; rejection *details* remain observable through the caller's exception handling |
 | `ragnet.chunks.stored` | Counter | chunks | Total chunks written to the vector store |
 | `ragnet.chunks.retrieved` | Counter | chunks | Total chunks returned by retrieval |
 | `ragnet.ingest.errors` | Counter | errors | Total ingestion failures |
 | `ragnet.retrieve.errors` | Counter | errors | Total retrieval failures |
-| `ragnet.llm.tokens` | Counter | tokens | LLM tokens consumed by chat and embedding calls. Tagged `direction=in\|out` and `surface=chat\|embedding`. Provider-reported when the response carries full usage, tiktoken `cl100k` estimates otherwise — the same numbers the cost ledger records |
-| `ragnet.llm.cost` | Counter | usd (nominal) | LLM spend computed from configured prices. Tagged `surface=chat\|embedding`. The unit is nominal: values are in whatever currency `CostBudgetOptions` prices are quoted in |
+| `ragnet.llm.tokens` | Counter | tokens | LLM tokens consumed by chat and embedding calls. Tagged `ragnet.direction=in\|out` and `ragnet.surface=chat\|embedding`. Provider-reported when the response carries full usage, tiktoken `cl100k` estimates otherwise — the same numbers the cost ledger records |
+| `ragnet.llm.cost` | Counter | usd (nominal) | LLM spend computed from configured prices. Tagged `ragnet.surface=chat\|embedding`. The unit is nominal: values are in whatever currency `CostBudgetOptions` prices are quoted in |
 
 **Deliberately absent: `ragnet.ask.errors`.** Answer-generation failures are observable through the `ragnet.ask` span status (`ActivityStatusCode.Error`) and the caller's exception handling; a fourth error counter would exist only to expose a public metric surface for a single call site.
 
@@ -208,18 +272,18 @@ no such default area, so its spans take a third segment naming it: `ragnet.<area
 **The area names one subsystem, not one backend.** Where several packages implement the same
 abstraction — the six vector stores, the two rerankers — they share one area and one span name,
 and the specific backend is a *tag*, not a name suffix. This already exists: `ragnet.store`
-carries a `vector.store` tag rather than core minting `ragnet.qdrant.store`,
+carries a `ragnet.vector.store` tag rather than core minting `ragnet.qdrant.store`,
 `ragnet.pgvector.store`, and so on. The same discipline applies going forward:
 
 | Area | Span name shape | Backend tag |
 |---|---|---|
-| Vector stores (Qdrant, PgVector, Pinecone, Weaviate, Chroma, Azure AI Search) | `ragnet.vectorstore.<operation>` (e.g. `ragnet.vectorstore.upsert`, `ragnet.vectorstore.search`) | `vector.store` |
-| Reranking (Onnx, Cohere) | `ragnet.rerank` (one span; both rerankers expose a single scoring operation, so there is no `<operation>` suffix to fork on) | `reranker.type` |
+| Vector stores (Qdrant, PgVector, Pinecone, Weaviate, Chroma, Azure AI Search) | `ragnet.vectorstore.<operation>` (e.g. `ragnet.vectorstore.upsert`, `ragnet.vectorstore.search`) | `ragnet.vector.store` |
+| Reranking (Onnx, Cohere) | `ragnet.rerank` (one span; both rerankers expose a single scoring operation, so there is no `<operation>` suffix to fork on) | `ragnet.reranker.type` |
 
 Forking the span name per backend multiplies the number of distinct span names by the number of
 backends for no analytical benefit — every dashboard or alert built on `ragnet.vectorstore.search`
 p99 latency would otherwise need to know the full backend list and OR them together. Six span
-names collapsing to one, tagged, is the same reasoning that produced `vector.store` on
+names collapsing to one, tagged, is the same reasoning that produced `ragnet.vector.store` on
 `ragnet.store` in the first place.
 
 Where a package is its own subsystem with no shared abstraction to fork from, its area is its own
@@ -239,36 +303,38 @@ A satellite span nests under whichever core span models the step it participates
 child of `ragnet.retrieve` — the same way `ragnet.parse`/`ragnet.chunk`/`ragnet.embed`/`ragnet.store`
 already nest under `ragnet.ingest`.
 
-### Tag names: dotted, no exceptions
+### Tag names: `ragnet.` first, then dotted
 
-Every tag is dotted (`document.id`, `chunk.count`, `query.hash`, `result.count`, `source.count`,
-`parser.type`, `synthesis.strategy`, `top.k`, `vector.store`). `top_k` and `vector_store` were
-snake_case outliers predating this convention; Task 7 renamed both to `top.k` and `vector.store`
-(and updated the test assertions that pinned the old names) — nothing outside this repository
-consumed them, so no compatibility shim was needed. **New tags — every tag a satellite adds — are
-dotted**, with no exceptions going forward.
+A tag Rag.NET defines starts with `ragnet.` and is dotted after that, never snake_case:
+`ragnet.document.id`, `ragnet.top.k`, `ragnet.vector.store`. A tag an OpenTelemetry convention
+defines, such as `gen_ai.operation.name` or `error.type`, keeps its standard name.
+
+Set a new tag with `Activity.SetTag`. The helpers `SetRagNetTag` and `AddRagNetTag` also write the
+name without the prefix, for the tags that had one before the prefix existed; they go in 4.0.0.
+`TelemetryAttributeNameTests` in `Rag.NET.RepoConventions.Tests` reads the source and fails on any
+other name.
 
 **No tag is mandated on every span.** `ragnet.query` itself carries none, by design (see the PII
 note above and its rationale in the Spans section). Two tags recur today only because the same
-identifying value threads through several stages of the *same* tree: `document.id` on every span
-in the ingest tree, `query.hash`/`top.k` on `ragnet.retrieve`. A satellite span nested inside one
-of those trees should repeat the identifying tag it inherits — `document.id` inside ingest,
-`query.hash` inside retrieve — when it is cheaply available at that call site; it costs one field
+identifying value threads through several stages of the *same* tree: `ragnet.document.id` on every span
+in the ingest tree, `ragnet.query.hash`/`ragnet.top.k` on `ragnet.retrieve`. A satellite span nested inside one
+of those trees should repeat the identifying tag it inherits — `ragnet.document.id` inside ingest,
+`ragnet.query.hash` inside retrieve — when it is cheaply available at that call site; it costs one field
 copy and saves a trace-tree walk for anyone inspecting a single span in isolation. It should not
 invent a new cross-cutting tag that duplicates what an ancestor already carries for a different
 purpose.
 
-Everything else is area-specific: an operation's own inputs and outputs, named `<area>.<attribute>`
-— `vectorstore.batch.size`, `reranker.candidate.count`, `graphrag.entity.count`, `raptor.tree.depth`,
-`security.guard.action`, `caching.hit` — mirroring the shape of `parser.type` and
-`synthesis.strategy`, not the bare-noun shape reserved for the core cross-area identifiers above.
+Everything else is area-specific: an operation's own inputs and outputs, named `ragnet.<area>.<attribute>`
+— `ragnet.vectorstore.batch.size`, `ragnet.reranker.candidate.count`, `ragnet.graphrag.entity.count`, `ragnet.raptor.tree.depth`,
+`ragnet.security.guard.action`, `ragnet.caching.hit` — mirroring the shape of `ragnet.parser.type` and
+`ragnet.synthesis.strategy`, not the bare-noun shape reserved for the core cross-area identifiers above.
 
 ### What must never appear in a tag
 
-- **Raw query text.** This is exactly why `query.hash` exists instead — see the PII note above.
-- **Document or chunk content.** Tag counts and types (`chunk.count`, `parser.type`), never the text itself.
+- **Raw query text.** This is exactly why `ragnet.query.hash` exists instead — see the PII note above.
+- **Document or chunk content.** Tag counts and types (`ragnet.chunk.count`, `ragnet.parser.type`), never the text itself.
 - **Anything a Security guard removed or blocked.** A span may say *that* a guard acted
-  (`security.guard.action=redact`) and how much (a count), never *what* it acted on. Task 8
+  (`ragnet.security.guard.action=redact`) and how much (a count), never *what* it acted on. Task 8
   instruments the Security package against this rule directly — a `ragnet.security.sanitize`
   span records the sanitiser ran and what it found the *shape* of (e.g. an injection-pattern
   category), never the substring that matched.
@@ -276,7 +342,7 @@ Everything else is area-specific: an operation's own inputs and outputs, named `
   core never touches them, but every vector-store and Cohere-reranking satellite does, and none
   of that ever belongs in a tag.
 
-If a value fails any of these, hash it (`query.hash`'s pattern), count it, or classify it —
+If a value fails any of these, hash it (`ragnet.query.hash`'s pattern), count it, or classify it —
 never carry the raw value.
 
 ### Satellite spans
@@ -286,20 +352,20 @@ tree. All of them are on the same shared `"Rag.NET"` `ActivitySource` described 
 
 | Package | Span | Tags | Nests under |
 |---|---|---|---|
-| Qdrant, PgVector, Pinecone, Chroma | `ragnet.vectorstore.upsert` | `vector.store`, `vectorstore.collection`, `vectorstore.batch.size` | `ragnet.store` |
-| Qdrant, PgVector, Pinecone, Chroma | `ragnet.vectorstore.search` | `vector.store`, `vectorstore.collection`, `vectorstore.result.count` | `ragnet.retrieve` |
-| Qdrant, PgVector, Pinecone, Chroma | `ragnet.vectorstore.delete` | `vector.store`, `vectorstore.collection` | — (not on the ingest/retrieve hot path) |
-| Weaviate, Azure AI Search | `ragnet.vectorstore.search` (hybrid overload) | `vector.store`, `vectorstore.collection`, `vectorstore.hybrid=true`, `vectorstore.result.count` | `ragnet.retrieve` |
-| Onnx, Cohere | `ragnet.rerank` | `reranker.type`, `reranker.candidate.count` (Cohere also sets `reranker.result.count`) | `ragnet.retrieve` |
-| GraphRag | `ragnet.graphrag.extract` | `document.id`, `graphrag.entity.count`, `graphrag.relationship.count` | `ragnet.ingest` |
-| GraphRag | `ragnet.graphrag.communities` | `document.id`, `graphrag.community.count` | `ragnet.ingest` (parents the Graph spans below) |
-| GraphRag | `ragnet.graphrag.search` | `graphrag.search.mode` (`local`\|`global`), `graphrag.entity.count` (local) or `graphrag.community.count` (global) | `ragnet.retrieve` |
-| Graph | `ragnet.graph.cluster` | `graph.node.count`, `graph.relationship.count`, `graph.community.count` | `ragnet.graphrag.communities` |
-| Graph | `ragnet.graph.pagerank` | `graph.node.count`, `graph.relationship.count` | `ragnet.graphrag.communities` |
-| Raptor | `ragnet.raptor.build` | `document.id` (the reserved `raptor://corpus-tree` under `Corpus` scope), `raptor.tree.depth`, `raptor.summary.count` | `ragnet.ingest` — **not emitted by `RaptorTreeRebuilder.RebuildAsync`**, which builds outside ingestion; only `ragnet.raptor.summarize` appears on that path |
-| Raptor | `ragnet.raptor.summarize` | `raptor.tree.level`, `raptor.chunk.count`, `raptor.cluster.count`, `raptor.cluster.max.size` (the largest delivered cluster's chunk count — `raptor.cluster.count` alone cannot distinguish an even split from one lopsided cluster absorbing most of the level; see `docs/guide/raptor.md`'s Cluster Size section), `raptor.cluster.maxclusters.overridden` (set `true` only when `RaptorOptions.MaxClusters` is configured and honouring it would produce a cluster averaging above `TargetClusterSize` — `TargetClusterSize`'s floor wins in that case; absent otherwise) | `ragnet.raptor.build` (once per level) — parented by the ambient activity instead when `RaptorTreeRebuilder.RebuildAsync` drives the build |
-| Security | `ragnet.security.guard` (RBAC, regex, trust-level) | `security.guard.type`, `security.guard.action`, `security.chunks.affected` | `ragnet.retrieve` |
-| Security | `ragnet.security.sanitize` (regex/LLM/PII chunk sanitisers) | `security.sanitizer.type`, `security.matches.count` | `ragnet.ingest` |
+| Qdrant, PgVector, Pinecone, Chroma | `ragnet.vectorstore.upsert` | `ragnet.vector.store`, `ragnet.vectorstore.collection`, `ragnet.vectorstore.batch.size` | `ragnet.store` |
+| Qdrant, PgVector, Pinecone, Chroma | `ragnet.vectorstore.search` | `ragnet.vector.store`, `ragnet.vectorstore.collection`, `ragnet.vectorstore.result.count` | `ragnet.retrieve` |
+| Qdrant, PgVector, Pinecone, Chroma | `ragnet.vectorstore.delete` | `ragnet.vector.store`, `ragnet.vectorstore.collection` | — (not on the ingest/retrieve hot path) |
+| Weaviate, Azure AI Search | `ragnet.vectorstore.search` (hybrid overload) | `ragnet.vector.store`, `ragnet.vectorstore.collection`, `ragnet.vectorstore.hybrid=true`, `ragnet.vectorstore.result.count` | `ragnet.retrieve` |
+| Onnx, Cohere | `ragnet.rerank` | `ragnet.reranker.type`, `ragnet.reranker.candidate.count` (Cohere also sets `ragnet.reranker.result.count`) | `ragnet.retrieve` |
+| GraphRag | `ragnet.graphrag.extract` | `ragnet.document.id`, `ragnet.graphrag.entity.count`, `ragnet.graphrag.relationship.count` | `ragnet.ingest` |
+| GraphRag | `ragnet.graphrag.communities` | `ragnet.document.id`, `ragnet.graphrag.community.count` | `ragnet.ingest` (parents the Graph spans below) |
+| GraphRag | `ragnet.graphrag.search` | `ragnet.graphrag.search.mode` (`local`\|`global`), `ragnet.graphrag.entity.count` (local) or `ragnet.graphrag.community.count` (global) | `ragnet.retrieve` |
+| Graph | `ragnet.graph.cluster` | `ragnet.graph.node.count`, `ragnet.graph.relationship.count`, `ragnet.graph.community.count` | `ragnet.graphrag.communities` |
+| Graph | `ragnet.graph.pagerank` | `ragnet.graph.node.count`, `ragnet.graph.relationship.count` | `ragnet.graphrag.communities` |
+| Raptor | `ragnet.raptor.build` | `ragnet.document.id` (the reserved `raptor://corpus-tree` under `Corpus` scope), `ragnet.raptor.tree.depth`, `ragnet.raptor.summary.count` | `ragnet.ingest` — **not emitted by `RaptorTreeRebuilder.RebuildAsync`**, which builds outside ingestion; only `ragnet.raptor.summarize` appears on that path |
+| Raptor | `ragnet.raptor.summarize` | `ragnet.raptor.tree.level`, `ragnet.raptor.chunk.count`, `ragnet.raptor.cluster.count`, `ragnet.raptor.cluster.max.size` (the largest delivered cluster's chunk count — `ragnet.raptor.cluster.count` alone cannot distinguish an even split from one lopsided cluster absorbing most of the level; see `docs/guide/raptor.md`'s Cluster Size section), `ragnet.raptor.cluster.maxclusters.overridden` (set `true` only when `RaptorOptions.MaxClusters` is configured and honouring it would produce a cluster averaging above `TargetClusterSize` — `TargetClusterSize`'s floor wins in that case; absent otherwise) | `ragnet.raptor.build` (once per level) — parented by the ambient activity instead when `RaptorTreeRebuilder.RebuildAsync` drives the build |
+| Security | `ragnet.security.guard` (RBAC, regex, trust-level) | `ragnet.security.guard.type`, `ragnet.security.guard.action`, `ragnet.security.chunks.affected` | `ragnet.retrieve` |
+| Security | `ragnet.security.sanitize` (regex/LLM/PII chunk sanitisers) | `ragnet.security.sanitizer.type`, `ragnet.security.matches.count` | `ragnet.ingest` |
 
 ### Three packages left uninstrumented deliberately
 
@@ -385,5 +451,5 @@ ActivitySource.AddActivityListener(listener);
 await pipeline.IngestAsync(stream, metadata);
 
 var ingestSpan = activities.Single(a => a.OperationName == "ragnet.ingest");
-Assert.Equal("my-doc", ingestSpan.GetTagItem("document.id"));
+Assert.Equal("my-doc", ingestSpan.GetTagItem("ragnet.document.id"));
 ```

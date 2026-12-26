@@ -302,12 +302,12 @@ internal sealed class RaptorRun : IAsyncDisposable
         }
 
         var shape = new LevelShape(
-            ReadIntTag(stopped, "raptor.tree.level") ?? -1,
-            ReadIntTag(stopped, "raptor.chunk.count") ?? -1,
-            ReadIntTag(stopped, "raptor.cluster.count") ?? 0,
-            ReadIntTag(stopped, "raptor.cluster.max.size") ?? 0,
-            stopped.GetTagItem("raptor.cluster.maxclusters.overridden") is true,
-            stopped.GetTagItem("raptor.cluster.degenerate") is true);
+            ReadIntTag(stopped, "ragnet.raptor.tree.level") ?? -1,
+            ReadIntTag(stopped, "ragnet.raptor.chunk.count") ?? -1,
+            ReadIntTag(stopped, "ragnet.raptor.cluster.count") ?? 0,
+            ReadIntTag(stopped, "ragnet.raptor.cluster.max.size") ?? 0,
+            stopped.GetTagItem("ragnet.raptor.cluster.maxclusters.overridden") is true,
+            stopped.GetTagItem("ragnet.raptor.cluster.degenerate") is true);
 
         lock (_levels)
         {

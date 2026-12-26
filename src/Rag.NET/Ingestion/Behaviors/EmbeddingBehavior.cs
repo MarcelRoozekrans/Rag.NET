@@ -45,10 +45,10 @@ public sealed class EmbeddingBehavior : IIngestionBehavior
                 : (texts.Count + options.EmbedBatchSize - 1) / options.EmbedBatchSize;
 
         using var activity = RagTelemetry.ActivitySource.StartActivity("ragnet.embed");
-        activity?.SetTag("document.id", ctx.Metadata.DocumentId.Value);
-        activity?.SetTag("chunk.count", ctx.Chunks.Count);
-        activity?.SetTag("chunk.precomputed", precomputedCount);
-        activity?.SetTag("embed.batches", batchCount);
+        activity?.SetRagNetTag("ragnet.document.id", ctx.Metadata.DocumentId.Value);
+        activity?.SetRagNetTag("ragnet.chunk.count", ctx.Chunks.Count);
+        activity?.SetRagNetTag("ragnet.chunk.precomputed", precomputedCount);
+        activity?.SetRagNetTag("ragnet.embed.batches", batchCount);
 
         ReadOnlyMemory<float>[]? pendingVectors = null;
         if (texts.Count > 0)

@@ -108,7 +108,7 @@ public class UseRateLimitingTests
             .BuildServiceProvider();
 
         Assert.IsType<RateLimitedChatClient>(sp.GetRequiredService<IChatClient>());
-        Assert.Same(embedding, sp.GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>());
+        Assert.Null(sp.GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>().GetService<RateLimitedEmbeddingGenerator>());
     }
 
     // ── Validation ───────────────────────────────────────────────────────────

@@ -64,4 +64,23 @@ internal static class RagTelemetrySource
 
     /// <summary>This assembly's own instance. See the remarks on the type for why it is one of many.</summary>
     internal static readonly ActivitySource ActivitySource = new(Name, Version);
+
+    /// <summary>The prefix of every attribute and metric tag Rag.NET defines itself.</summary>
+    internal const string AttributePrefix = "ragnet.";
+
+    /// <summary>
+    /// Sets an attribute Rag.NET defines, under its name and, until 4.0.0, under the name without
+    /// the <c>ragnet.</c> prefix that releases before the product-line conventions used (#1072).
+    /// </summary>
+    /// <param name="activity">The span to tag.</param>
+    /// <param name="name">
+    /// The attribute's full name, <c>ragnet.</c> included. An attribute that never had an unprefixed
+    /// name is set with <see cref="Activity.SetTag"/> instead.
+    /// </param>
+    /// <param name="value">The value.</param>
+    internal static void SetRagNetTag(this Activity activity, string name, object? value)
+    {
+        activity.SetTag(name, value);
+        activity.SetTag(name[AttributePrefix.Length..], value);
+    }
 }
