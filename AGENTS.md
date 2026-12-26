@@ -112,11 +112,14 @@ CodeRabbit must approve the final commit of a pull request before the merge, wit
 commit. The admin bypass stays unused for this rule. CodeRabbit gives about one review an hour, so
 push all fixes of a round together.
 
-An update that only merges main keeps the earlier approval when CI is green on the new head and the
-pull request's own patch did not change. Run this for the approved head and the new head; the ids
-must match. `--stable` would ignore whitespace, also inside a string literal:
+An update that only merges main keeps the earlier approval when CI is green on the new head and both
+checks below hold. In every other case, also when a nearby change on main alters the ids, request a
+new review.
 
 ```bash
+# prints nothing: git made the merge by itself, with no conflict resolved by hand
+git show --remerge-diff --format= <new-head>
+# the same id for the approved head and the new head; --stable would ignore whitespace
 git diff "$(git merge-base origin/main <head>)" <head> | git patch-id --verbatim
 ```
 
