@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.13.1](https://github.com/MarcelRoozekrans/Rag.NET/compare/v3.13.0...v3.13.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* match book, legal and hierarchical headings without a time limit ([#1358](https://github.com/MarcelRoozekrans/Rag.NET/issues/1358)) ([c72a69b](https://github.com/MarcelRoozekrans/Rag.NET/commit/c72a69baa5b1d23ffa9b1aad27ac58bf09904310)), refs [#1350](https://github.com/MarcelRoozekrans/Rag.NET/issues/1350)
+
 ## [3.13.0](https://github.com/MarcelRoozekrans/Rag.NET/compare/v3.12.0...v3.13.0) (2026-12-26)
 
 
