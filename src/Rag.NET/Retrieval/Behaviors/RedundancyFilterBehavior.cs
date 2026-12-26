@@ -1,4 +1,5 @@
 using Microsoft.Extensions.AI;
+using Rag.NET.Abstractions;
 using Rag.NET.Logging;
 using Rag.NET.Models;
 using Rag.NET.Models.Options;
@@ -13,6 +14,8 @@ public sealed class RedundancyFilterBehavior : IRetrievalBehavior
     [Inject] public IEmbeddingGenerator<string, Embedding<float>> Embedder { get; set; } = null!;
     /// <summary>Turns the purpose of each embedding call into options; none when not registered (#888).</summary>
     [Inject(Required = false)] public EmbeddingPurposeOptions? EmbeddingPurposeOptions { get; set; }
+    /// <summary>Asked for the vectors it already holds, when it implements <see cref="IChunkEmbeddingLookup"/>.</summary>
+    [Inject(Required = false)] public IVectorStore? VectorStore { get; set; }
 
     public async ValueTask<IReadOnlyList<SearchResult>> HandleAsync(
         RetrievalContext ctx, CancellationToken ct,
@@ -24,7 +27,9 @@ public sealed class RedundancyFilterBehavior : IRetrievalBehavior
 
         try
         {
-            var filtered = await RedundancyFilter.FilterAsync(results, EmbeddingPurposeOptions, Embedder, ctx.Options.RedundancyThreshold, ct)
+            var stored = await CandidateEmbeddings.FindStoredAsync(VectorStore, results, ctx.Logger, ct)
+                .ConfigureAwait(false);
+            var filtered = await RedundancyFilter.FilterAsync(results, stored, EmbeddingPurposeOptions, Embedder, ctx.Options.RedundancyThreshold, ct)
                 .ConfigureAwait(false);
             return filtered;
         }

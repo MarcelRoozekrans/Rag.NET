@@ -154,6 +154,64 @@ public class ChunkLookupTests
         Assert.Single(await mixed.GetChunksAsync([new ChunkKey("doc-a", 0)], ct));
     }
 
+    /// <summary>The embedding lookup returns the chunk with the vector it was stored with.</summary>
+    [Fact]
+    public async Task EmbeddedChunksComeBackByKeyWithTheirStoredVectors()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var store = new InMemoryVectorStore();
+        var stored = MakeChunk("doc-a", 1) with { Embedding = new float[] { 0.5f, 2f } };
+        await store.StoreAsync([MakeChunk("doc-a", 0), stored], ct);
+
+        var found = await store.GetEmbeddedChunksAsync([new ChunkKey("doc-a", 1), new ChunkKey("doc-gone", 7)], ct);
+
+        var only = Assert.Single(found);
+        Assert.Equal("doc-a-1", only.Chunk.Text, StringComparer.Ordinal);
+        Assert.Equal([0.5f, 2f], only.Embedding.ToArray());
+    }
+
+    /// <summary>
+    /// The search hit may come from either store, and a lookup by key does not say which. A chunk
+    /// the stores hold with different vectors is therefore left out, and embedded by the caller.
+    /// </summary>
+    [Fact]
+    public async Task FederationReturnsNoEmbeddingForAChunkItsStoresDisagreeAbout()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var first = new InMemoryVectorStore();
+        using var second = new InMemoryVectorStore();
+        await first.StoreAsync(
+            [MakeChunk("doc-differs", 0) with { Embedding = new float[] { 0f, 1f } }, MakeChunk("doc-same", 0), MakeChunk("doc-a", 0)], ct);
+        await second.StoreAsync([MakeChunk("doc-differs", 0), MakeChunk("doc-same", 0), MakeChunk("doc-b", 0)], ct);
+
+        var federated = new FederatedVectorStore([first, second], new FederatedStoreOptions());
+        var found = await federated.GetEmbeddedChunksAsync(
+            [new("doc-differs", 0), new("doc-same", 0), new("doc-a", 0), new("doc-b", 0)], ct);
+
+        Assert.True(federated.SupportsChunkEmbeddingLookup);
+        Assert.Equal(
+            ["doc-a-0", "doc-b-0", "doc-same-0"],
+            found.Select(c => c.Chunk.Text).Order(StringComparer.Ordinal),
+            StringComparer.Ordinal);
+    }
+
+    /// <summary>
+    /// A member that cannot answer may hold the chunk with another vector, and nobody could tell. So
+    /// the capability needs every member, unlike the chunk lookup.
+    /// </summary>
+    [Fact]
+    public async Task FederationLooksUpNoEmbeddings_WhenAMemberCannot()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var capable = new InMemoryVectorStore();
+        await capable.StoreAsync([MakeChunk("doc-a", 0)], ct);
+
+        var mixed = new FederatedVectorStore([capable, new NoLookupStore()], new FederatedStoreOptions());
+
+        Assert.False(mixed.SupportsChunkEmbeddingLookup);
+        Assert.Empty(await mixed.GetEmbeddedChunksAsync([new ChunkKey("doc-a", 0)], ct));
+    }
+
     /// <summary>A store implementing only the required surface, with no keyed read.</summary>
     private sealed class NoLookupStore : IVectorStore
     {
