@@ -1,5 +1,16 @@
-**Last updated:** 2026-12-25. **Next:** #1072, telemetry names; settle it together with gergroen's
-PR #1346, which publishes the current names as constants.
+**Last updated:** 2026-12-26. **Next:** build #1072, telemetry names, on `feat/telemetry-conventions`
+from `docs/plans/2026-12-25-telemetry-conventions-design.md`. The operator made its four decisions on
+2026-12-25; no code is written yet. It ships in a 3.x minor, and #1157 lists what 4.0.0 removes.
+
+**#1346 merged**, `3455a9cb`, on 2026-12-26, a `feat` by gergroen, at the operator's request:
+`RagNetTelemetryNames` in `Rag.NET.Abstractions` publishes the source and both meter names. **#1351
+merged**, `c9244f09`, on 2026-12-25: the connector benchmarks use the generated JSON contexts.
+
+**Reviews and forks:** after a branch update GitHub can carry an older CodeRabbit approval over to the
+new head and report the PR clean. Compare the review's `submitted_at` with the head, and request a
+review when CodeRabbit's check on it was skipped. A re-review without findings adds no second
+approval; its summary comment names the covered commit. CI runs of a fork's PR wait for approval in
+Actions after every push.
 
 **#1298 merged** as #1349, `a81f50a4`, on 2026-12-25, a `fix`; #1298 is closed. Each of the eleven
 REST connectors serializes through its own source-generated `JsonSerializerContext` and sets
@@ -26,7 +37,8 @@ closes #1038 and #1069.
 
 **3.11.2 released** on 2026-12-25: release PR #1347, `9c0e0abc`.
 
-**Open:** gergroen's #1344, #1345 and #1346 add public API and need the operator's request before a merge. The operator decided on 2026-12-25 that CodeRabbit must approve before a merge, so the
+**Open:** Release PR #1354, 3.12.0, waits for the operator. gergroen's #1344 and #1345 add public API and need
+the operator's request before a merge. The operator decided on 2026-12-25 that CodeRabbit must approve before a merge, so the
 admin bypass of the review rule is off. CodeRabbit gives one review an hour here.
 
 **State on 2026-12-12**, before the entries above: **3.10.1 released**: release PR #1267 merged
