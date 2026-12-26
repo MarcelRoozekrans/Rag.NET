@@ -100,9 +100,25 @@ the Microsoft.Testing.Platform runner, which applies the filter.
 - Connectors under `src/Rag.NET.DataProviders*` must not write a reserved metadata key by hand into
   `FileHandle.Metadata` or `FileEntry.Metadata`. The collision throws at ingest time. The keys are
   in `ReservedMetadataKeys.All`, and the pipeline adds them itself.
+- `docs/planning/STATE.md` holds the current position only, at most 200 lines, which a test
+  enforces. Move finished entries unchanged to the top of `docs/planning/STATE-archive.md`.
 - Benchmark projects, samples and tests are excluded from coverage in `coverage.config.xml` and
   `codecov.yml`. Keep both in step when a project is added: `codecov.yml` also counts two uploads per
   commit, matching the two `build-test` legs.
+
+## Merging
+
+CodeRabbit must approve the final commit of a pull request before the merge, with CI green on that
+commit. The admin bypass stays unused for this rule. CodeRabbit gives about one review an hour, so
+push all fixes of a round together.
+
+An update that only merges main keeps the earlier approval when CI is green on the new head and the
+pull request's own patch did not change. Run this for the approved head and the new head; the ids
+must match:
+
+```bash
+git diff "$(git merge-base origin/main <head>)" <head> | git patch-id --stable
+```
 
 <!-- org-core:start sha256=08a88996bc9165f888fc0260607cfd0670cae128c323e16707c6b452ee66222d (generated from docker-nuc scripts/agents-md/org-core-personal.md; do not edit here) -->
 ## Org rules
