@@ -80,11 +80,11 @@ public class PipelineBuilderTests
     // ── RetrievalPipelineBuilder ─────────────────────────────────────────
 
     [Fact]
-    public void RetrievalBuilder_DefaultContainsAllSeventeenBehaviors()
+    public void RetrievalBuilder_DefaultContainsAllEighteenBehaviors()
     {
         var builder = new RetrievalPipelineBuilder();
         var types = builder.GetBehaviorTypes();
-        Assert.Equal(17, types.Count);
+        Assert.Equal(18, types.Count);
         Assert.Equal(typeof(VectorStoreBehavior), types[^1]);
         Assert.Equal(typeof(EnsembleBehavior), types[^2]);
     }
@@ -97,7 +97,7 @@ public class PipelineBuilderTests
         var types = builder.GetBehaviorTypes();
         var vsIdx = types.ToList().IndexOf(typeof(VectorStoreBehavior));
         Assert.Equal(typeof(NoOpRetrievalBehavior), types[vsIdx - 1]);
-        Assert.Equal(18, types.Count); // 17 defaults + 1 inserted
+        Assert.Equal(19, types.Count); // 18 defaults + 1 inserted
     }
 
     /// <summary>
@@ -118,7 +118,7 @@ public class PipelineBuilderTests
 
         Assert.Equal(1, types.Count(t => t == typeof(NoOpRetrievalBehavior)));
         Assert.Equal(typeof(NoOpRetrievalBehavior), types[0]);
-        Assert.Equal(18, types.Count); // 17 defaults + 1 inserted, not 2
+        Assert.Equal(19, types.Count); // 18 defaults + 1 inserted, not 2
     }
 
     /// <summary>Same guarantee on the retrieval half. See the ingestion case for why.</summary>
@@ -132,7 +132,7 @@ public class PipelineBuilderTests
         var types = builder.GetBehaviorTypes();
 
         Assert.Equal(1, types.Count(t => t == typeof(NoOpRetrievalBehavior)));
-        Assert.Equal(18, types.Count); // 17 defaults + 1 inserted, not 2
+        Assert.Equal(19, types.Count); // 18 defaults + 1 inserted, not 2
         Assert.Equal(
             types.ToList().IndexOf(typeof(VectorStoreBehavior)) - 1,
             types.ToList().IndexOf(typeof(NoOpRetrievalBehavior)));

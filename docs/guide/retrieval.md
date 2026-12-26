@@ -25,6 +25,7 @@ public sealed record RetrievalOptions
     public bool UseMmr                       { get; init; } = false;  // opt-in
     public float MmrLambda                   { get; init; } = 0.5f;
     public int? MmrCandidateCount            { get; init; }
+    public int? MaxResultsPerDocument        { get; init; }
     public bool UseHyde                      { get; init; } = true;
     public bool UseMultiQuery                { get; init; } = true;
     public bool UseParentDocument            { get; init; } = true;

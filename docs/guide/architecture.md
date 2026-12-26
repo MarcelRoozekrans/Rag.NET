@@ -252,24 +252,25 @@ SelfQueryBehavior
   → ResultCacheBehavior
     → LostInTheMiddleBehavior
       → ContextBudgetBehavior
-        → MmrBehavior
-          → RedundancyFilterBehavior
-            → ParentDocumentRetrievalBehavior
-              → RerankingBehavior
-                → RetrievalGuardBehavior
-                  → AdaptiveRetrievalBehavior
-                    → CorrectiveRagBehavior
-                      → MultiQueryBehavior
-                        → HydeBehavior
-                          → EmbeddingCacheBehavior
-                            → FilterBehavior
-                              → EnsembleBehavior
-                                → VectorStoreBehavior
+        → DocumentCapBehavior
+          → MmrBehavior
+            → RedundancyFilterBehavior
+              → ParentDocumentRetrievalBehavior
+                → RerankingBehavior
+                  → RetrievalGuardBehavior
+                    → AdaptiveRetrievalBehavior
+                      → CorrectiveRagBehavior
+                        → MultiQueryBehavior
+                          → HydeBehavior
+                            → EmbeddingCacheBehavior
+                              → FilterBehavior
+                                → EnsembleBehavior
+                                  → VectorStoreBehavior
 ```
 
 Every behavior in both default chains is always listed. One whose service is not registered, or whose per-call flag on `RetrievalOptions` is off, passes straight through to the next. `UseRaptor`, `UseGraphRag`, `UseMindMapExtraction`, `UseContextualCompressionInRetrieval`, `AddRagDiagnostics` and the audit log insert behaviors of their own.
 
-**Behaviors that re-select results.** `MmrBehavior`, `RedundancyFilterBehavior`, `RerankingBehavior` and `ParentDocumentRetrievalBehavior` each decide again which results survive and in what order. A behavior that makes the final cut, such as a per-document cap, has to sit outside all of them, or one of them overrules it. `ContextBudgetBehavior` and `LostInTheMiddleBehavior` sit outside them for that reason.
+**Behaviors that re-select results.** `MmrBehavior`, `RedundancyFilterBehavior`, `RerankingBehavior` and `ParentDocumentRetrievalBehavior` each decide again which results survive and in what order. A behavior that makes the final cut has to sit outside all of them, or one of them overrules it. `DocumentCapBehavior`, `ContextBudgetBehavior` and `LostInTheMiddleBehavior` sit outside them for that reason.
 
 ### Changing the chain
 

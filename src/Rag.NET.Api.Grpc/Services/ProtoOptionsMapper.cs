@@ -160,6 +160,7 @@ internal static class ProtoOptionsMapper
             UseMmr = options.HasUseMmr ? options.UseMmr : d.UseMmr,
             MmrLambda = options.HasMmrLambda ? options.MmrLambda : d.MmrLambda,
             MmrCandidateCount = options.HasMmrCandidateCount ? options.MmrCandidateCount : d.MmrCandidateCount,
+            MaxResultsPerDocument = options.HasMaxResultsPerDocument ? options.MaxResultsPerDocument : d.MaxResultsPerDocument,
             UseMultiQuery = options.HasUseMultiQuery ? options.UseMultiQuery : d.UseMultiQuery,
             UseReranking = options.HasUseReranking ? options.UseReranking : d.UseReranking,
             CandidateCount = options.HasCandidateCount ? options.CandidateCount : d.CandidateCount,
