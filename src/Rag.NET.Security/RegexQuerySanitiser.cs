@@ -22,8 +22,8 @@ public sealed partial class RegexQuerySanitiser(
                 return "[REDACTED]";
             });
         }
-        // Non-blocking by design: RegexMatchTimeoutException and other infrastructure failures
-        // return the original query unmodified. OperationCanceledException propagates as normal.
+        // Non-blocking by design: a failure returns the original query unmodified. The pattern has no time
+        // limit, so a timeout is not one of them (#1359). OperationCanceledException propagates as normal.
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             LogSanitiseFailed(_logger, ex);

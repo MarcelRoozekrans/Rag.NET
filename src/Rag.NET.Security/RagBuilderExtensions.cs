@@ -253,8 +253,9 @@ public static class RagBuilderExtensions
     /// </summary>
     /// <remarks>
     /// Registers a regex <see cref="IChunkSanitiser"/> into the <b>same ordered chain</b> the
-    /// injection sanitisers use. Each pattern is evaluated with a one-second timeout; a timeout
-    /// logs and returns the text unchanged rather than blocking ingestion.
+    /// injection sanitisers use. The built-in patterns have no time limit. A pattern you add may
+    /// take a second per match; a timeout logs and returns the text unchanged rather than blocking
+    /// ingestion.
     /// </remarks>
     public static TBuilder UsePiiDetection<TBuilder>(
         this TBuilder builder, Action<PiiDetectionOptions>? configure = null)

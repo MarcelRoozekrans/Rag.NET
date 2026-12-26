@@ -105,6 +105,16 @@ public sealed class SitemapFilteringTests
     }
 
     [Fact]
+    public async Task APatternWithOverlappingAlternatives_StillExcludes()
+    {
+        // RegexOptions.NonBacktracking finds no match here (dotnet/runtime#138416), and the page
+        // would be ingested without a word.
+        var urls = await UrlsAsync(new SitemapOptions { ExcludedUrlPatterns = ["/docs.*(?:e|e.*e)$"] });
+
+        Assert.DoesNotContain("https://example.com/docs/guide", urls, StringComparer.Ordinal);
+    }
+
+    [Fact]
     public async Task PrefixesAndPatterns_BothApply()
     {
         var urls = await UrlsAsync(new SitemapOptions

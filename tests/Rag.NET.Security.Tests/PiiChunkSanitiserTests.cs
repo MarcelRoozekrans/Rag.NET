@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Rag.NET.Models;
 using Rag.NET.Security;
@@ -96,5 +97,79 @@ public class PiiChunkSanitiserTests
     public void Sanitise_NullText_ReturnsEmpty()
     {
         Assert.Equal(string.Empty, Sut().Sanitise(null!, Meta));
+    }
+
+    [Fact]
+    public void Sanitise_LongTextThatNearlyMatchesAnEmail_IsStillRedacted()
+    {
+        // With backtracking the email pattern costs the square of the length of "a.a.a.": it hit
+        // the one-second limit and the whole chunk came back unredacted (#1359).
+        var nearlyAnEmail = string.Concat(Enumerable.Repeat("a.", 100_000)) + "@" + string.Concat(Enumerable.Repeat("1.", 100_000));
+
+        var result = Sut().Sanitise($"Mail alice@example.com {nearlyAnEmail}", Meta);
+
+        Assert.DoesNotContain("alice@example.com", result, StringComparison.Ordinal);
+        Assert.StartsWith("Mail [EMAIL] ", result, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void BuiltInPatterns_HaveNoTimeLimit() =>
+        Assert.All(PiiPatterns.Defaults, pattern =>
+            Assert.Equal(Regex.InfiniteMatchTimeout, PiiPatternRegex.Compile(pattern.RegexPattern).MatchTimeout));
+
+    [Theory]
+    [InlineData(@"\bEMP-\d{6}\b")]
+    [InlineData(@"(?<=BSN )\d{9}")]
+    public void CustomPattern_KeepsATimeLimit(string pattern) =>
+        Assert.Equal(TimeSpan.FromSeconds(1), PiiPatternRegex.Compile(pattern).MatchTimeout);
+
+    [Fact]
+    public void Sanitise_PhoneNumbersInProse_AllRedacted()
+    {
+        // RegexOptions.NonBacktracking skips all but the last of these (dotnet/runtime#139906).
+        var text = string.Concat(Enumerable.Repeat("Call 555-867-5309, or see section 1.1 of 10.0. ", 50));
+
+        Assert.DoesNotContain("555-867-5309", Sut().Sanitise(text, Meta), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Sanitise_CustomPatternWithANestedOptionalPart_RedactsEveryMatch()
+    {
+        // The same engine defect for a pattern a caller configures (dotnet/runtime#139906).
+        var sut = Sut(o => o.Patterns = [new PiiPattern
+        {
+            Placeholder = "[MOBILE]",
+            RegexPattern = @"(?:\+?31[\s\-]?)?0?6[\s\-]?\d{8}\b",
+        }]);
+
+        var result = sut.Sanitise("31 6 of 06-12345678, 0612345678 of +31 612345678. Kantoor 06 87654321.", Meta);
+
+        Assert.Equal("31 6 of [MOBILE], [MOBILE] of [MOBILE]. Kantoor [MOBILE].", result);
+    }
+
+    [Fact]
+    public void EmailPattern_WithoutBacktracking_FindsTheSameMatches()
+    {
+        // Every text of up to six of these characters, 137,256 in all.
+        const string Alphabet = "a1.-@ é";
+        var pattern = PiiPatterns.Email.RegexPattern;
+        var backtracking = new Regex(pattern, RegexOptions.IgnoreCase, Regex.InfiniteMatchTimeout);
+        var compiled = PiiPatternRegex.Compile(pattern);
+
+        Assert.True(compiled.Options.HasFlag(RegexOptions.NonBacktracking));
+        for (var length = 1; length <= 6; length++)
+        {
+            var text = new char[length];
+            for (var n = 0; n < (int)Math.Pow(Alphabet.Length, length); n++)
+            {
+                for (int i = 0, rest = n; i < length; i++, rest /= Alphabet.Length)
+                    text[i] = Alphabet[rest % Alphabet.Length];
+                var input = new string(text);
+                Assert.Equal(Spans(backtracking, input), Spans(compiled, input));
+            }
+        }
+
+        static IEnumerable<(int, int)> Spans(Regex regex, string input) =>
+            regex.Matches(input).Select(m => (m.Index, m.Length));
     }
 }

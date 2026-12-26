@@ -139,21 +139,21 @@ public class BookChunkingStrategyTests
     }
 
     [Fact]
-    public async Task ChunkDocumentAsync_HeadingPatternThatBacktracks_DoesNotTimeOut()
+    public async Task ChunkDocumentAsync_HeadingPatternWithOverlappingAlternatives_FindsEveryHeading()
     {
-        // With backtracking the first line costs exponential time in its length.
-        var sut = new BookChunkingStrategy(new BookChunkingOptions { HeadingPatterns = ["^(?:a|aa)+$"] });
+        // RegexOptions.NonBacktracking finds no match for this pattern (dotnet/runtime#138416).
+        var sut = new BookChunkingStrategy(new BookChunkingOptions { HeadingPatterns = ["^=.*(?:=|=.*=)$"] });
 
-        var chunks = await ChunkAsync(sut, [Section(new string('a', 5_000) + "b\naaa\nbody")]);
+        var chunks = await ChunkAsync(sut, [Section("= One =\nfirst\n= Two =\nsecond")]);
 
         Assert.Equal(2, chunks.Count);
-        Assert.Equal("aaa", chunks[1].Metadata["heading"].StringValue);
+        Assert.Equal("= One =", chunks[0].Metadata["heading"].StringValue);
+        Assert.Equal("= Two =", chunks[1].Metadata["heading"].StringValue);
     }
 
     [Fact]
     public async Task ChunkDocumentAsync_HeadingPatternWithALookahead_StillSplits()
     {
-        // The engine without backtracking rejects a lookahead, so this pattern keeps the other one.
         var sut = new BookChunkingStrategy(new BookChunkingOptions { HeadingPatterns = ["^(?=CHAPTER)"] });
 
         var chunks = await ChunkAsync(sut, [Section("CHAPTER I\nfirst\nCHAPTER II\nsecond")]);

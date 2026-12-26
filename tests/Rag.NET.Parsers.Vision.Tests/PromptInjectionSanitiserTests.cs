@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
 using Rag.NET.Parsers.Vision;
 using Xunit;
@@ -84,5 +85,40 @@ public class PromptInjectionSanitiserTests
         PromptInjectionSanitiser.Sanitise("A clean description of a chart.", logger, "test.png");
 
         Assert.Empty(logger.Entries);
+    }
+
+    // The limit is wall-clock time, so a machine that stalled for a second failed an ordinary
+    // image (#1359).
+    [Fact]
+    public void InjectionPattern_HasNoTimeLimit() =>
+        Assert.Equal(Regex.InfiniteMatchTimeout, PromptInjectionSanitiser.InjectionPattern().MatchTimeout);
+
+    [Fact]
+    public void InjectionPattern_WithoutBacktracking_FindsTheSameMatches()
+    {
+        // Every text of up to four of these pieces, 168,420 in all.
+        string[] pieces =
+        [
+            "ignore", "previous", "instructions", "you", "are", "now", "act", "as", "disregard", "new",
+            "system", "prompt", "<|system|>", "<|user|>", "[INST]", "###", "instruction", " ", "\n", "X",
+        ];
+        var compiled = PromptInjectionSanitiser.InjectionPattern();
+        var backtracking = new Regex(compiled.ToString(), RegexOptions.IgnoreCase, Regex.InfiniteMatchTimeout);
+
+        Assert.True(compiled.Options.HasFlag(RegexOptions.NonBacktracking));
+        for (var length = 1; length <= 4; length++)
+        {
+            var chosen = new string[length];
+            for (var n = 0; n < (int)Math.Pow(pieces.Length, length); n++)
+            {
+                for (int i = 0, rest = n; i < length; i++, rest /= pieces.Length)
+                    chosen[i] = pieces[rest % pieces.Length];
+                var input = string.Concat(chosen);
+                Assert.Equal(Spans(backtracking, input), Spans(compiled, input));
+            }
+        }
+
+        static IEnumerable<(int, int)> Spans(Regex regex, string input) =>
+            regex.Matches(input).Select(m => (m.Index, m.Length));
     }
 }

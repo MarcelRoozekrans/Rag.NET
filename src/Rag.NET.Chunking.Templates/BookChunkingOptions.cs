@@ -25,16 +25,11 @@ public sealed class BookChunkingOptions
     /// structured and its chapter titles do not use the word "chapter" at all.
     /// </para>
     /// <para>
-    /// A pattern is matched without backtracking and has no time limit. One that needs
-    /// backtracking, such as a lookaround or a backreference, may take a second per match;
-    /// after that the document fails with a <c>RegexMatchTimeoutException</c>.
+    /// The default patterns have no time limit. A pattern you set yourself may take a second per
+    /// match; after that the document fails with a <c>RegexMatchTimeoutException</c>.
     /// </para>
     /// </remarks>
-    public string[] HeadingPatterns { get; set; } =
-    [
-        @"^\s*(?:#\s+|CHAPTER\b|Chapter\b)",
-        @"^\s*(?:##\s+|PART\b|Part\b|SECTION\b|Section\b)",
-    ];
+    public string[] HeadingPatterns { get; set; } = [.. HeadingPattern.BookDefaults];
     public bool IncludeIndex { get; set; } = false;
     public bool IncludeForeword { get; set; } = true;
 }

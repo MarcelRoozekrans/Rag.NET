@@ -841,7 +841,7 @@ Four layers ship, each opt-in and independent. Full documentation, including the
 | Retrieval guards | `UseRetrievalGuard` / `UseTrustLevelGuard` | on retrieved chunks |
 | Prompt hardening | `UsePromptHardening` | at answer assembly |
 
-The regex implementations share one case-insensitive pattern with a 1000 ms match timeout, covering role-switch phrases and delimiter injection; matches are replaced with `[REDACTED]` and logged. Each layer also ships an LLM-backed variant for paraphrase, requiring a registered `IChatClient`. Retrieval guards emit a `ragnet.security.guard` activity so a caller can confirm they ran. `UseRbac` registers an `IRetrievalGuard` and composes in the same chain.
+The regex implementations share one case-insensitive pattern without a time limit, covering role-switch phrases and delimiter injection; matches are replaced with `[REDACTED]` and logged. Each layer also ships an LLM-backed variant for paraphrase, requiring a registered `IChatClient`. Retrieval guards emit a `ragnet.security.guard` activity so a caller can confirm they ran. `UseRbac` registers an `IRetrievalGuard` and composes in the same chain.
 
 **Prior art in codebase:** `Rag.NET.Parsers.Vision` still ships its own internal `PromptInjectionSanitiser` for vision-LLM transcriptions, applied before text is stored — the narrow, parser-local version of the same idea that `Rag.NET.Security` generalised into the pipeline-level `IChunkSanitiser` abstraction above.
 

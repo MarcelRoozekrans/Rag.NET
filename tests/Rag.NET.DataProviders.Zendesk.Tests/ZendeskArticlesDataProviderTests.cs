@@ -103,6 +103,24 @@ public sealed class ZendeskArticlesDataProviderTests
     }
 
     [Fact]
+    public async Task GetFilesAsync_BodyWithManyUnclosedTags_DoesNotTimeOut()
+    {
+        // With backtracking each "<" is tried up to the end of the body, so the time grew with the
+        // square of their number and hit the one-second limit (#1359).
+        var body = new string('<', 400_000);
+        var handler = new ArticleFakeHandler(new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["/api/v2/help_center/incremental/articles.json"] =
+                $$"""{ "articles": [ { "id": 200, "title": "Unclosed", "body": "{{body}}", "updated_at": "2026-02-01T00:00:00Z" } ], "end_time": 1738400000, "count": 1 }""",
+        });
+
+        var results = await MakeProvider(handler).GetFilesAsync(TestContext.Current.CancellationToken)
+            .ToListAsync(TestContext.Current.CancellationToken);
+
+        Assert.Contains(body, await ReadContentAsync(Assert.Single(results).Value), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task GetFilesAsync_DeltaTraversal_UsesStartTime()
     {
         const string articlesJson = """

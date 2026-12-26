@@ -674,7 +674,7 @@ var provider = new SitemapDataProvider(
     {
         // Matched against the whole URL as the sitemap publishes it, case-insensitively.
         ExcludedUrlPrefixes = ["https://docs.example.com/changelog/"],
-        // Each pattern carries a one-second match timeout.
+        // A match that takes longer than a second throws RegexMatchTimeoutException.
         ExcludedUrlPatterns = [@"/tags?/", @"\?page=\d+$"],
         // Default true: an excluded <sitemapindex> link is pruned without being fetched.
         // Set false when the index is partitioned by date or shard rather than by section.

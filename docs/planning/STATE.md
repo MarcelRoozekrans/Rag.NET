@@ -1,5 +1,14 @@
-**Last updated:** 2026-12-26. **Next:** nothing is in progress; #1359 is the proposed next issue,
-from the open work below. Finished work is in [STATE-archive.md](STATE-archive.md).
+**Last updated:** 2026-12-26. **Next:** #1359, on `fix/1359-regex-time-limits`, then its
+option in a second PR. Finished work is in [STATE-archive.md](STATE-archive.md).
+
+**#1359, in progress**, a `fix` and then a `feat`. `RegexOptions.NonBacktracking` does not always find
+the same matches: it can skip all but the last (dotnet/runtime#139906, filed from here) or find none
+(dotnet/runtime#138416), on .NET 10 and 11. So the operator revised the decision on 2026-12-26: only
+built-in patterns run without a time limit, each checked; a configured PII, sitemap or heading pattern
+keeps the backtracking engine and a second per match. That reverts #1358 for configured headings, which
+3.13.1 can miss. Next PR: `PiiDetectionOptions.FailOnTimeout`, off by default in 3.x and on in 4.0.0,
+throws `SanitisationFailedException`, reported as `RagError.SanitisationFailed`. The three injection
+guards get no option, because their pattern can no longer time out.
 
 **#1072 merged** as #1355, `322d4891`, on 2026-12-26, a `feat`; #1072 is closed. It adds `chat` and
 `embeddings` spans from the OpenTelemetry clients of Microsoft.Extensions.AI, which core now depends
@@ -33,7 +42,8 @@ rounds of #1349, so rebase it on main first, and it needs the suppression files.
 
 **#1350 merged** as #1358, `c72a69ba`, on 2026-12-26, a `fix`; #1350 is closed. The heading patterns
 of the book, legal and hierarchical strategies match without backtracking and without a time limit,
-through `src/Shared/HeadingPattern.cs`; a pattern that needs backtracking keeps one second per match.
+through `src/Shared/HeadingPattern.cs`; #1359 limits that to the built-in patterns. **#1357 merged**,
+`0d89dd08`, on 2026-12-26: the merge rule in `AGENTS.md`.
 
 **Merged on 2026-12-25:** #1339, `f56ca2ac`: ModelContextProtocol 2.5, MsgReader 6.2.2 and Whisper.net
 1.9.6 on net11.0 only, because their net10.0 assets depend on 11.x runtime packages. #1340,
@@ -47,12 +57,11 @@ closes #1038 and #1069.
 
 **3.12.0 released** on 2026-12-26: release PR #1354, `dda12568`, with #1346.
 **3.13.0 released** on 2026-12-26: release PR #1356, `ec7991b8`, with #1355.
+**3.13.1 released** on 2026-12-26: release PR #1360, `13321fd3`, with #1358.
 
 **Open work:**
 - gergroen's #1344 and #1345 add public API and need the operator's request before a merge.
-- Bugs: #1359 first, the same time limit outside chunking: when a match times out, the PII and
-  injection guards return the text unredacted. It holds a decision for the operator. Then #1352, the
-  WireMock fixture that releases and rebinds its port in record mode.
+- Bugs: after #1359, #1352, the WireMock fixture that releases and rebinds its port in record mode.
 - Features: #1104, #1105, #1107, #1108 and #1235. #1107 and #1108 can reuse #1106's call budgets and
   #1103's `ModelFailureHandling`.
 - Blocked: #1207, remove the simulator's store-certificate override once dotnet/aspnetcore#70027

@@ -68,7 +68,9 @@ public sealed class SitemapOptions
     /// backtracking one is a question of when rather than whether — and a sitemap can carry tens of
     /// thousands of URLs to apply it to. A timed-out match throws
     /// <see cref="RegexMatchTimeoutException"/> rather than excluding or including the URL by
-    /// default: guessing either way would be a silent, per-URL wrong answer.
+    /// default: guessing either way would be a silent, per-URL wrong answer. For the same reason the
+    /// patterns do not use <see cref="RegexOptions.NonBacktracking"/>, which needs no timeout but
+    /// misses matches for some patterns (dotnet/runtime#138416).
     /// </remarks>
     public IReadOnlyList<string> ExcludedUrlPatterns { get; init; } = [];
 
