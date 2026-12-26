@@ -265,4 +265,22 @@ public class PipelineIngestorResultTests
         var error = Assert.IsType<RagError.StorageFailed>(result.Error);
         Assert.Equal("db down", error.Inner.Message);
     }
+
+    /// <summary>
+    /// A sanitiser that refuses to let a text through is not a storage failure: it is
+    /// <see cref="RagError.SanitisationFailed"/>, with its exception as <c>Inner</c> (#1359).
+    /// </summary>
+    [Fact]
+    public async Task IngestAsync_SanitiserFails_ReturnsSanitisationFailed()
+    {
+        var failure = new SanitisationFailedException("PII pattern '[BSN]' timed out");
+        var pipeline = new Pipeline<IngestionContext, IngestionResult>((_, _) => throw failure);
+        var metadata = new DocumentMetadata { DocumentId = new DocumentId("doc-1"), FileName = "f.txt" };
+
+        var result = await CreateSut(pipeline).IngestAsync(
+            new MemoryStream([1]), metadata, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.False(result.IsSuccess);
+        Assert.Same(failure, Assert.IsType<RagError.SanitisationFailed>(result.Error).Inner);
+    }
 }

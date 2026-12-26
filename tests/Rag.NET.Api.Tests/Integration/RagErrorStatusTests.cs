@@ -57,6 +57,26 @@ public sealed class RagErrorStatusTests
         Assert.Equal(expected, response.StatusCode);
     }
 
+    /// <summary>The body names the pattern, which a bare 500 would not (#1359).</summary>
+    [Fact]
+    public async Task Ingest_SanitisationFailed_Is500WithTheReason()
+    {
+        var mediator = Substitute.For<IRagMediator>();
+        mediator.Send(Arg.Any<IngestCommand>(), Arg.Any<CancellationToken>())
+            .Returns(_ => new ValueTask<Result<IngestionResult, RagError>>(Result<IngestionResult, RagError>.Failure(
+                new RagError.SanitisationFailed(new SanitisationFailedException("PII pattern '[BSN]' timed out")))));
+
+        using var server = CreateServer(mediator);
+        using var client = server.CreateClient();
+
+        using var response = await client.PostAsJsonAsync("/rag/ingest",
+            new IngestRequest { Content = "hello", FileName = "test.txt" },
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+        Assert.Contains("[BSN]", await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken), StringComparison.Ordinal);
+    }
+
     /// <summary>
     /// AskAsync reports a refusal by throwing: the refusal itself, or an InvalidOperationException
     /// around it when retrieval was refused. Both ask endpoints answer 429 for either.

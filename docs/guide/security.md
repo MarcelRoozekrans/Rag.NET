@@ -33,9 +33,10 @@ All four families are documented on this page.
 
 ### Defaults that fail open
 
-**Two features on this page do nothing by default when the metadata they depend on is absent.**
-Both are deliberate, both are documented in their own sections, and both will silently protect
-nothing if you register them over content that was ingested before you did.
+**Two features on this page do nothing by default when the metadata they depend on is absent, and
+PII detection lets a chunk through when a pattern of yours times out.** The first two are deliberate
+and documented in their own sections, and both will silently protect nothing if you register them
+over content that was ingested before you did.
 
 #### RBAC: untagged chunks are world-readable
 
@@ -63,7 +64,13 @@ you tagged. See [`UseTrustLevelGuard` treats untagged content as trusted](#usetr
 `TrustLevelGuardOptions.Untagged = UntaggedChunks.Deny` treats them as `untrusted` instead, and 4.0
 makes that the default.
 
-**A third thing worth knowing, which is narrower scope rather than a fail-open default:**
+#### PII detection: a pattern that times out
+
+When a PII pattern you added times out, the chunk is stored without any redaction. Set
+`PiiDetectionOptions.FailOnTimeout` to fail the document instead; 4.0 makes that the default. See
+[Timeout protection](#timeout-protection).
+
+**Another thing worth knowing, which is narrower scope rather than a fail-open default:**
 `UseQuerySanitiser` applies to `AskAsync` and `AskStreamingAsync` and **not to `RetrieveAsync`** — so
 a retrieval-only caller gets no query sanitisation. See
 [`UseQuerySanitiser` does not apply to `RetrieveAsync`](#usequerysanitiser-does-not-apply-to-retrieveasync).
@@ -577,7 +584,24 @@ services.AddRagNet(b => b
 
 #### Timeout protection
 
-The built-in patterns have no time limit. A pattern you add yourself is evaluated with a 1-second timeout. If it times out, through pathological backtracking on a long chunk or because the machine stalled, the sanitiser logs a warning and returns the original text unchanged, **without any redaction**, also of the built-in patterns. Downstream processing is never blocked. Keep a pattern of your own free of nested repetition such as `(a+)+`.
+The built-in patterns have no time limit. A pattern you add yourself may take a second per match. It can time out because it backtracks too much on a long chunk, or because the machine stalled. By default the sanitiser then logs a warning and the chunk is stored **without any redaction**, also of the built-in patterns.
+
+Set `FailOnTimeout` to fail the document instead:
+
+```csharp
+services.AddRagNet(b => b
+    .UsePiiDetection(o =>
+    {
+        o.FailOnTimeout = true;
+        o.Patterns.Add(new PiiPattern
+        {
+            Placeholder  = "[BSN]",
+            RegexPattern = @"\b\d{9}\b",
+        });
+    }));
+```
+
+`IngestAsync` then does not store the chunk and returns `RagError.SanitisationFailed`, which names the pattern and the file. A retry succeeds if the machine had stalled. If the same document keeps failing, rewrite the pattern without nested repetition such as `(a+)+`. **Rag.NET 4.0 turns `FailOnTimeout` on by default.**
 
 ### LLM detection (`UseLlmPiiDetection`)
 

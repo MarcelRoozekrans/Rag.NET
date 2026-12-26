@@ -10,6 +10,9 @@ namespace Rag.NET.Abstractions;
 /// cost budget) propagate, so the document fails rather than being stored unsanitised. A refusal
 /// whose <see cref="CallRefusedException.AllowsDegradation"/> is <see langword="true"/>, a spent
 /// per-operation call budget, may take the same fallback as a failed call instead (#1106).
+/// A sanitiser that is configured to fail rather than let a text through, as
+/// <c>PiiDetectionOptions.FailOnTimeout</c> does, throws <see cref="SanitisationFailedException"/>,
+/// which <c>IngestAsync</c> reports as <see cref="RagError.SanitisationFailed"/> (#1359).
 /// </summary>
 public interface IChunkSanitiser
 {

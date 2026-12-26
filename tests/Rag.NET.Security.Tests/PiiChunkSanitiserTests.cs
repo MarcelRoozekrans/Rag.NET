@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Rag.NET.Models;
 using Rag.NET.Security;
@@ -171,5 +172,50 @@ public class PiiChunkSanitiserTests
 
         static IEnumerable<(int, int)> Spans(Regex regex, string input) =>
             regex.Matches(input).Select(m => (m.Index, m.Length));
+    }
+
+    private static readonly string TextThatTimesOut = "alice@example.com " + new string('a', 60) + "!";
+
+    private static PiiDetectionOptions SlowOptions(bool failOnTimeout) => new()
+    {
+        // Exponential time on a run of "a" that does not end the text.
+        Patterns = [new PiiPattern { Placeholder = "[SLOW]", RegexPattern = "(?:a|aa)+$" }],
+        FailOnTimeout = failOnTimeout,
+    };
+
+    [Fact]
+    public void Sanitise_CustomPatternTimesOut_ReturnsTheTextAndWarnsByDefault()
+    {
+        var logger = new CapturingLogger();
+
+        var result = new PiiChunkSanitiser(SlowOptions(new PiiDetectionOptions().FailOnTimeout), logger)
+            .Sanitise(TextThatTimesOut, Meta);
+
+        Assert.Equal(TextThatTimesOut, result);
+        var (message, exception) = Assert.Single(logger.Entries);
+        Assert.IsType<RegexMatchTimeoutException>(exception);
+        Assert.Contains("FailOnTimeout", message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Sanitise_CustomPatternTimesOut_ThrowsWithFailOnTimeout()
+    {
+        var ex = Assert.Throws<SanitisationFailedException>(
+            () => new PiiChunkSanitiser(SlowOptions(failOnTimeout: true)).Sanitise(TextThatTimesOut, Meta));
+
+        Assert.IsType<RegexMatchTimeoutException>(ex.InnerException);
+        Assert.Contains("[SLOW]", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("test.txt", ex.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("alice", ex.Message, StringComparison.Ordinal);
+    }
+
+    private sealed class CapturingLogger : ILogger<PiiChunkSanitiser>
+    {
+        public List<(string Message, Exception? Exception)> Entries { get; } = [];
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter)
+            => Entries.Add((formatter(state, exception), exception));
     }
 }

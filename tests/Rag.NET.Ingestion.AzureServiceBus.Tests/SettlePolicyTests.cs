@@ -68,6 +68,12 @@ public sealed class SettlePolicyTests
         Assert.Equal(IngestionOutcome.TransientFailure,
             new RagError.CallRefused(new CallRefusedException("budget spent")).Classify());
 
+    /// <summary>A stalled machine can cause the timeout, and a redelivery then succeeds (#1359).</summary>
+    [Fact]
+    public void Classify_SanitisationFailed_IsTransient() =>
+        Assert.Equal(IngestionOutcome.TransientFailure,
+            new RagError.SanitisationFailed(new SanitisationFailedException("timed out")).Classify());
+
     [Fact]
     public void Classify_TransportFailed_IsTransient() =>
         Assert.Equal(IngestionOutcome.TransientFailure,

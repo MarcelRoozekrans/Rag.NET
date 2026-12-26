@@ -254,8 +254,9 @@ public static class RagBuilderExtensions
     /// <remarks>
     /// Registers a regex <see cref="IChunkSanitiser"/> into the <b>same ordered chain</b> the
     /// injection sanitisers use. The built-in patterns have no time limit. A pattern you add may
-    /// take a second per match; a timeout logs and returns the text unchanged rather than blocking
-    /// ingestion.
+    /// take a second per match; a timeout logs and stores the text <b>without any
+    /// redaction</b>, unless <see cref="PiiDetectionOptions.FailOnTimeout"/> is on. Then the document
+    /// fails with <see cref="RagError.SanitisationFailed"/>. Rag.NET 4.0 turns it on by default.
     /// </remarks>
     public static TBuilder UsePiiDetection<TBuilder>(
         this TBuilder builder, Action<PiiDetectionOptions>? configure = null)
@@ -265,8 +266,10 @@ public static class RagBuilderExtensions
         configure?.Invoke(opts);
         builder.Services.AddSingleton(opts);
         builder.Services.AddSingleton<IChunkSanitiser>(sp =>
+            // This registration's own options, not the last PiiDetectionOptions in the container: a
+            // second UsePiiDetection must not turn off an earlier one's patterns or FailOnTimeout.
             new PiiChunkSanitiser(
-                sp.GetRequiredService<PiiDetectionOptions>(),
+                opts,
                 sp.GetService<ILogger<PiiChunkSanitiser>>()));
         return builder;
     }

@@ -1088,6 +1088,8 @@ Detect and redact personally identifiable information (names, emails, phone numb
 
 **Why:** Ingesting CRM data, HR documents, or customer emails without PII scrubbing creates compliance risk (GDPR, HIPAA). Chunk-time redaction is the correct interception point — once embedded and stored, PII is hard to purge.
 
+**Patterns that time out:** the built-in patterns have no time limit, a pattern you add has one second per match. By default a timeout stores the chunk without any redaction and logs a warning; `PiiDetectionOptions.FailOnTimeout` fails the document with `RagError.SanitisationFailed` instead (#1359). Rag.NET 4.0 makes that the default. See [the security guide](../guide/security.md#timeout-protection).
+
 ---
 
 ### Role-Based Access Control (RBAC) on Chunks
