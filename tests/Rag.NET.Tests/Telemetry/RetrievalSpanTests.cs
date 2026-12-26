@@ -43,16 +43,18 @@ public sealed class RetrievalSpanTests
     }
 
     [Fact]
-    public async Task FailedQuery_RecordsTheErrorAndRethrows()
+    public async Task FailedQuery_RecordsTheErrorTypeWithoutTheMessage()
     {
         using var recorder = new SpanRecorder();
 
         await Assert.ThrowsAsync<TimeoutException>(() =>
-            RetrievalSpan.TraceAsync<int>("manuals", () => throw new TimeoutException("too slow")));
+            RetrievalSpan.TraceAsync<int>("manuals", () => throw new TimeoutException("query text of the tenant")));
 
         var span = Assert.Single(recorder.Spans);
         Assert.Equal(ActivityStatusCode.Error, span.Status);
-        Assert.Equal("too slow", span.StatusDescription);
+        // A store's message can repeat the query or the data, so it stays out of the trace.
+        Assert.Null(span.StatusDescription);
+        Assert.DoesNotContain(span.TagObjects, tag => tag.Value is string text && text.Contains("tenant", StringComparison.Ordinal));
         Assert.Equal("System.TimeoutException", span.GetTagItem("error.type"));
     }
 }

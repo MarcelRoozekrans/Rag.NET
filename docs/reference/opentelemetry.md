@@ -89,15 +89,15 @@ ragnet.query
 
 **Model calls** are recorded by the OpenTelemetry clients of Microsoft.Extensions.AI, which `AddRagNet` puts directly around the client you registered. They also record the `gen_ai.client.operation.duration` and `gen_ai.client.token.usage` histograms on the `Rag.NET` meter.
 
-- The span covers one call to the model. `UseCostBudgeting`, `UseCallBudgets`, `UseRateLimiting` and `ConfigureResilience` sit outside it: a refused call has no span, waiting for a permit is not model time, and each retry has its own span. `UseFallbackChain` is the exception: one span covers the whole chain.
+- The span covers one call to the model. `UseCostBudgeting`, `UseCallBudgets`, `UseRateLimiting` and `ConfigureResilience` sit outside it: a refused call has no span, waiting for a permit is not model time, and each retry has its own span. With `UseFallbackChain`, each client that is tried has its own span too.
 - A client you already instrumented with `UseOpenTelemetry()` is left alone. Its spans stay on the source name you gave it.
 - A named pipeline instruments the client it inherits from the host too.
 - A client registered after `AddRagNet` returned, or passed through an option such as `SummaryChatClient`, is not instrumented. Call `UseOpenTelemetry(sourceName: "Rag.NET")` on it yourself.
 - Your own calls through the same registered client emit these spans as well, because it is the same registration.
 - The container resolves the instrumented client, not the object you registered. To reach yours, use `GetService<T>()` on the client instead of a cast.
-- Prompts and answers are not recorded. Microsoft.Extensions.AI records them only when the environment variable `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT` is `true`.
+- Prompts and answers are not recorded by default. Two settings of Microsoft.Extensions.AI turn that on for sampled spans: the environment variable `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=true`, and `EnableSensitiveData = true` on an OpenTelemetry client, which applies even when the variable is unset or `false`. `AddRagNet` leaves a client you instrumented as it is, so a client on which you set `EnableSensitiveData` records content.
 
-**Retrievals** carry `gen_ai.data_source.id`, the collection, index, class or table that was searched. A failed search sets `error.type` and the span's error status. The in-memory store and a store you wrote yourself emit no such span; to add one, open it around your query:
+**Retrievals** carry `gen_ai.data_source.id`, the collection, index, class or table that was searched. A failed search sets `error.type` and the span's error status, without the store's message, which can repeat the query or the data. The in-memory store and a store you wrote yourself emit no such span; to add one, open it around your query:
 
 ```csharp
 using System.Diagnostics;
@@ -127,7 +127,7 @@ Every attribute and metric tag Rag.NET defines starts with `ragnet.`. Before tha
 | `gen_ai.*` attributes on `ragnet.ask` and on its `chat` child span | Only on the `chat` span |
 | `ragnet.*.duration` histograms in milliseconds | In seconds, under the same names |
 
-Until then an answer's token counts are on two spans. A query that adds up `gen_ai.usage.*` over all spans counts them twice, so filter on the span name `chat {model}`, or leave `ragnet.ask` out.
+Until then an answer's token counts are on two spans. A query that adds up `gen_ai.usage.*` over all spans counts them twice, so filter on the span name `chat {model}`, or leave `ragnet.ask` out. Do that only when the answer's `chat` span is collected. A client that is not instrumented has none, and then `ragnet.ask` is the only span with the usage the provider reported.
 
 ### GenAI semantic-convention attributes on `ragnet.ask`
 

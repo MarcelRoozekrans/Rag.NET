@@ -41,16 +41,17 @@ Checked against main at c9244f09.
 `ragnet.vectorstore.search` span, through `src/Shared/RetrievalSpan.cs`. It sets
 `gen_ai.operation.name` to `retrieval` and `gen_ai.data_source.id` to the collection or index name.
 Without a known name the span is called `retrieval` and the id is left out. A failed query sets
-`error.type` and the span status. The sparse searches of PgVector, Pinecone and Qdrant open it too,
+`error.type` and the span status, but not the message, which can repeat the query or the data. The sparse searches of PgVector, Pinecone and Qdrant open it too,
 although they have no `ragnet.vectorstore.search` span. The in-memory store and a store the host
 wrote itself emit no such span; the docs show how to add one.
 
 **Model calls.** The registered `IChatClient` and `IEmbeddingGenerator<string, Embedding<float>>`
-are decorated with the two clients, on the source name `Rag.NET`, at three points:
+are decorated with the two clients, on the source name `Rag.NET`, at four points:
 
 - `ServiceDecorationHelper.Decorate` instruments a client before the first `Use*` decorator wraps it.
 - `AddRagNet` instruments what nothing decorated, after `configure`.
 - A named pipeline instruments the client it inherits from the root, at `Get(name)`.
+- `UseFallbackChain` instruments each client of the chain, so each attempt has its own span.
 
 A client the host already instrumented, found through `GetService`, gets no second OpenTelemetry
 client. One registered after `AddRagNet`, or handed to an option such as `SummaryChatClient`, is not

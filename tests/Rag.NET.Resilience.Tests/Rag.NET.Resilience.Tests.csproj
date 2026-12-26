@@ -28,4 +28,8 @@
     <PackageReference Include="NSubstitute" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Compile Include="..\Shared\SpanRecorder.cs" Link="Shared\SpanRecorder.cs" />
+  </ItemGroup>
+
 </Project>

@@ -9,6 +9,7 @@ using Rag.NET.Abstractions;
 using Rag.NET.Models;
 using Rag.NET.Models.Options;
 using Rag.NET.Resilience;
+using Rag.NET.Telemetry;
 
 namespace Rag.NET.DependencyInjection;
 
@@ -271,26 +272,50 @@ public static class ResilienceBuilderExtensions
         // during the outage it was configured for (issue #195).
         var probe = CompositionClaims.Claim<IChatClient>(builder.Services, nameof(UseFallbackChain));
 
+        var branchKeys = RegisterBranches(builder.Services, options, nameof(configure));
         builder.Services.AddSingleton<IChatClient>(sp =>
         {
             probe.MarkApplied(sp);
-            var chain = new List<IChatClient>(options.Clients.Count);
-            foreach (var factory in options.Clients)
+            var chain = new List<IChatClient>(branchKeys.Count);
+            foreach (var key in branchKeys)
             {
-                if (factory is null)
-                {
-                    throw new ArgumentException(
-                        "FallbackChainOptions.Clients contains a null factory. Add clients via " +
-                        "FallbackChainOptions.AddClient(...), which rejects null, instead of mutating Clients directly.",
-                        nameof(configure));
-                }
-
-                chain.Add(factory(sp));
+                chain.Add(sp.GetRequiredKeyedService<IChatClient>(key));
             }
 
             return new FallbackChatClient(chain, sp.GetService<ILogger<FallbackChatClient>>(), options.PerClientTimeout);
         });
         return builder;
+    }
+
+    /// <summary>
+    /// Registers each client of the chain under a key of its own, with a model-call span of its own.
+    /// </summary>
+    /// <remarks>
+    /// Per branch, because the chain answers <c>GetService</c> for all of them: one client the host
+    /// instrumented would make the whole chain look instrumented. A registration, because the
+    /// container has to dispose the OpenTelemetry client; it does not dispose the client inside it.
+    /// </remarks>
+    /// <param name="services">The collection the chain is registered in.</param>
+    /// <param name="options">The chain.</param>
+    /// <param name="paramName">The caller's parameter, for the error about a null factory.</param>
+    /// <returns>The keys, in chain order.</returns>
+    private static List<string> RegisterBranches(
+        IServiceCollection services, FallbackChainOptions options, string paramName)
+    {
+        var keys = new List<string>(options.Clients.Count);
+        foreach (var factory in options.Clients)
+        {
+            var key = $"ragnet.fallback.client.{Guid.NewGuid():N}";
+            keys.Add(key);
+            services.AddKeyedSingleton<IChatClient>(key, (sp, _) => factory is null
+                ? throw new ArgumentException(
+                    "FallbackChainOptions.Clients contains a null factory. Add clients via " +
+                    "FallbackChainOptions.AddClient(...), which rejects null, instead of mutating Clients directly.",
+                    paramName)
+                : ModelCallTelemetry.Wrap(factory(sp), sp));
+        }
+
+        return keys;
     }
 
     /// <summary>

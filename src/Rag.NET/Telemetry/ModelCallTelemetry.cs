@@ -60,10 +60,16 @@ internal static class ModelCallTelemetry
         }
     }
 
-    // A client the host instrumented already emits these spans, on the source the host chose. It is
-    // still returned through the non-owning wrapper: the container disposes what a factory returns,
-    // and it either does not own the inner client or disposes it already.
-    private static IChatClient Wrap(IChatClient inner, IServiceProvider serviceProvider)
+    /// <summary>Puts the OpenTelemetry client around one chat client, unless it has one already.</summary>
+    /// <param name="inner">The client, which the result never disposes.</param>
+    /// <param name="serviceProvider">Where the logger comes from.</param>
+    /// <returns>A client for the container to own.</returns>
+    /// <remarks>
+    /// A client the host instrumented already emits these spans, on the source the host chose. It is
+    /// still returned through the non-owning wrapper: the container disposes what a factory returns,
+    /// and it either does not own the inner client or disposes it already.
+    /// </remarks>
+    internal static IChatClient Wrap(IChatClient inner, IServiceProvider serviceProvider)
     {
         var borrowed = new NonOwningChatClient(inner);
         return inner.GetService(typeof(OpenTelemetryChatClient)) is not null

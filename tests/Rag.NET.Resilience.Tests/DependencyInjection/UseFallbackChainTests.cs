@@ -6,6 +6,7 @@ using Rag.NET.Abstractions;
 using Rag.NET.DependencyInjection;
 using Rag.NET.Models.Options;
 using Rag.NET.Resilience;
+using Rag.NET.Testing;
 using Xunit;
 
 namespace Rag.NET.Tests.DependencyInjection;
@@ -50,6 +51,30 @@ public class UseFallbackChainTests
             .BuildServiceProvider();
 
         Assert.NotNull(sp.GetRequiredService<IChatClient>().GetService<FallbackChatClient>());
+    }
+
+    /// <summary>
+    /// Each branch has its own span: looking for an OpenTelemetry client through the whole chain
+    /// would find the one on the secondary and leave the primary without one (#1072).
+    /// </summary>
+    [Theory]
+    [InlineData(true, 1)]
+    [InlineData(false, 2)]
+    public async Task UseFallbackChain_InstrumentsEachBranch_BesideOneTheHostInstrumented(
+        bool primaryResponds, int expectedSpans)
+    {
+        await using var sp = new ServiceCollection()
+            .AddRagNet(rag => rag.UseFallbackChain(o => o
+                .AddClient(_ => primaryResponds ? RespondingClient("a") : RateLimitedClient())
+                .AddClient(_ => new OpenTelemetryChatClient(RespondingClient("b"), sourceName: "Rag.NET"))))
+            .BuildServiceProvider();
+        var chat = sp.GetRequiredService<IChatClient>();
+        using var recorder = new SpanRecorder();
+
+        await chat.GetResponseAsync("q", cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal(expectedSpans, recorder.Spans.Count);
+        Assert.All(recorder.Spans, span => Assert.Equal("chat", span.GetTagItem("gen_ai.operation.name")));
     }
 
     [Fact]
