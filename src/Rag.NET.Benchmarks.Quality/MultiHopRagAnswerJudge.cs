@@ -43,7 +43,7 @@ public static partial class MultiHopRagAnswerJudge
     /// than the script's `.*?`: same match on every reply that closes its quote, and it lets the
     /// regex compile without backtracking.)
     /// </summary>
-    [GeneratedRegex("The answer to the question is \"(?<answer>[^\"]*)\"", RegexOptions.ExplicitCapture | RegexOptions.NonBacktracking)]
+    [GeneratedRegex("The answer to the question is \"(?<answer>[^\"]*)\"", RegexOptions.ExplicitCapture | RegexOptions.NonBacktracking, matchTimeoutMilliseconds: -1)]
     private static partial Regex AnswerSentence();
 
     /// <summary>

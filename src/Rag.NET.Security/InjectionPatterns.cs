@@ -17,6 +17,6 @@ internal static partial class InjectionPatterns
     // does not for every pattern (dotnet/runtime#139906).
     [GeneratedRegex(
         @"(?:ignore\s+previous\s+instructions|you\s+are\s+now|act\s+as|disregard|new\s+instructions|system\s+prompt|<\|system\|>|<\|user\|>|\[INST\]|###\s*instruction)",
-        RegexOptions.IgnoreCase | RegexOptions.NonBacktracking)]
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, matchTimeoutMilliseconds: -1)]
     internal static partial Regex InjectionPattern();
 }

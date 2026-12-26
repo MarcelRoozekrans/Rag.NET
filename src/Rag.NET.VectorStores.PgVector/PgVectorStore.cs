@@ -1077,7 +1077,7 @@ public partial class PgVectorStore : IVectorStore, ICollectionManageable, IChunk
 
     [System.Text.RegularExpressions.GeneratedRegex(
         @"^[a-z_][a-z0-9_]{0,62}$",
-        System.Text.RegularExpressions.RegexOptions.NonBacktracking)]
+        System.Text.RegularExpressions.RegexOptions.NonBacktracking, matchTimeoutMilliseconds: -1)]
     private static partial System.Text.RegularExpressions.Regex SafeIdentifierRegex();
 
     /// <summary>

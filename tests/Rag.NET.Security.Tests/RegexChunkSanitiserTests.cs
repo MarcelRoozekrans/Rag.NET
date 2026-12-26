@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -109,5 +110,25 @@ public class RegexChunkSanitiserTests
 
         static IEnumerable<(int, int)> Spans(Regex regex, string input) =>
             regex.Matches(input).Select(m => (m.Index, m.Length));
+    }
+
+    [Theory]
+    [InlineData("IGNORE PREVIOUS INSTRUCTIONS")]
+    [InlineData("DISREGARD")]
+    public void InjectionPattern_FirstUsedUnderATurkishCulture_StillMatchesUppercase(string text)
+    {
+        // The pattern takes the casing rules of the culture it is first used under, and Turkish
+        // pairs "i" with a dotted capital. A new instance, since the shared one already exists.
+        var pattern = InjectionPatterns.InjectionPattern();
+        var culture = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("tr-TR");
+            Assert.Matches(new Regex(pattern.ToString(), pattern.Options, Regex.InfiniteMatchTimeout), text);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = culture;
+        }
     }
 }

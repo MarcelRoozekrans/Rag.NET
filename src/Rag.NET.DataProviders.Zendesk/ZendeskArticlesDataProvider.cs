@@ -136,6 +136,6 @@ public sealed partial class ZendeskArticlesDataProvider : FileContentProviderBas
         return sb.ToString().TrimEnd();
     }
 
-    [GeneratedRegex("<[^>]+>", RegexOptions.NonBacktracking)]
+    [GeneratedRegex("<[^>]+>", RegexOptions.NonBacktracking, matchTimeoutMilliseconds: -1)]
     private static partial Regex HtmlTagRegex();
 }

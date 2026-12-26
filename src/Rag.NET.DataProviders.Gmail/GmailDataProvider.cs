@@ -29,7 +29,7 @@ public sealed partial class GmailDataProvider : FileContentProviderBase
     private readonly GmailOptions      _options;
     private readonly Func<IImapClient> _clientFactory;
 
-    [GeneratedRegex("<[^>]+>", RegexOptions.NonBacktracking)]
+    [GeneratedRegex("<[^>]+>", RegexOptions.NonBacktracking, matchTimeoutMilliseconds: -1)]
     private static partial Regex HtmlTagRegex();
 
     public GmailDataProvider(

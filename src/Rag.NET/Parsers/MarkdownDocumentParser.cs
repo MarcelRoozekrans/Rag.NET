@@ -7,7 +7,7 @@ namespace Rag.NET.Parsers;
 
 public sealed partial class MarkdownDocumentParser : IDocumentParser
 {
-    [GeneratedRegex(@"^(#{1,6})\s+(.+)$", RegexOptions.Multiline | RegexOptions.ExplicitCapture | RegexOptions.NonBacktracking)]
+    [GeneratedRegex(@"^(#{1,6})\s+(.+)$", RegexOptions.Multiline | RegexOptions.ExplicitCapture | RegexOptions.NonBacktracking, matchTimeoutMilliseconds: -1)]
     private static partial Regex HeadingRegex();
 
     public bool CanParse(string contentType) =>
