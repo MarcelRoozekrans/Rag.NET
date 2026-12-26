@@ -125,6 +125,10 @@ public sealed class WireMockServerFixture : IAsyncLifetime
 
     public WireMockServer Server { get; private set; } = null!;
 
+    /// <summary>
+    /// The address of the current <see cref="Server"/>. Read it after <see cref="LoadCassettes"/>,
+    /// which in record mode replaces the server with one on another port.
+    /// </summary>
     public string BaseUrl => Server.Url!;
 
     public ValueTask InitializeAsync()
@@ -158,14 +162,13 @@ public sealed class WireMockServerFixture : IAsyncLifetime
 
         if (recordMode && proxyBaseUrl is not null)
         {
-            // Restart on the same port so BaseUrl remains valid for tests that captured it.
-            var port = Server.Ports[0];
-            Server.Dispose();
+            // The recording server binds a port of its own, before the old server is disposed.
+            // Rebinding the old port would leave it free in between, for any process to take (#1352).
             Directory.CreateDirectory(path);
+            var replaced = Server;
             Server = WireMockServer.Start(new WireMockServerSettings
             {
                 UseSSL = false,
-                Port = port,
                 FileSystemHandler = new LocalFileSystemHandler(path),
                 ProxyAndRecordSettings = new ProxyAndRecordSettings
                 {
@@ -175,6 +178,7 @@ public sealed class WireMockServerFixture : IAsyncLifetime
                     ExcludedHeaders = VolatileRequestHeaders,
                 },
             });
+            replaced.Dispose();
         }
         else
         {
