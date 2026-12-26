@@ -22,4 +22,9 @@
     <PackageReference Include="SSH.NET" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Compile Include="..\Shared\SpanRecorder.cs" Link="Shared\SpanRecorder.cs" />
+    <Compile Include="..\Shared\RetrievalSpanAssert.cs" Link="Shared\RetrievalSpanAssert.cs" />
+  </ItemGroup>
+
 </Project>

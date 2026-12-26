@@ -46,8 +46,8 @@ public sealed class CohereReranker : IReranker, IDisposable
         ArgumentNullException.ThrowIfNull(results);
 
         using var activity = RagTelemetrySource.ActivitySource.StartActivity("ragnet.rerank");
-        activity?.SetTag("reranker.type", nameof(CohereReranker));
-        activity?.SetTag("reranker.candidate.count", results.Count);
+        activity?.SetRagNetTag("ragnet.reranker.type", nameof(CohereReranker));
+        activity?.SetRagNetTag("ragnet.reranker.candidate.count", results.Count);
 
         if (results.Count == 0)
             return [];
@@ -99,7 +99,7 @@ public sealed class CohereReranker : IReranker, IDisposable
         allRerankResults.Sort(static (a, b) => b.RelevanceScore.CompareTo(a.RelevanceScore));
         if (_options.TopN is { } cap && allRerankResults.Count > cap)
             allRerankResults.RemoveRange(cap, allRerankResults.Count - cap);
-        activity?.SetTag("reranker.result.count", allRerankResults.Count);
+        activity?.SetRagNetTag("ragnet.reranker.result.count", allRerankResults.Count);
         return allRerankResults;
     }
 

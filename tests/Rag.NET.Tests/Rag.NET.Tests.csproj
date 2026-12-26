@@ -61,6 +61,9 @@
     <!-- The gate is internal to each vector-store assembly that links it, so it is linked here too
          rather than reached through InternalsVisibleTo from eight packages. -->
     <Compile Include="..\..\src\Shared\VectorStoreInitialisationGate.cs" Link="VectorStores\VectorStoreInitialisationGate.cs" />
+    <!-- The span the vector stores link; it resolves to core's RagTelemetrySource here. -->
+    <Compile Include="..\..\src\Shared\RetrievalSpan.cs" Link="Telemetry\RetrievalSpan.cs" />
+    <Compile Include="..\Shared\SpanRecorder.cs" Link="Shared\SpanRecorder.cs" />
     <!-- The recording embedder is shared with the Raptor and Evaluation test projects (#888). -->
     <Compile Include="..\Shared\PurposeRecordingEmbeddingGenerator.cs" Link="Embeddings\PurposeRecordingEmbeddingGenerator.cs" />
     <Compile Include="..\Shared\PurposeHooks.cs" Link="Embeddings\PurposeHooks.cs" />

@@ -36,9 +36,9 @@ namespace Rag.NET.Tests.DependencyInjection;
 public class RegistrationOrderTests
 {
     private static IEmbeddingGenerator<string, Embedding<float>> Embedder() =>
-        Substitute.For<IEmbeddingGenerator<string, Embedding<float>>>();
+        Substitute.For<IEmbeddingGenerator<string, Embedding<float>>>().Findable();
 
-    private static IChatClient ChatClient() => Substitute.For<IChatClient>();
+    private static IChatClient ChatClient() => Substitute.For<IChatClient>().Findable();
 
     /// <summary>The documented order: AI services first, then <c>AddRagNet</c>.</summary>
     [Fact]
@@ -104,14 +104,14 @@ public class RegistrationOrderTests
         using var documentedProvider = documented.BuildServiceProvider();
         using var reversedProvider = reversed.BuildServiceProvider();
 
-        Assert.Same(documentedChat, documentedProvider.GetRequiredService<IChatClient>());
+        Assert.Same(documentedChat, documentedProvider.GetRequiredService<IChatClient>().Registered());
         Assert.Same(
             documentedEmbedder,
-            documentedProvider.GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>());
+            documentedProvider.GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>().Registered());
 
-        Assert.Same(reversedChat, reversedProvider.GetRequiredService<IChatClient>());
+        Assert.Same(reversedChat, reversedProvider.GetRequiredService<IChatClient>().Registered());
         Assert.Same(
             reversedEmbedder,
-            reversedProvider.GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>());
+            reversedProvider.GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>().Registered());
     }
 }

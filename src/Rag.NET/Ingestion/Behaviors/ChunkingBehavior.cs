@@ -19,8 +19,8 @@ public sealed class ChunkingBehavior : IIngestionBehavior
         Func<IngestionContext, CancellationToken, ValueTask<IngestionResult>> next)
     {
         using var activity = RagTelemetry.ActivitySource.StartActivity("ragnet.chunk");
-        activity?.SetTag("document.id", ctx.Metadata.DocumentId.Value);
-        activity?.SetTag("chunk.count", ctx.Chunks.Count);
+        activity?.SetRagNetTag("ragnet.document.id", ctx.Metadata.DocumentId.Value);
+        activity?.SetRagNetTag("ragnet.chunk.count", ctx.Chunks.Count);
 
         if (ctx.Chunks.Count == 0)
             return new IngestionResult

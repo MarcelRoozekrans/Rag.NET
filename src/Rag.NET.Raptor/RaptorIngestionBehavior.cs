@@ -135,7 +135,7 @@ public sealed partial class RaptorIngestionBehavior(
             return await next(ctx, ct).ConfigureAwait(false);
 
         using var activity = RagTelemetrySource.ActivitySource.StartActivity("ragnet.raptor.build");
-        activity?.SetTag("document.id", ctx.Metadata.DocumentId.Value);
+        activity?.SetRagNetTag("ragnet.document.id", ctx.Metadata.DocumentId.Value);
 
         var summaryCount = await BuildTreeOrSkipAsync(
             ctx,
@@ -150,7 +150,7 @@ public sealed partial class RaptorIngestionBehavior(
         if (summaryCount is null)
             return await next(ctx, ct).ConfigureAwait(false);
 
-        activity?.SetTag("raptor.summary.count", summaryCount);
+        activity?.SetRagNetTag("ragnet.raptor.summary.count", summaryCount);
 
         if (!options.StoreLeafChunks)
         {
@@ -343,7 +343,7 @@ public sealed partial class RaptorIngestionBehavior(
         catch (Exception ex) when (options.OnModelFailure == ModelFailureHandling.Skip
             && ex is ModelCallException or CallRefusedException { AllowsDegradation: true })
         {
-            activity?.SetTag("raptor.skipped", true);
+            activity?.SetRagNetTag("ragnet.raptor.skipped", true);
             LogTreeSkipped(_logger, summaryDocumentId.Value, ctx.Metadata.DocumentId.Value, ex);
             return null;
         }
@@ -419,7 +419,7 @@ public sealed partial class RaptorIngestionBehavior(
             currentLevel = summaryChunks;
         }
 
-        activity?.SetTag("raptor.tree.depth", depthReached);
+        activity?.SetRagNetTag("ragnet.raptor.tree.depth", depthReached);
         ctx.EmbeddedChunks.AddRange(allSummaries);
         return allSummaries.Count;
     }
@@ -452,7 +452,7 @@ public sealed partial class RaptorIngestionBehavior(
                 if (leaves.Count > 1)
                 {
                     using var corpusActivity = RagTelemetrySource.ActivitySource.StartActivity("ragnet.raptor.build");
-                    corpusActivity?.SetTag("document.id", RaptorCorpusDocumentId.Value);
+                    corpusActivity?.SetRagNetTag("ragnet.document.id", RaptorCorpusDocumentId.Value);
 
                     var corpusSummaryCount = await BuildTreeOrSkipAsync(
                         ctx,
@@ -479,7 +479,7 @@ public sealed partial class RaptorIngestionBehavior(
                         claim = claim with { StoresTree = true };
                     }
 
-                    corpusActivity?.SetTag("raptor.summary.count", corpusSummaryCount);
+                    corpusActivity?.SetRagNetTag("ragnet.raptor.summary.count", corpusSummaryCount);
                 }
 
                 built = true;
@@ -694,8 +694,8 @@ public sealed partial class RaptorIngestionBehavior(
         List<EmbeddedChunk> currentLevel, DocumentId summaryDocumentId, int level, int baseChunkIndex, CancellationToken ct)
     {
         using var activity = RagTelemetrySource.ActivitySource.StartActivity("ragnet.raptor.summarize");
-        activity?.SetTag("raptor.tree.level", level);
-        activity?.SetTag("raptor.chunk.count", currentLevel.Count);
+        activity?.SetRagNetTag("ragnet.raptor.tree.level", level);
+        activity?.SetRagNetTag("ragnet.raptor.chunk.count", currentLevel.Count);
 
         var embeddings = ExtractEmbeddings(currentLevel);
 
@@ -710,12 +710,12 @@ public sealed partial class RaptorIngestionBehavior(
 
         var gmm = GaussianMixtureModel.Fit(reduced, k.Value);
         var clusters = GroupByClusters(currentLevel, gmm.Assignments);
-        activity?.SetTag("raptor.cluster.count", clusters.Count);
+        activity?.SetRagNetTag("ragnet.raptor.cluster.count", clusters.Count);
         // The floor (RaptorOptions.TargetClusterSize) bounds the average cluster size, not any
         // individual cluster's — see its remarks. This is how that gap is observed in practice:
         // raptor.cluster.count alone cannot distinguish an even split from one lopsided cluster
         // absorbing most of the level.
-        activity?.SetTag("raptor.cluster.max.size", clusters.Max(c => c.Chunks.Count));
+        activity?.SetRagNetTag("ragnet.raptor.cluster.max.size", clusters.Max(c => c.Chunks.Count));
 
         var client = options.SummaryChatClient ?? chatClient;
         var emb = options.SummaryEmbedder ?? embedder;
@@ -751,7 +751,7 @@ public sealed partial class RaptorIngestionBehavior(
 
         if (k <= 1)
         {
-            activity?.SetTag("raptor.cluster.count", 0);
+            activity?.SetRagNetTag("ragnet.raptor.cluster.count", 0);
             return null;
         }
 
@@ -771,8 +771,8 @@ public sealed partial class RaptorIngestionBehavior(
         // future regression in either of those rather than as a check expected to fire.
         if (k >= count)
         {
-            activity?.SetTag("raptor.cluster.degenerate", true);
-            activity?.SetTag("raptor.cluster.count", 0);
+            activity?.SetRagNetTag("ragnet.raptor.cluster.degenerate", true);
+            activity?.SetRagNetTag("ragnet.raptor.cluster.count", 0);
             return null;
         }
 
@@ -814,7 +814,7 @@ public sealed partial class RaptorIngestionBehavior(
             // The cap cannot be honoured without producing a cluster above the target — an
             // unsendable prompt. The floor is a correctness bound and the cap is a preference,
             // so the floor wins and the span records that it did.
-            activity?.SetTag("raptor.cluster.maxclusters.overridden", true);
+            activity?.SetRagNetTag("ragnet.raptor.cluster.maxclusters.overridden", true);
             return sizeFloor;
         }
 

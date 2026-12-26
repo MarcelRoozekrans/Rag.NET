@@ -159,7 +159,7 @@ public sealed partial class GraphEntityExtractionBehavior : IIngestionBehavior
         }
 
         using var activity = RagTelemetrySource.ActivitySource.StartActivity("ragnet.graphrag.extract");
-        activity?.SetTag("document.id", ctx.Metadata.DocumentId.Value);
+        activity?.SetRagNetTag("ragnet.document.id", ctx.Metadata.DocumentId.Value);
 
         var client = _options.ExtractionChatClient ?? _chatClient;
         var documentId = ctx.Metadata.DocumentId.ToString();
@@ -174,8 +174,8 @@ public sealed partial class GraphEntityExtractionBehavior : IIngestionBehavior
                 client, ctx.Chunks[i], documentId, allEntities, allRelationships, weights, ct).ConfigureAwait(false);
         }
 
-        activity?.SetTag("graphrag.entity.count", allEntities.Count);
-        activity?.SetTag("graphrag.relationship.count", allRelationships.Count);
+        activity?.SetRagNetTag("ragnet.graphrag.entity.count", allEntities.Count);
+        activity?.SetRagNetTag("ragnet.graphrag.relationship.count", allRelationships.Count);
         ReportWeightAudit(activity, weights, documentId);
 
         await EmbedEntitiesAsync(ctx, allEntities, ct).ConfigureAwait(false);
@@ -574,9 +574,9 @@ public sealed partial class GraphEntityExtractionBehavior : IIngestionBehavior
     /// </remarks>
     private void ReportWeightAudit(Activity? activity, RelationshipWeightAudit weights, string documentId)
     {
-        activity?.SetTag("graphrag.relationship.weight.replaced", weights.Replaced);
-        activity?.SetTag("graphrag.relationship.weight.clamped", weights.Clamped);
-        activity?.SetTag("graphrag.relationship.weight.largest", weights.LargestWeight);
+        activity?.SetRagNetTag("ragnet.graphrag.relationship.weight.replaced", weights.Replaced);
+        activity?.SetRagNetTag("ragnet.graphrag.relationship.weight.clamped", weights.Clamped);
+        activity?.SetRagNetTag("ragnet.graphrag.relationship.weight.largest", weights.LargestWeight);
 
         if (weights.Altered)
         {

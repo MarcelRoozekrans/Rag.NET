@@ -223,7 +223,7 @@ public sealed class CommunityDetectionBehavior(
         }
 
         using var activity = RagTelemetrySource.ActivitySource.StartActivity("ragnet.graphrag.communities");
-        activity?.SetTag("document.id", ctx.Metadata.DocumentId.Value);
+        activity?.SetRagNetTag("ragnet.document.id", ctx.Metadata.DocumentId.Value);
 
         // Taken before the snapshot, so a run that started earlier never publishes over this one.
         // Used only by a store that keeps no graph version; one that does orders runs by the
@@ -242,7 +242,7 @@ public sealed class CommunityDetectionBehavior(
         // would let the load be skipped too; that is a wider interface change than this needs.
         if (snapshot.Entities.Count == 0)
         {
-            activity?.SetTag("graphrag.community.count", 0);
+            activity?.SetRagNetTag("ragnet.graphrag.community.count", 0);
             return await next(ctx, ct).ConfigureAwait(false);
         }
 
@@ -250,8 +250,8 @@ public sealed class CommunityDetectionBehavior(
             && (await graphStore.GetReportPublicationAsync(ct).ConfigureAwait(false))?.Due == true;
         if (!ShouldDetect(snapshot.Entities.Count, HasMissingReport(snapshot), storeDue))
         {
-            activity?.SetTag("graphrag.community.skipped", true);
-            activity?.SetTag("graphrag.community.entity.count", snapshot.Entities.Count);
+            activity?.SetRagNetTag("ragnet.graphrag.community.skipped", true);
+            activity?.SetRagNetTag("ragnet.graphrag.community.entity.count", snapshot.Entities.Count);
             return await next(ctx, ct).ConfigureAwait(false);
         }
 
@@ -327,7 +327,7 @@ public sealed class CommunityDetectionBehavior(
         var snapshot = await LoadSnapshotAsync(ct).ConfigureAwait(false);
         if (snapshot.Entities.Count == 0)
         {
-            activity?.SetTag("graphrag.community.count", 0);
+            activity?.SetRagNetTag("ragnet.graphrag.community.count", 0);
 
             // An empty graph has no reports, so the published set goes too. A store with a version
             // commits an empty set, refused when a run built from a newer snapshot has published.
@@ -404,8 +404,8 @@ public sealed class CommunityDetectionBehavior(
         var updatedCommunities = generated.Communities;
         var reportChunks = await EmbedCommunityReports(updatedCommunities, ct).ConfigureAwait(false);
 
-        activity?.SetTag("graphrag.community.report.truncated", generated.TruncatedReports);
-        activity?.SetTag("graphrag.community.report.concurrency", options.CommunityReportConcurrency);
+        activity?.SetRagNetTag("ragnet.graphrag.community.report.truncated", generated.TruncatedReports);
+        activity?.SetRagNetTag("ragnet.graphrag.community.report.concurrency", options.CommunityReportConcurrency);
         if (snapshot.Version is not null)
         {
             var stamped = await CommitVersionedAsync(snapshot, updatedCommunities, reportChunks, publishTo, ct).ConfigureAwait(false);
@@ -448,11 +448,11 @@ public sealed class CommunityDetectionBehavior(
     {
         if (chunks is null)
         {
-            activity?.SetTag("graphrag.community.discarded", true);
+            activity?.SetRagNetTag("ragnet.graphrag.community.discarded", true);
             return 0;
         }
 
-        activity?.SetTag("graphrag.community.count", count);
+        activity?.SetRagNetTag("ragnet.graphrag.community.count", count);
         if (publishTo is null)
         {
             ctx.EmbeddedChunks.AddRange(chunks);

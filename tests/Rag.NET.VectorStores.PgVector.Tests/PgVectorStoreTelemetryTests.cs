@@ -71,6 +71,8 @@ public class PgVectorStoreTelemetryTests : IAsyncLifetime
         Assert.Equal(nameof(PgVectorStore), searchSpan.GetTagItem("vector.store"));
         Assert.Equal(1, searchSpan.GetTagItem("vectorstore.result.count"));
 
+        RetrievalSpanAssert.InsideTheSearchSpan(ours);
+
         var deleteSpan = ours.SingleOrDefault(a => string.Equals(a.OperationName, "ragnet.vectorstore.delete", StringComparison.Ordinal));
         Assert.NotNull(deleteSpan);
         Assert.Equal(nameof(PgVectorStore), deleteSpan.GetTagItem("vector.store"));

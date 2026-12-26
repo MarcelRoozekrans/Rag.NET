@@ -14,12 +14,12 @@ internal static class CallBudgetTelemetry
         if (activity is null || LlmCallScope.Current is not { } scope)
             return;
 
-        activity.SetTag("llm.calls", scope.CallsSpent);
-        activity.SetTag("llm.tokens", scope.TokensSpent);
+        activity.SetRagNetTag("ragnet.llm.calls", scope.CallsSpent);
+        activity.SetRagNetTag("ragnet.llm.tokens", scope.TokensSpent);
         if (scope.CallLimit is { } calls)
-            activity.SetTag("llm.calls.limit", calls);
+            activity.SetRagNetTag("ragnet.llm.calls.limit", calls);
         if (scope.TokenLimit is { } tokens)
-            activity.SetTag("llm.tokens.limit", tokens);
+            activity.SetRagNetTag("ragnet.llm.tokens.limit", tokens);
     }
 
     /// <summary>

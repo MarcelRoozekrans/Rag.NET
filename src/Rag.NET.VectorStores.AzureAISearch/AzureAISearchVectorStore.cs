@@ -265,9 +265,9 @@ public sealed class AzureAISearchVectorStore
         CancellationToken cancellationToken = default)
     {
         using var activity = RagTelemetrySource.ActivitySource.StartActivity("ragnet.vectorstore.upsert");
-        activity?.SetTag("vector.store", GetType().Name);
-        activity?.SetTag("vectorstore.collection", _indexName);
-        activity?.SetTag("vectorstore.batch.size", chunks.Count);
+        activity?.SetRagNetTag("ragnet.vector.store", GetType().Name);
+        activity?.SetRagNetTag("ragnet.vectorstore.collection", _indexName);
+        activity?.SetRagNetTag("ragnet.vectorstore.batch.size", chunks.Count);
 
         await EnsureInitialisedAsync(cancellationToken).ConfigureAwait(false);
 
@@ -408,8 +408,8 @@ public sealed class AzureAISearchVectorStore
         CancellationToken cancellationToken = default)
     {
         using var activity = RagTelemetrySource.ActivitySource.StartActivity("ragnet.vectorstore.search");
-        activity?.SetTag("vector.store", GetType().Name);
-        activity?.SetTag("vectorstore.collection", _indexName);
+        activity?.SetRagNetTag("ragnet.vector.store", GetType().Name);
+        activity?.SetRagNetTag("ragnet.vectorstore.collection", _indexName);
 
         await EnsureInitialisedAsync(cancellationToken).ConfigureAwait(false);
 
@@ -427,10 +427,10 @@ public sealed class AzureAISearchVectorStore
 
         searchOptions.Filter = BuildMetadataFilter(options.MetadataFilter);
 
-        var results = await ExecuteSearchAsync(
-                null, searchOptions, options.MinScore, expectRerankerScore: false, cancellationToken)
+        var results = await RetrievalSpan.TraceAsync(_indexName, () => ExecuteSearchAsync(
+                null, searchOptions, options.MinScore, expectRerankerScore: false, cancellationToken))
             .ConfigureAwait(false);
-        activity?.SetTag("vectorstore.result.count", results.Count);
+        activity?.SetRagNetTag("ragnet.vectorstore.result.count", results.Count);
         return results;
     }
 
@@ -470,9 +470,9 @@ public sealed class AzureAISearchVectorStore
         CancellationToken cancellationToken = default)
     {
         using var activity = RagTelemetrySource.ActivitySource.StartActivity("ragnet.vectorstore.search");
-        activity?.SetTag("vector.store", GetType().Name);
-        activity?.SetTag("vectorstore.collection", _indexName);
-        activity?.SetTag("vectorstore.hybrid", true);
+        activity?.SetRagNetTag("ragnet.vector.store", GetType().Name);
+        activity?.SetRagNetTag("ragnet.vectorstore.collection", _indexName);
+        activity?.SetRagNetTag("ragnet.vectorstore.hybrid", true);
 
         await EnsureInitialisedAsync(cancellationToken).ConfigureAwait(false);
 
@@ -508,10 +508,10 @@ public sealed class AzureAISearchVectorStore
         // ranking on, the score is Azure's reranker score instead -- also ordinal, also not
         // thresholdable, and already covered by the same HybridScoreScale declaration (6.2.33),
         // which is why moving the ranker here needs no scale change at all.
-        var results = await ExecuteSearchAsync(
-                textQuery, searchOptions, minScore: 0.0, expectRerankerScore: _semanticRankingEnabled, cancellationToken)
+        var results = await RetrievalSpan.TraceAsync(_indexName, () => ExecuteSearchAsync(
+                textQuery, searchOptions, minScore: 0.0, expectRerankerScore: _semanticRankingEnabled, cancellationToken))
             .ConfigureAwait(false);
-        activity?.SetTag("vectorstore.result.count", results.Count);
+        activity?.SetRagNetTag("ragnet.vectorstore.result.count", results.Count);
         return results;
     }
 
@@ -564,8 +564,8 @@ public sealed class AzureAISearchVectorStore
     private async Task DeleteAsync(string documentId, int fromChunkIndex, int toChunkIndex, CancellationToken cancellationToken)
     {
         using var activity = RagTelemetrySource.ActivitySource.StartActivity("ragnet.vectorstore.delete");
-        activity?.SetTag("vector.store", GetType().Name);
-        activity?.SetTag("vectorstore.collection", _indexName);
+        activity?.SetRagNetTag("ragnet.vector.store", GetType().Name);
+        activity?.SetRagNetTag("ragnet.vectorstore.collection", _indexName);
         // Deliberately no first-use initialisation here: a delete has nothing to delete from a
         // collection that does not exist, and provisioning one to satisfy it would be pure waste —
         // on pgvector an inline HNSW build under a write-blocking lock, triggered by a delete (#353).

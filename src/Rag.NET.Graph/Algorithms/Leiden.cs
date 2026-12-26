@@ -81,8 +81,8 @@ public static class Leiden
     public static IReadOnlyList<Community> Detect(GraphSnapshot graph, LeidenOptions? options = null)
     {
         using var activity = RagTelemetrySource.ActivitySource.StartActivity("ragnet.graph.cluster");
-        activity?.SetTag("graph.node.count", graph.Entities.Count);
-        activity?.SetTag("graph.relationship.count", graph.Relationships.Count);
+        activity?.SetRagNetTag("ragnet.graph.node.count", graph.Entities.Count);
+        activity?.SetRagNetTag("ragnet.graph.relationship.count", graph.Relationships.Count);
 
         options ??= new LeidenOptions();
         var entities = graph.Entities;
@@ -90,7 +90,7 @@ public static class Leiden
 
         if (n == 0)
         {
-            activity?.SetTag("graph.community.count", 0);
+            activity?.SetRagNetTag("ragnet.graph.community.count", 0);
             return [];
         }
 
@@ -100,7 +100,7 @@ public static class Leiden
         var assignment = RunLeiden(neighbors, weights, n, totalWeight, options);
 
         var communities = BuildCommunities(assignment, entities);
-        activity?.SetTag("graph.community.count", communities.Count);
+        activity?.SetRagNetTag("ragnet.graph.community.count", communities.Count);
         return communities;
     }
 

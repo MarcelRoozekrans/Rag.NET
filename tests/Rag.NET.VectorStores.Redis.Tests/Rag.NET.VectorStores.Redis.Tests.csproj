@@ -19,4 +19,8 @@
     <PackageReference Include="SSH.NET" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Compile Include="..\Shared\SpanRecorder.cs" Link="Shared\SpanRecorder.cs" />
+  </ItemGroup>
+
 </Project>

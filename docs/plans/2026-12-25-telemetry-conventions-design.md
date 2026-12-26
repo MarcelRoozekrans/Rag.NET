@@ -37,30 +37,46 @@ Checked against main at c9244f09.
 
 ## Design
 
-**Retrieval.** Each vector store opens `retrieval {collection}` inside its
-`ragnet.vectorstore.search` span, through a helper in `src/Shared/RagTelemetrySource.cs`. It sets
+**Retrieval.** Each vector store opens `retrieval {collection}` around its query, inside its
+`ragnet.vectorstore.search` span, through `src/Shared/RetrievalSpan.cs`. It sets
 `gen_ai.operation.name` to `retrieval` and `gen_ai.data_source.id` to the collection or index name.
-Without a known name the span is called `retrieval` and the id is left out. A store the host wrote
-itself emits no such span; the docs show how to add one.
+Without a known name the span is called `retrieval` and the id is left out. A failed query sets
+`error.type` and the span status. The sparse searches of PgVector, Pinecone and Qdrant open it too,
+although they have no `ragnet.vectorstore.search` span. The in-memory store and a store the host
+wrote itself emit no such span; the docs show how to add one.
 
-**Model calls.** `AddRagNet` decorates the registered `IChatClient` and
-`IEmbeddingGenerator<string, Embedding<float>>` with the two clients, on the source name `Rag.NET`.
-It does so before `configure` runs, so the decorators of `UseCostBudgeting` and `UseCallBudgets` sit
-outside it and a refused call has no span. It does so again after `configure`, for a client
-registered inside it. Each decorator first asks the inner client for an existing OpenTelemetry client
-through `GetService` and returns the inner client unchanged when there is one. A client registered
-after `AddRagNet`, or handed to an option such as `SummaryChatClient`, is not decorated; the docs
-say so.
+**Model calls.** The registered `IChatClient` and `IEmbeddingGenerator<string, Embedding<float>>`
+are decorated with the two clients, on the source name `Rag.NET`, at three points:
+
+- `ServiceDecorationHelper.Decorate` instruments a client before the first `Use*` decorator wraps it.
+- `AddRagNet` instruments what nothing decorated, after `configure`.
+- A named pipeline instruments the client it inherits from the root, at `Get(name)`.
+
+A client the host already instrumented, found through `GetService`, gets no second OpenTelemetry
+client. One registered after `AddRagNet`, or handed to an option such as `SummaryChatClient`, is not
+decorated; the docs say so.
 
 **Attributes.** One shared helper sets both names. The new name is the old one with `ragnet.` in
 front: `ragnet.document.id`, `ragnet.vector.store`, `ragnet.graphrag.entity.count`. The metric tags
 `surface`, `direction` and `outcome` follow the same rule. `gen_ai.*` names are untouched. A test
-reads the source tree and fails on a tag that is neither prefixed, nor `gen_ai.*`, nor set through
-the helper.
+reads the source tree and fails on a tag that is neither prefixed nor from an OpenTelemetry
+convention, also when it goes through the helper.
 
 **`gen_ai.*` on `ragnet.ask`.** These attributes belong on the `chat` child span, which carries them
 now. They stay on `ragnet.ask` until 4.0.0 under the overlap rule. Until then a query that sums
 `gen_ai.usage.*` over all spans counts an answer twice; the docs say to filter on the `chat` span.
+
+## Changed while building, 2026-12-26
+
+- The first version decorated before and after `configure`. For a client registered inside
+  `configure` that put the span outside the budget and rate-limit decorators, so a refused call and
+  the wait for a permit counted as a model call. The span is now always innermost.
+- Named pipelines were missing: they receive the host's client after `AddRagNet` has returned.
+- The OpenTelemetry clients dispose what they wrap, and the container disposes what a factory
+  returns. A non-owning wrapper keeps both away from a client instance the host owns. It is there
+  for an already instrumented client too, so the resolved object is never the registered one; tests
+  that compared the two now ask `GetService`.
+- `RetrievalSpan` is a file of its own, because only the vector stores need it.
 
 ## For 4.0.0, tracked in #1157
 

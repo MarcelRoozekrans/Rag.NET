@@ -16,8 +16,8 @@ public sealed partial class TrustLevelRetrievalGuard(
     public IReadOnlyList<SearchResult> Inspect(IReadOnlyList<SearchResult> results)
     {
         using var activity = RagTelemetrySource.ActivitySource.StartActivity("ragnet.security.guard");
-        activity?.SetTag("security.guard.type", "trustlevel");
-        activity?.SetTag("security.guard.action", "drop");
+        activity?.SetRagNetTag("ragnet.security.guard.type", "trustlevel");
+        activity?.SetRagNetTag("ragnet.security.guard.action", "drop");
 
         var untaggedLevel = options.Untagged == UntaggedChunks.Deny ? "untrusted" : "internal";
         List<SearchResult>? filtered = null;
@@ -46,7 +46,7 @@ public sealed partial class TrustLevelRetrievalGuard(
 
             filtered?.Add(result);
         }
-        activity?.SetTag("security.chunks.affected", results.Count - (filtered?.Count ?? results.Count));
+        activity?.SetRagNetTag("ragnet.security.chunks.affected", results.Count - (filtered?.Count ?? results.Count));
         return filtered is not null ? filtered.AsReadOnly() : results;
     }
 

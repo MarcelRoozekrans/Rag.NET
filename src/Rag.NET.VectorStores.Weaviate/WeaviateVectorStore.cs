@@ -79,9 +79,9 @@ public sealed class WeaviateVectorStore
         ArgumentNullException.ThrowIfNull(chunks);
 
         using var activity = RagTelemetrySource.ActivitySource.StartActivity("ragnet.vectorstore.upsert");
-        activity?.SetTag("vector.store", GetType().Name);
-        activity?.SetTag("vectorstore.collection", _options.ClassName);
-        activity?.SetTag("vectorstore.batch.size", chunks.Count);
+        activity?.SetRagNetTag("ragnet.vector.store", GetType().Name);
+        activity?.SetRagNetTag("ragnet.vectorstore.collection", _options.ClassName);
+        activity?.SetRagNetTag("ragnet.vectorstore.batch.size", chunks.Count);
 
         if (chunks.Count == 0)
             return;
@@ -116,16 +116,17 @@ public sealed class WeaviateVectorStore
         await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
 
         using var activity = RagTelemetrySource.ActivitySource.StartActivity("ragnet.vectorstore.search");
-        activity?.SetTag("vector.store", GetType().Name);
-        activity?.SetTag("vectorstore.collection", _options.ClassName);
+        activity?.SetRagNetTag("ragnet.vector.store", GetType().Name);
+        activity?.SetRagNetTag("ragnet.vectorstore.collection", _options.ClassName);
 
         var query = BuildGetQuery(
             $"nearVector: {{vector: {FormatVector(queryEmbedding.Span)}}}",
             options,
             additionalField: "distance");
-        var hits = await ExecuteGetQueryAsync(query, cancellationToken).ConfigureAwait(false);
+        var hits = await RetrievalSpan.TraceAsync(
+            _options.ClassName, () => ExecuteGetQueryAsync(query, cancellationToken)).ConfigureAwait(false);
         var results = MapResults(hits, ScoreFromDistance, options.MinScore);
-        activity?.SetTag("vectorstore.result.count", results.Count);
+        activity?.SetRagNetTag("ragnet.vectorstore.result.count", results.Count);
         return results;
     }
 
@@ -155,9 +156,9 @@ public sealed class WeaviateVectorStore
         await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
 
         using var activity = RagTelemetrySource.ActivitySource.StartActivity("ragnet.vectorstore.search");
-        activity?.SetTag("vector.store", GetType().Name);
-        activity?.SetTag("vectorstore.collection", _options.ClassName);
-        activity?.SetTag("vectorstore.hybrid", true);
+        activity?.SetRagNetTag("ragnet.vector.store", GetType().Name);
+        activity?.SetRagNetTag("ragnet.vectorstore.collection", _options.ClassName);
+        activity?.SetRagNetTag("ragnet.vectorstore.hybrid", true);
 
         // properties: ["text"] scopes the BM25 side to the chunk text (the design contract);
         // without it Weaviate would also keyword-score the word-tokenized meta_* properties.
@@ -165,14 +166,15 @@ public sealed class WeaviateVectorStore
             $"hybrid: {{query: {GraphQlString(textQuery)}, vector: {FormatVector(queryEmbedding.Span)}, properties: [\"text\"]}}",
             options,
             additionalField: "score");
-        var hits = await ExecuteGetQueryAsync(query, cancellationToken).ConfigureAwait(false);
+        var hits = await RetrievalSpan.TraceAsync(
+            _options.ClassName, () => ExecuteGetQueryAsync(query, cancellationToken)).ConfigureAwait(false);
 
         // MinScore is deliberately not forwarded: this score is Weaviate's own hybrid fusion of a
         // keyword ranking and a vector ranking (IHybridSearchable.HybridScoreScale), so it is
         // ordinal and a similarity-shaped threshold would filter it arbitrarily. SearchAsync above
         // still applies it, where the score is a converted cosine distance.
         var results = MapResults(hits, ScoreFromHybridScore, minScore: 0.0);
-        activity?.SetTag("vectorstore.result.count", results.Count);
+        activity?.SetRagNetTag("ragnet.vectorstore.result.count", results.Count);
         return results;
     }
 
@@ -240,8 +242,8 @@ public sealed class WeaviateVectorStore
         // collection that does not exist, and provisioning one to satisfy it would be pure waste —
         // on pgvector an inline HNSW build under a write-blocking lock, triggered by a delete (#353).
         using var activity = RagTelemetrySource.ActivitySource.StartActivity("ragnet.vectorstore.delete");
-        activity?.SetTag("vector.store", GetType().Name);
-        activity?.SetTag("vectorstore.collection", _options.ClassName);
+        activity?.SetRagNetTag("ragnet.vector.store", GetType().Name);
+        activity?.SetRagNetTag("ragnet.vectorstore.collection", _options.ClassName);
 
         var request = new WeaviateBatchDeleteRequest
         {

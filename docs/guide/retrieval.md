@@ -210,7 +210,7 @@ Azure AI Search and Weaviate implement `IHybridSearchable` and perform server-si
 
 **`UseHybridSearch` left unset belongs in that list and was never named there**, because until a store could declare a native-only capability it had no consequence worth naming — the query simply never reached the hybrid branch. With `Azure AI Search`'s [semantic ranking](vector-stores.md#semantic-ranking) enabled it does have one: a caller who enables the ranker at registration and forgets `UseHybridSearch` would otherwise get dense search forever, silently unranked.
 
-Which path served a query is observable without a debugger: the `ragnet.retrieve` activity carries a `retrieval.hybrid.path` tag (`native` or `client`), and the native path logs a debug event `ensemble_native_hybrid` naming the store. The two paths return scores on different scales (the backend's fusion scale vs. client-side RRF values around `0.016`), so telling them apart matters when reading scores.
+Which path served a query is observable without a debugger: the `ragnet.retrieve` activity carries a `ragnet.retrieval.hybrid.path` tag (`native` or `client`), and the native path logs a debug event `ensemble_native_hybrid` naming the store. The two paths return scores on different scales (the backend's fusion scale vs. client-side RRF values around `0.016`), so telling them apart matters when reading scores.
 
 ### In-memory BM25 index
 

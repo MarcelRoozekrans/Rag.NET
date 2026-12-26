@@ -54,9 +54,9 @@ public class QdrantVectorStore
         CancellationToken cancellationToken = default)
     {
         using var activity = RagTelemetrySource.ActivitySource.StartActivity("ragnet.vectorstore.upsert");
-        activity?.SetTag("vector.store", GetType().Name);
-        activity?.SetTag("vectorstore.collection", CollectionName);
-        activity?.SetTag("vectorstore.batch.size", chunks.Count);
+        activity?.SetRagNetTag("ragnet.vector.store", GetType().Name);
+        activity?.SetRagNetTag("ragnet.vectorstore.collection", CollectionName);
+        activity?.SetRagNetTag("ragnet.vectorstore.batch.size", chunks.Count);
 
         await EnsureInitialisedAsync(cancellationToken).ConfigureAwait(false);
 
@@ -100,21 +100,21 @@ public class QdrantVectorStore
         CancellationToken cancellationToken = default)
     {
         using var activity = RagTelemetrySource.ActivitySource.StartActivity("ragnet.vectorstore.search");
-        activity?.SetTag("vector.store", GetType().Name);
-        activity?.SetTag("vectorstore.collection", CollectionName);
+        activity?.SetRagNetTag("ragnet.vector.store", GetType().Name);
+        activity?.SetRagNetTag("ragnet.vectorstore.collection", CollectionName);
 
         await EnsureInitialisedAsync(cancellationToken).ConfigureAwait(false);
 
-        var results = await Client.QueryAsync(
+        var results = await RetrievalSpan.TraceAsync(CollectionName, () => Client.QueryAsync(
             CollectionName,
             query: queryEmbedding.ToArray(),
             filter: BuildMetadataFilter(options.MetadataFilter),
             scoreThreshold: (float)options.MinScore,
             limit: (ulong)options.TopK,
-            cancellationToken: cancellationToken).ConfigureAwait(false);
+            cancellationToken: cancellationToken)).ConfigureAwait(false);
 
         var mapped = results.Select(MapScoredPoint).ToList();
-        activity?.SetTag("vectorstore.result.count", mapped.Count);
+        activity?.SetRagNetTag("ragnet.vectorstore.result.count", mapped.Count);
         return mapped;
     }
 
@@ -217,8 +217,8 @@ public class QdrantVectorStore
     private async Task DeleteAsync(Filter filter, CancellationToken cancellationToken)
     {
         using var activity = RagTelemetrySource.ActivitySource.StartActivity("ragnet.vectorstore.delete");
-        activity?.SetTag("vector.store", GetType().Name);
-        activity?.SetTag("vectorstore.collection", CollectionName);
+        activity?.SetRagNetTag("ragnet.vector.store", GetType().Name);
+        activity?.SetRagNetTag("ragnet.vectorstore.collection", CollectionName);
         // Deliberately no first-use initialisation here: a delete has nothing to delete from a
         // collection that does not exist, and provisioning one to satisfy it would be pure waste —
         // on pgvector an inline HNSW build under a write-blocking lock, triggered by a delete (#353).
@@ -338,8 +338,8 @@ public class QdrantVectorStore
     public async Task<QdrantPointIdMigrationResult> MigratePointIdsAsync(CancellationToken cancellationToken = default)
     {
         using var activity = RagTelemetrySource.ActivitySource.StartActivity("ragnet.vectorstore.migrate_point_ids");
-        activity?.SetTag("vector.store", GetType().Name);
-        activity?.SetTag("vectorstore.collection", CollectionName);
+        activity?.SetRagNetTag("ragnet.vector.store", GetType().Name);
+        activity?.SetRagNetTag("ragnet.vectorstore.collection", CollectionName);
 
         if (!await Client.CollectionExistsAsync(CollectionName, cancellationToken).ConfigureAwait(false))
             return new QdrantPointIdMigrationResult(0, 0);
@@ -365,8 +365,8 @@ public class QdrantVectorStore
         }
         while (offset is not null);
 
-        activity?.SetTag("vectorstore.migration.moved", moved);
-        activity?.SetTag("vectorstore.migration.duplicates_removed", removed);
+        activity?.SetRagNetTag("ragnet.vectorstore.migration.moved", moved);
+        activity?.SetRagNetTag("ragnet.vectorstore.migration.duplicates_removed", removed);
         return new QdrantPointIdMigrationResult(moved, removed);
     }
 

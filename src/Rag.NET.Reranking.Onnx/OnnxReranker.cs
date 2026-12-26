@@ -128,8 +128,8 @@ public sealed class OnnxReranker : IReranker, IDisposable
         ArgumentNullException.ThrowIfNull(results);
 
         using var activity = RagTelemetrySource.ActivitySource.StartActivity("ragnet.rerank");
-        activity?.SetTag("reranker.type", nameof(OnnxReranker));
-        activity?.SetTag("reranker.candidate.count", results.Count);
+        activity?.SetRagNetTag("ragnet.reranker.type", nameof(OnnxReranker));
+        activity?.SetRagNetTag("ragnet.reranker.candidate.count", results.Count);
 
         if (results.Count == 0)
             return Task.FromResult<IReadOnlyList<RerankResult>>([]);

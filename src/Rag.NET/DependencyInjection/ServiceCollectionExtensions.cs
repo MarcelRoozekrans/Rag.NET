@@ -14,6 +14,7 @@ using Rag.NET.Pipeline;
 using Rag.NET.Retrieval;
 using Rag.NET.Search;
 using Rag.NET.Storage;
+using Rag.NET.Telemetry;
 
 namespace Rag.NET.DependencyInjection;
 
@@ -63,6 +64,9 @@ public static class ServiceCollectionExtensions
 
         var builder = new RagBuilder(services);
         configure?.Invoke(builder);
+        // After configure, for a client registered inside it; a Use* decorator has already
+        // instrumented what it wrapped.
+        ModelCallTelemetry.InstrumentAll(services);
         ValidateParserClaims(services);
         WireRefinementStrategy(services);
         WireDeepResearch(services);
@@ -629,6 +633,9 @@ public static class ServiceCollectionExtensions
                 var registration = named[name];
                 ForwardSharedServices(registration, rootProvider);
                 ForwardAmbientRootServices(registration, rootServices, rootProvider);
+
+                // A client inherited from the root was not there when the named block composed.
+                ModelCallTelemetry.InstrumentAll(registration.Services);
             },
             shared);
     }

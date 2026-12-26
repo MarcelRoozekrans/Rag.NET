@@ -18,7 +18,7 @@ public sealed class AmbientForwardingLazinessTests
         var embedder = Substitute.For<IEmbeddingGenerator<string, Embedding<float>>>();
         embedder.GenerateAsync(Arg.Any<IEnumerable<string>>(), Arg.Any<EmbeddingGenerationOptions?>(), Arg.Any<CancellationToken>())
             .Returns(new GeneratedEmbeddings<Embedding<float>>([new Embedding<float>(new float[] { 0.1f })]));
-        return embedder;
+        return embedder.Findable();
     }
 
     /// <summary>
@@ -95,7 +95,7 @@ public sealed class AmbientForwardingLazinessTests
 
         Assert.Same(
             embedder,
-            factory.ProviderFor("docs").GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>());
+            factory.ProviderFor("docs").GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>().Registered());
     }
 
     [Fact]

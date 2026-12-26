@@ -78,6 +78,8 @@ Every span name is prefixed `ragnet.`. The names are string literals in the pipe
 
 `RetrieveAsync` opens `ragnet.query` too, even though it usually encloses a single `ragnet.retrieve`. It reads like redundancy and is not: a fan-out retriever such as `DeepResearchRetriever` calls the inner retriever once per sub-question, so one `RetrieveAsync` can open several sibling `ragnet.retrieve` spans with nothing above them. The enclosing span is what keeps those one operation rather than several.
 
+Inside these, the model calls and vector store searches emit the `chat`, `embeddings` and `retrieval` spans of the OpenTelemetry GenAI conventions, so a tool that knows those conventions can read a pipeline's traces. See [GenAI spans](../reference/opentelemetry.md#genai-spans-chat-embeddings-and-retrieval).
+
 ### Setup with OpenTelemetry SDK
 
 ```bash

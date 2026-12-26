@@ -1,5 +1,7 @@
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using Microsoft.Extensions.DependencyInjection;
+using Rag.NET.Telemetry;
 
 namespace Rag.NET.DependencyInjection;
 
@@ -21,9 +23,17 @@ namespace Rag.NET.DependencyInjection;
 internal static class ServiceDecorationHelper
 {
     /// <summary>
+    /// The registrations this helper added. Held by reference beside the collection because a
+    /// decorated descriptor is an ordinary factory, which nothing on it tells apart from a host's.
+    /// </summary>
+    private static readonly ConditionalWeakTable<ServiceDescriptor, object> DecoratedDescriptors = [];
+
+    /// <summary>
     /// Replaces the last non-keyed <typeparamref name="TService"/> descriptor with a factory
     /// (same lifetime) that materialises the original registration and passes it through
     /// <paramref name="decorate"/>. Earlier registrations of the same service are untouched.
+    /// A chat client or embedding generator is instrumented first, so the model-call span always
+    /// sits inside the decorator; see <see cref="ModelCallTelemetry"/>.
     /// </summary>
     /// <exception cref="InvalidOperationException">
     /// No <typeparamref name="TService"/> registration exists yet: decorating extensions must
@@ -34,13 +44,25 @@ internal static class ServiceDecorationHelper
         Func<TService, IServiceProvider, TService> decorate)
         where TService : class
     {
+        EnsureRegistered<TService>(services);
+        ModelCallTelemetry.Instrument<TService>(services);
+        DecorateDirectly(services, decorate);
+    }
+
+    /// <summary><see cref="Decorate{TService}"/> without instrumenting the registration first.</summary>
+    /// <exception cref="InvalidOperationException">No registration exists.</exception>
+    internal static void DecorateDirectly<TService>(
+        IServiceCollection services,
+        Func<TService, IServiceProvider, TService> decorate)
+        where TService : class
+    {
         var original = FindLast<TService>(services) ?? throw MissingRegistration<TService>();
         services.Remove(original);
 
         if (original.ImplementationInstance is TService instance)
         {
             // The container never owned an instance registration; keep it externally owned.
-            services.Add(ServiceDescriptor.Describe(
+            AddDecorated(services, ServiceDescriptor.Describe(
                 typeof(TService), sp => decorate(instance, sp), original.Lifetime));
             return;
         }
@@ -57,7 +79,7 @@ internal static class ServiceDecorationHelper
         services.Add(ServiceDescriptor.DescribeKeyed(
             typeof(TService), innerKey,
             (sp, _) => MaterialiseOriginal<TService>(sp, original), original.Lifetime));
-        services.Add(ServiceDescriptor.Describe(
+        AddDecorated(services, ServiceDescriptor.Describe(
             typeof(TService),
             sp => decorate(sp.GetRequiredKeyedService<TService>(innerKey), sp),
             original.Lifetime));
@@ -87,6 +109,20 @@ internal static class ServiceDecorationHelper
     internal static bool IsRegistered<TService>(IServiceCollection services)
         where TService : class =>
         FindLast<TService>(services) is not null;
+
+    /// <summary>
+    /// Whether the last non-keyed <typeparamref name="TService"/> registration is one this helper
+    /// added, rather than one the host made.
+    /// </summary>
+    internal static bool IsDecorated<TService>(IServiceCollection services)
+        where TService : class =>
+        FindLast<TService>(services) is { } last && DecoratedDescriptors.TryGetValue(last, out _);
+
+    private static void AddDecorated(IServiceCollection services, ServiceDescriptor descriptor)
+    {
+        DecoratedDescriptors.Add(descriptor, descriptor.ServiceType);
+        services.Add(descriptor);
+    }
 
     private static ServiceDescriptor? FindLast<TService>(IServiceCollection services)
     {

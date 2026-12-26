@@ -329,8 +329,8 @@ thing on this page.
 
 ### Confirming a guard actually ran
 
-Both retrieval guards emit a `ragnet.security.guard` activity carrying `security.guard.type`
-(`regex`, `trustlevel`) and `security.guard.action` (`redact`, `drop`). Redactions and drops are also
+Both retrieval guards emit a `ragnet.security.guard` activity carrying `ragnet.security.guard.type`
+(`regex`, `trustlevel`) and `ragnet.security.guard.action` (`redact`, `drop`). Redactions and drops are also
 logged with the document id.
 
 **Registration is not protection** — a guard registered over untagged content, or a sanitiser whose

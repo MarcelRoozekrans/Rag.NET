@@ -168,9 +168,9 @@ public class PineconeVectorStore
         await EnsureInitialisedAsync(cancellationToken).ConfigureAwait(false);
 
         using var activity = RagTelemetrySource.ActivitySource.StartActivity("ragnet.vectorstore.upsert");
-        activity?.SetTag("vector.store", GetType().Name);
-        activity?.SetTag("vectorstore.collection", IndexName);
-        activity?.SetTag("vectorstore.batch.size", chunks.Count);
+        activity?.SetRagNetTag("ragnet.vector.store", GetType().Name);
+        activity?.SetRagNetTag("ragnet.vectorstore.collection", IndexName);
+        activity?.SetRagNetTag("ragnet.vectorstore.batch.size", chunks.Count);
 
         if (chunks.Count == 0)
             return;
@@ -191,11 +191,11 @@ public class PineconeVectorStore
         await EnsureInitialisedAsync(cancellationToken).ConfigureAwait(false);
 
         using var activity = RagTelemetrySource.ActivitySource.StartActivity("ragnet.vectorstore.search");
-        activity?.SetTag("vector.store", GetType().Name);
-        activity?.SetTag("vectorstore.collection", IndexName);
+        activity?.SetRagNetTag("ragnet.vector.store", GetType().Name);
+        activity?.SetRagNetTag("ragnet.vectorstore.collection", IndexName);
 
         var index = await GetIndexAsync(cancellationToken).ConfigureAwait(false);
-        var response = await index.QueryAsync(
+        var response = await RetrievalSpan.TraceAsync(IndexName, () => index.QueryAsync(
             new QueryRequest
             {
                 Vector = queryEmbedding,
@@ -204,9 +204,9 @@ public class PineconeVectorStore
                 IncludeMetadata = true,
                 Namespace = _options.Namespace,
             },
-            cancellationToken: cancellationToken).ConfigureAwait(false);
+            cancellationToken: cancellationToken)).ConfigureAwait(false);
         var results = MapMatches(response, options.MinScore);
-        activity?.SetTag("vectorstore.result.count", results.Count);
+        activity?.SetRagNetTag("ragnet.vectorstore.result.count", results.Count);
         return results;
     }
 
@@ -268,8 +268,8 @@ public class PineconeVectorStore
         // on pgvector an inline HNSW build under a write-blocking lock, triggered by a delete (#353).
 
         using var activity = RagTelemetrySource.ActivitySource.StartActivity("ragnet.vectorstore.delete");
-        activity?.SetTag("vector.store", GetType().Name);
-        activity?.SetTag("vectorstore.collection", IndexName);
+        activity?.SetRagNetTag("ragnet.vector.store", GetType().Name);
+        activity?.SetRagNetTag("ragnet.vectorstore.collection", IndexName);
 
         IndexClient index;
         try

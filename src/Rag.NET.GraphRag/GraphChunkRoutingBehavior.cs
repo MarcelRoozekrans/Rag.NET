@@ -123,8 +123,8 @@ public sealed class GraphChunkRoutingBehavior : IIngestionBehavior
         }
 
         using var activity = RagTelemetrySource.ActivitySource.StartActivity("ragnet.graphrag.route");
-        activity?.SetTag("graphrag.route.graph_chunks", graphChunks.Count);
-        activity?.SetTag("graphrag.route.document_chunks", keep.Count);
+        activity?.SetRagNetTag("ragnet.graphrag.route.graph_chunks", graphChunks.Count);
+        activity?.SetRagNetTag("ragnet.graphrag.route.document_chunks", keep.Count);
 
         if (reports.Count == 0)
         {

@@ -100,9 +100,9 @@ public sealed class ChromaVectorStore
         ArgumentNullException.ThrowIfNull(chunks);
 
         using var activity = RagTelemetrySource.ActivitySource.StartActivity("ragnet.vectorstore.upsert");
-        activity?.SetTag("vector.store", GetType().Name);
-        activity?.SetTag("vectorstore.collection", _options.CollectionName);
-        activity?.SetTag("vectorstore.batch.size", chunks.Count);
+        activity?.SetRagNetTag("ragnet.vector.store", GetType().Name);
+        activity?.SetRagNetTag("ragnet.vectorstore.collection", _options.CollectionName);
+        activity?.SetRagNetTag("ragnet.vectorstore.batch.size", chunks.Count);
 
         if (chunks.Count == 0)
             return;
@@ -123,8 +123,8 @@ public sealed class ChromaVectorStore
         ArgumentNullException.ThrowIfNull(options);
 
         using var activity = RagTelemetrySource.ActivitySource.StartActivity("ragnet.vectorstore.search");
-        activity?.SetTag("vector.store", GetType().Name);
-        activity?.SetTag("vectorstore.collection", _options.CollectionName);
+        activity?.SetRagNetTag("ragnet.vector.store", GetType().Name);
+        activity?.SetRagNetTag("ragnet.vectorstore.collection", _options.CollectionName);
 
         var request = new ChromaQueryRequest
         {
@@ -133,13 +133,13 @@ public sealed class ChromaVectorStore
             Where = BuildWhereFilter(options.MetadataFilter),
             Include = IncludeSections,
         };
-        var response = await ExecuteOnCollectionAsync(
+        var response = await RetrievalSpan.TraceAsync(_options.CollectionName, () => ExecuteOnCollectionAsync(
             "query",
             collectionId => _api.QueryAsync(
                 _options.Tenant, _options.Database, collectionId, request, cancellationToken),
-            cancellationToken).ConfigureAwait(false);
+            cancellationToken)).ConfigureAwait(false);
         var results = MapResults(response, options.MinScore);
-        activity?.SetTag("vectorstore.result.count", results.Count);
+        activity?.SetRagNetTag("ragnet.vectorstore.result.count", results.Count);
         return results;
     }
 
@@ -208,8 +208,8 @@ public sealed class ChromaVectorStore
         string documentId, Dictionary<string, object?> where, CancellationToken cancellationToken)
     {
         using var activity = RagTelemetrySource.ActivitySource.StartActivity("ragnet.vectorstore.delete");
-        activity?.SetTag("vector.store", GetType().Name);
-        activity?.SetTag("vectorstore.collection", _options.CollectionName);
+        activity?.SetRagNetTag("ragnet.vector.store", GetType().Name);
+        activity?.SetRagNetTag("ragnet.vectorstore.collection", _options.CollectionName);
 
         // No first-use initialisation on delete, like every other store (#353): the collection is
         // resolved with get-or-create, so a delete before the first write would otherwise create

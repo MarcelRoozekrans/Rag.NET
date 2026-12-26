@@ -49,7 +49,7 @@ public class UseFallbackChainTests
                 .AddClient(_ => RespondingClient("b"))))
             .BuildServiceProvider();
 
-        Assert.IsType<FallbackChatClient>(sp.GetRequiredService<IChatClient>());
+        Assert.NotNull(sp.GetRequiredService<IChatClient>().GetService<FallbackChatClient>());
     }
 
     [Fact]
@@ -161,7 +161,7 @@ public class UseFallbackChainTests
             })
             .BuildServiceProvider();
 
-        Assert.IsType<FallbackChatClient>(sp.GetRequiredService<IChatClient>());
+        Assert.NotNull(sp.GetRequiredService<IChatClient>().GetService<FallbackChatClient>());
     }
 
     /// <summary>

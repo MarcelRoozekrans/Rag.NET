@@ -88,8 +88,8 @@ public sealed class PipelineIngestor : IIngestor
         // inside a query does not spend the query's (#1106).
         using var budget = LlmCallScope.BeginDocument(options?.MaxLlmCalls, options?.MaxLlmTokens);
         using var activity = RagTelemetry.ActivitySource.StartActivity("ragnet.ingest");
-        activity?.SetTag("document.id", metadata.DocumentId.Value);
-        activity?.SetTag("content.type", metadata.ContentType);
+        activity?.SetRagNetTag("ragnet.document.id", metadata.DocumentId.Value);
+        activity?.SetRagNetTag("ragnet.content.type", metadata.ContentType);
 
         using var scope = Logger?.BeginScope(new Dictionary<string, object>(StringComparer.Ordinal) { ["document_id"] = metadata.DocumentId.Value });
 
@@ -97,7 +97,7 @@ public sealed class PipelineIngestor : IIngestor
         try
         {
             var result = await Pipeline.ExecuteAsync(ctx, cancellationToken).ConfigureAwait(false);
-            activity?.SetTag("chunk.count", result.ChunksStored);
+            activity?.SetRagNetTag("ragnet.chunk.count", result.ChunksStored);
             return Result<IngestionResult, RagError>.Success(result);
         }
         catch (NoParserFoundException ex)

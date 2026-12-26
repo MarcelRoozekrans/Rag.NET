@@ -93,34 +93,29 @@ internal static class CostAccounting
         CancellationToken cancellationToken)
     {
         // Telemetry first: the counters must not silently drop usage because the ledger is down.
-        // "surface" is the unified chat|embedding tag name shared with ragnet.ratelimit.wait.duration.
-        var surfaceTag = new KeyValuePair<string, object?>("surface", entry.Kind == CostKind.Chat ? "chat" : "embedding");
+        // "ragnet.surface" is the chat|embedding tag shared with ragnet.ratelimit.wait.duration.
         // gen_ai.operation.name: the GenAI semconv v1.41.0 well-known operation value for this
         // entry's kind (see ChatAnswerEngine.TagGenAi for the version pin). gen_ai.provider.name
         // and gen_ai.request.model are genuine gen_ai.* attributes too, but this helper only ever
         // receives a CostEntry — the IChatClient/IEmbeddingGenerator that produced it never
         // reaches here — so they are not available at this call site and are deliberately left
         // unset rather than guessed.
-        var genAiOperationTag = new KeyValuePair<string, object?>(
-            "gen_ai.operation.name", entry.Kind == CostKind.Chat ? "chat" : "embeddings");
+        var common = new TagList();
+        common.AddRagNetTag("ragnet.surface", entry.Kind == CostKind.Chat ? "chat" : "embedding");
+        common.Add("gen_ai.operation.name", entry.Kind == CostKind.Chat ? "chat" : "embeddings");
 
-        RagTelemetry.LlmTokens.Add(entry.InputTokens,
-            new TagList
-            {
-                surfaceTag,
-                genAiOperationTag,
-                new KeyValuePair<string, object?>("direction", "in"),
-                new KeyValuePair<string, object?>("gen_ai.token.type", "input"),
-            });
-        RagTelemetry.LlmTokens.Add(entry.OutputTokens,
-            new TagList
-            {
-                surfaceTag,
-                genAiOperationTag,
-                new KeyValuePair<string, object?>("direction", "out"),
-                new KeyValuePair<string, object?>("gen_ai.token.type", "output"),
-            });
-        RagTelemetry.LlmCost.Add((double)entry.Cost, new TagList { surfaceTag, genAiOperationTag });
+        // TagList is a struct, so each of these is a copy with the direction added.
+        var input = common;
+        input.AddRagNetTag("ragnet.direction", "in");
+        input.Add("gen_ai.token.type", "input");
+        RagTelemetry.LlmTokens.Add(entry.InputTokens, in input);
+
+        var output = common;
+        output.AddRagNetTag("ragnet.direction", "out");
+        output.Add("gen_ai.token.type", "output");
+        RagTelemetry.LlmTokens.Add(entry.OutputTokens, in output);
+
+        RagTelemetry.LlmCost.Add((double)entry.Cost, in common);
 
         try
         {

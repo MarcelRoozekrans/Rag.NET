@@ -100,9 +100,11 @@ public class PgVectorSparseStoreTests : IAsyncLifetime
         Assert.Equal([1.5f, 2.5f], roundTripped.Values.ToArray());
 
         // And the shift is applied consistently, so a query on term id 0 still matches.
+        using var recorder = new SpanRecorder();
         var results = await _sut.SearchSparseAsync(
             Sparse([0], [2.0f]), new SearchOptions { TopK = 10 }, ct);
         Assert.Single(results);
+        Assert.Equal("retrieval rag_chunks", Assert.Single(recorder.Spans).DisplayName);
         Assert.Equal(3.0, results[0].Score, precision: 3);
     }
 

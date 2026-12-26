@@ -1,6 +1,11 @@
-**Last updated:** 2026-12-26. **Next:** build #1072, telemetry names, on `feat/telemetry-conventions`
-from `docs/plans/2026-12-25-telemetry-conventions-design.md`. The operator made its four decisions on
-2026-12-25; no code is written yet. It ships in a 3.x minor, and #1157 lists what 4.0.0 removes.
+**Last updated:** 2026-12-26. **Next:** merge the PR for #1072 from `feat/telemetry-conventions` once
+CI is green and CodeRabbit approved. It ships in a 3.x minor, and #1157 lists what 4.0.0 removes.
+
+**#1072 built** on 2026-12-26, a `feat`: `chat` and `embeddings` spans from the OpenTelemetry clients
+of Microsoft.Extensions.AI, which core now depends on, a `retrieval` span in the seven vector store
+packages, and every attribute under `ragnet.` beside its old name. The design record lists what
+changed while building. The container resolves an instrumented client, so tests reach the registered
+one with `GetService`.
 
 **#1346 merged**, `3455a9cb`, on 2026-12-26, a `feat` by gergroen, at the operator's request:
 `RagNetTelemetryNames` in `Rag.NET.Abstractions` publishes the source and both meter names. **#1351

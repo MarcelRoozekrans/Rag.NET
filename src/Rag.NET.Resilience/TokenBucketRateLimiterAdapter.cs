@@ -26,7 +26,7 @@ public sealed class TokenBucketRateLimiterAdapter : IRateLimiter
 {
     private readonly RateLimiter _limiter;
     private readonly int? _capacity;
-    private readonly KeyValuePair<string, object?> _surfaceTag;
+    private readonly string _surface;
 
     /// <summary>Creates an auto-replenishing limiter from a per-minute budget.</summary>
     /// <param name="requestsPerMinute">Sustained request budget per minute; must be positive.</param>
@@ -63,7 +63,7 @@ public sealed class TokenBucketRateLimiterAdapter : IRateLimiter
 
         _limiter = limiter;
         _capacity = capacity;
-        _surfaceTag = new KeyValuePair<string, object?>("surface", surface);
+        _surface = surface;
     }
 
     /// <summary>Derives the token-bucket options from a per-minute budget (see class remarks).</summary>
@@ -124,7 +124,9 @@ public sealed class TokenBucketRateLimiterAdapter : IRateLimiter
         {
             // Wait time is recorded for every outcome (granted, rejected, cancelled): it is
             // the time a caller spent held at the limiter either way.
-            var tags = new TagList { _surfaceTag, new KeyValuePair<string, object?>("outcome", outcome) };
+            var tags = new TagList();
+            tags.AddRagNetTag("ragnet.surface", _surface);
+            tags.AddRagNetTag("ragnet.outcome", outcome);
             RagTelemetry.RateLimitWaitDuration.Record(Stopwatch.GetElapsedTime(start).TotalMilliseconds, in tags);
         }
     }

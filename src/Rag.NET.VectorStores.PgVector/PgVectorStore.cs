@@ -123,6 +123,9 @@ public partial class PgVectorStore : IVectorStore, ICollectionManageable, IChunk
         }
     }
 
+    /// <summary>The table every query names, reported as the collection in telemetry.</summary>
+    private protected const string TableName = "rag_chunks";
+
     // The DO UPDATE SET list below is DELIBERATELY NOT a blanket "write every column".
     // Every column named there is destroyed by a dense re-store. In particular the sparse
     // vector column added by the sparse subtype MUST NOT appear: nulling a chunk's SPLADE
@@ -160,9 +163,9 @@ public partial class PgVectorStore : IVectorStore, ICollectionManageable, IChunk
         CancellationToken cancellationToken = default)
     {
         using var activity = RagTelemetrySource.ActivitySource.StartActivity("ragnet.vectorstore.upsert");
-        activity?.SetTag("vector.store", GetType().Name);
-        activity?.SetTag("vectorstore.collection", "rag_chunks");
-        activity?.SetTag("vectorstore.batch.size", chunks.Count);
+        activity?.SetRagNetTag("ragnet.vector.store", GetType().Name);
+        activity?.SetRagNetTag("ragnet.vectorstore.collection", TableName);
+        activity?.SetRagNetTag("ragnet.vectorstore.batch.size", chunks.Count);
 
         await EnsureInitialisedAsync(cancellationToken).ConfigureAwait(false);
 
@@ -243,8 +246,8 @@ public partial class PgVectorStore : IVectorStore, ICollectionManageable, IChunk
         CancellationToken cancellationToken = default)
     {
         using var activity = RagTelemetrySource.ActivitySource.StartActivity("ragnet.vectorstore.search");
-        activity?.SetTag("vector.store", GetType().Name);
-        activity?.SetTag("vectorstore.collection", "rag_chunks");
+        activity?.SetRagNetTag("ragnet.vector.store", GetType().Name);
+        activity?.SetRagNetTag("ragnet.vectorstore.collection", TableName);
 
         await EnsureInitialisedAsync(cancellationToken).ConfigureAwait(false);
 
@@ -258,8 +261,9 @@ public partial class PgVectorStore : IVectorStore, ICollectionManageable, IChunk
             await using (cmd.ConfigureAwait(false))
             {
                 AddSearchParameters(cmd, queryEmbedding, options, hasFilter);
-                var results = await ReadSearchResultsAsync(cmd, cancellationToken).ConfigureAwait(false);
-                activity?.SetTag("vectorstore.result.count", results.Count);
+                var results = await RetrievalSpan.TraceAsync(
+                    TableName, () => ReadSearchResultsAsync(cmd, cancellationToken)).ConfigureAwait(false);
+                activity?.SetRagNetTag("ragnet.vectorstore.result.count", results.Count);
                 return results;
             }
         }
@@ -670,8 +674,8 @@ public partial class PgVectorStore : IVectorStore, ICollectionManageable, IChunk
     private async Task DeleteAsync(string sql, string documentId, int[] bounds, CancellationToken cancellationToken)
     {
         using var activity = RagTelemetrySource.ActivitySource.StartActivity("ragnet.vectorstore.delete");
-        activity?.SetTag("vector.store", GetType().Name);
-        activity?.SetTag("vectorstore.collection", "rag_chunks");
+        activity?.SetRagNetTag("ragnet.vector.store", GetType().Name);
+        activity?.SetRagNetTag("ragnet.vectorstore.collection", TableName);
         // Deliberately no first-use initialisation here: a delete has nothing to delete from a
         // collection that does not exist, and provisioning one to satisfy it would be pure waste —
         // on pgvector an inline HNSW build under a write-blocking lock, triggered by a delete (#353).
