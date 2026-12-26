@@ -19,12 +19,11 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- Deliberately no ProjectReference to Rag.NET or Rag.NET.Evaluation. Both meter/source
-         names this package registers are internal to their own assemblies (RagTelemetrySource.Name,
-         ShadowTelemetry.MeterName) and a ProjectReference here would only exist to read two string
-         constants — the coupling the package decomposition exists to avoid. The names are
-         well-known and stable ("Rag.NET" is also documented in docs/reference/opentelemetry.md's
-         quick-setup snippet), so this package states them as its own constants instead. -->
+    <!-- Deliberately no ProjectReference to another Rag.NET package. The names this package
+         registers are public in Rag.NET.Abstractions (RagNetTelemetryNames), but a ProjectReference
+         here would only exist to read two string constants — the coupling the package decomposition
+         exists to avoid. The names are well-known and stable, so this package states them as its
+         own constants instead, and Rag.NET.Telemetry.Tests keeps them equal to the public ones. -->
     <PackageReference Include="OpenTelemetry" />
     <PackageReference Include="OpenTelemetry.Extensions.Hosting" />
   </ItemGroup>

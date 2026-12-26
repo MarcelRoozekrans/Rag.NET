@@ -65,6 +65,15 @@ public sealed class RagNetInstrumentationExtensionsTests
             string.Equals(metric.MeterName, RagNetInstrumentationExtensions.EvaluationMeterName, StringComparison.Ordinal));
     }
 
+    /// <summary>The package references no other Rag.NET package, so it restates the public names.</summary>
+    [Fact]
+    public void TheRegisteredNamesAreThePublicOnes()
+    {
+        Assert.Equal(RagNetTelemetryNames.ActivitySource, RagNetInstrumentationExtensions.SourceName);
+        Assert.Equal(RagNetTelemetryNames.Meter, RagNetInstrumentationExtensions.SourceName);
+        Assert.Equal(RagNetTelemetryNames.EvaluationMeter, RagNetInstrumentationExtensions.EvaluationMeterName);
+    }
+
     [Fact]
     public void AddRagNetInstrumentation_SetsTheDistroResourceAttributes()
     {

@@ -88,11 +88,12 @@ dotnet add package OpenTelemetry.Exporter.Console   # or your preferred exporter
 ```csharp
 using OpenTelemetry;
 using OpenTelemetry.Trace;
+using Rag.NET.Telemetry;
 
 services.AddOpenTelemetry()
     .WithTracing(tracing => tracing
-        .AddSource("Rag.NET")           // subscribe to Rag.NET activities
-        .AddConsoleExporter());         // or AddOtlpExporter(), AddZipkinExporter(), etc.
+        .AddSource(RagNetTelemetryNames.ActivitySource)   // subscribe to Rag.NET activities
+        .AddConsoleExporter());                           // or AddOtlpExporter(), AddZipkinExporter(), etc.
 ```
 
 With this configuration every `IngestAsync`, `RetrieveAsync`, and `AskAsync` call produces a span that appears in your trace backend. Nest these calls inside your own application spans to get full request traces.
@@ -185,13 +186,15 @@ flowchart LR
 A production-ready observability setup:
 
 ```csharp
+using Rag.NET.Telemetry;
+
 services.AddLogging(logging => logging
     .AddConsole()
     .SetMinimumLevel(LogLevel.Information));
 
 services.AddOpenTelemetry()
     .WithTracing(tracing => tracing
-        .AddSource("Rag.NET")
+        .AddSource(RagNetTelemetryNames.ActivitySource)
         .AddOtlpExporter());
 
 services.AddRagNet(rag => rag
