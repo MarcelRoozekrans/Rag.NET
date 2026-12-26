@@ -114,10 +114,10 @@ push all fixes of a round together.
 
 An update that only merges main keeps the earlier approval when CI is green on the new head and the
 pull request's own patch did not change. Run this for the approved head and the new head; the ids
-must match:
+must match. `--stable` would ignore whitespace, also inside a string literal:
 
 ```bash
-git diff "$(git merge-base origin/main <head>)" <head> | git patch-id --stable
+git diff "$(git merge-base origin/main <head>)" <head> | git patch-id --verbatim
 ```
 
 <!-- org-core:start sha256=08a88996bc9165f888fc0260607cfd0670cae128c323e16707c6b452ee66222d (generated from docker-nuc scripts/agents-md/org-core-personal.md; do not edit here) -->
