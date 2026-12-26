@@ -55,6 +55,7 @@ public sealed class RetrievalSpanTests
         // A store's message can repeat the query or the data, so it stays out of the trace.
         Assert.Null(span.StatusDescription);
         Assert.DoesNotContain(span.TagObjects, tag => tag.Value is string text && text.Contains("tenant", StringComparison.Ordinal));
+        Assert.Empty(span.Events);
         Assert.Equal("System.TimeoutException", span.GetTagItem("error.type"));
     }
 }
