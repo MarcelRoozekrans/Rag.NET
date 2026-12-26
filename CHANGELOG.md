@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.13.0](https://github.com/MarcelRoozekrans/Rag.NET/compare/v3.12.0...v3.13.0) (2026-12-26)
+
+
+### Features
+
+* emit the OpenTelemetry GenAI spans and prefix every attribute ([#1355](https://github.com/MarcelRoozekrans/Rag.NET/issues/1355)) ([322d489](https://github.com/MarcelRoozekrans/Rag.NET/commit/322d4891ee9fabec61a49ba7205de9b8e154657e)), refs [#1072](https://github.com/MarcelRoozekrans/Rag.NET/issues/1072)
+
 ## [3.12.0](https://github.com/MarcelRoozekrans/Rag.NET/compare/v3.11.2...v3.12.0) (2026-12-26)
 
 
