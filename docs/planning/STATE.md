@@ -1,4 +1,4 @@
-**Last updated:** 2026-12-26. **Next:** nothing is in progress; the operator picks the next issue
+**Last updated:** 2026-12-26. **Next:** nothing is in progress; #1359 is the proposed next issue,
 from the open work below. Finished work is in [STATE-archive.md](STATE-archive.md).
 
 **#1072 merged** as #1355, `322d4891`, on 2026-12-26, a `feat`; #1072 is closed. It adds `chat` and
@@ -31,8 +31,9 @@ documents. Round 2: the same for an issue's comments in Linear. CodeRabbit revie
 `TransportFailed` where they throw today; the operator chose both. It was cut before the review
 rounds of #1349, so rebase it on main first, and it needs the suppression files.
 
-**Filed from CI on 2026-12-25:** #1350, the one-second regex timeout in `BookChunkingStrategy`, and
-#1352, the WireMock fixture that releases and rebinds its port in record mode.
+**#1350 merged** as #1358, `c72a69ba`, on 2026-12-26, a `fix`; #1350 is closed. The heading patterns
+of the book, legal and hierarchical strategies match without backtracking and without a time limit,
+through `src/Shared/HeadingPattern.cs`; a pattern that needs backtracking keeps one second per match.
 
 **Merged on 2026-12-25:** #1339, `f56ca2ac`: ModelContextProtocol 2.5, MsgReader 6.2.2 and Whisper.net
 1.9.6 on net11.0 only, because their net10.0 assets depend on 11.x runtime packages. #1340,
@@ -49,7 +50,9 @@ closes #1038 and #1069.
 
 **Open work:**
 - gergroen's #1344 and #1345 add public API and need the operator's request before a merge.
-- Bugs: #1350 and #1352, described above.
+- Bugs: #1359 first, the same time limit outside chunking: when a match times out, the PII and
+  injection guards return the text unredacted. It holds a decision for the operator. Then #1352, the
+  WireMock fixture that releases and rebinds its port in record mode.
 - Features: #1104, #1105, #1107, #1108 and #1235. #1107 and #1108 can reuse #1106's call budgets and
   #1103's `ModelFailureHandling`.
 - Blocked: #1207, remove the simulator's store-certificate override once dotnet/aspnetcore#70027
