@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.13.2](https://github.com/MarcelRoozekrans/Rag.NET/compare/v3.13.1...v3.13.2) (2026-12-26)
+
+
+### Bug Fixes
+
+* redact PII and injection text when a regex would have timed out ([#1361](https://github.com/MarcelRoozekrans/Rag.NET/issues/1361)) ([5829baa](https://github.com/MarcelRoozekrans/Rag.NET/commit/5829baa34f0b95c61e59d4ad0a7a7722f9043446)), refs [#1359](https://github.com/MarcelRoozekrans/Rag.NET/issues/1359)
+
 ## [3.13.1](https://github.com/MarcelRoozekrans/Rag.NET/compare/v3.13.0...v3.13.1) (2026-12-26)
 
 
