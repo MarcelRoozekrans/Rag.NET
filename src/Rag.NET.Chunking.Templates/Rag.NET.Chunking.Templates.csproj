@@ -27,6 +27,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- One definition for both chunking packages; see the file for why it is linked. -->
+    <Compile Include="..\Shared\HeadingPattern.cs" Link="HeadingPattern.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\Rag.NET.Abstractions\Rag.NET.Abstractions.csproj" />
     <ProjectReference Include="..\Rag.NET.Chunking\Rag.NET.Chunking.csproj" />
   </ItemGroup>

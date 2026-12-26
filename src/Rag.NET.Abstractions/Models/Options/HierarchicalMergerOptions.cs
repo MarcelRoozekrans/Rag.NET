@@ -20,5 +20,10 @@ public sealed class HierarchicalMergerOptions
     /// <c>HeadingPatterns[0]</c> = level-1 patterns, <c>HeadingPatterns[1]</c> = level-2 patterns, etc.
     /// <see langword="null"/> means rely on the parser's heading level metadata only.
     /// </summary>
+    /// <remarks>
+    /// A pattern is matched without backtracking and has no time limit. One that needs
+    /// backtracking, such as a lookaround or a backreference, may take a second per match;
+    /// after that the document fails with a <c>RegexMatchTimeoutException</c>.
+    /// </remarks>
     public string[][]? HeadingPatterns { get; init; }
 }

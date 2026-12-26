@@ -165,4 +165,24 @@ public class HierarchicalMergerChunkingStrategyTests
         Assert.Equal("some text", chunks[0].Text);
         Assert.Equal(3, chunks[0].ChunkIndex);
     }
+
+    [Fact]
+    public async Task ChunkDocumentAsync_SectionWithManyBlankLines_DoesNotTimeOut()
+    {
+        // The pattern tries again at every line start and \s* runs over the line breaks, so with
+        // backtracking the cost was the square of their number (#1350).
+        var options = new HierarchicalMergerOptions { HeadingPatterns = [[@"^\s*\d+\.\s"]] };
+        var section = new DocumentSection
+        {
+            Text = new string('\n', 200_000) + "body",
+            DocumentId = new DocumentId("blank-lines"),
+            SectionIndex = 0,
+        };
+
+        var chunks = await new HierarchicalMergerChunkingStrategy(options)
+            .ChunkDocumentAsync(new[] { section }.ToAsyncEnumerable(), new ChunkingOptions(), TestContext.Current.CancellationToken)
+            .ToListAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal("body", Assert.Single(chunks).Text);
+    }
 }

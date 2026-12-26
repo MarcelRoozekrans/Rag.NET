@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Rag.NET.Chunking.Templates;
 using Rag.NET.Models;
 using Rag.NET.Models.Options;
@@ -127,5 +128,38 @@ public class BookChunkingStrategyTests
         Assert.DoesNotContain(chunks, c =>
             c.Metadata.TryGetValue("heading", out var h) &&
             h.StringValue.Equals("Index", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void PageNumberLine_HasNoTimeLimit()
+    {
+        // The limit is wall-clock time, so a machine that stalled for a second failed an ordinary
+        // book (#1350). Without backtracking a match needs no limit.
+        Assert.Equal(Regex.InfiniteMatchTimeout, BookChunkingStrategy.PageNumberLine.MatchTimeout);
+    }
+
+    [Fact]
+    public async Task ChunkDocumentAsync_HeadingPatternThatBacktracks_DoesNotTimeOut()
+    {
+        // With backtracking the first line costs exponential time in its length.
+        var sut = new BookChunkingStrategy(new BookChunkingOptions { HeadingPatterns = ["^(?:a|aa)+$"] });
+
+        var chunks = await ChunkAsync(sut, [Section(new string('a', 5_000) + "b\naaa\nbody")]);
+
+        Assert.Equal(2, chunks.Count);
+        Assert.Equal("aaa", chunks[1].Metadata["heading"].StringValue);
+    }
+
+    [Fact]
+    public async Task ChunkDocumentAsync_HeadingPatternWithALookahead_StillSplits()
+    {
+        // The engine without backtracking rejects a lookahead, so this pattern keeps the other one.
+        var sut = new BookChunkingStrategy(new BookChunkingOptions { HeadingPatterns = ["^(?=CHAPTER)"] });
+
+        var chunks = await ChunkAsync(sut, [Section("CHAPTER I\nfirst\nCHAPTER II\nsecond")]);
+
+        Assert.Equal(2, chunks.Count);
+        Assert.Equal("CHAPTER I", chunks[0].Metadata["heading"].StringValue);
+        Assert.Equal("CHAPTER II", chunks[1].Metadata["heading"].StringValue);
     }
 }

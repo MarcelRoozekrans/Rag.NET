@@ -24,6 +24,11 @@ public sealed class BookChunkingOptions
     /// parser's own heading structure — which is the right choice when the document is already
     /// structured and its chapter titles do not use the word "chapter" at all.
     /// </para>
+    /// <para>
+    /// A pattern is matched without backtracking and has no time limit. One that needs
+    /// backtracking, such as a lookaround or a backreference, may take a second per match;
+    /// after that the document fails with a <c>RegexMatchTimeoutException</c>.
+    /// </para>
     /// </remarks>
     public string[] HeadingPatterns { get; set; } =
     [
