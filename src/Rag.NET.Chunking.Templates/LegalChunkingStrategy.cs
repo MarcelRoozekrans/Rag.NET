@@ -31,11 +31,7 @@ public sealed class LegalChunkingStrategy : IDocumentChunkingStrategy, IChunking
             .Select(p => new[] { p })
             .ToArray();
 
-        _splitPatterns = [.. options.HeadingPatterns.Select(pattern =>
-            new System.Text.RegularExpressions.Regex(
-                pattern,
-                System.Text.RegularExpressions.RegexOptions.None,
-                TimeSpan.FromSeconds(1)))];
+        _splitPatterns = [.. options.HeadingPatterns.Select(pattern => HeadingPattern.Compile(pattern))];
 
         _inner = new HierarchicalMergerChunkingStrategy(new HierarchicalMergerOptions
         {
