@@ -23,10 +23,10 @@ namespace Rag.NET.DataProviders.Jira;
 /// </summary>
 public sealed partial class JiraDataProvider : FileContentProviderBase
 {
-    [GeneratedRegex(@"^[A-Za-z0-9\-_]+$", RegexOptions.NonBacktracking)]
+    [GeneratedRegex(@"^[A-Za-z0-9\-_]+$", RegexOptions.NonBacktracking, matchTimeoutMilliseconds: -1)]
     private static partial Regex ProjectKeyRegex();
 
-    [GeneratedRegex(@"^[A-Za-z0-9:\-\.TZ\+]+$", RegexOptions.NonBacktracking)]
+    [GeneratedRegex(@"^[A-Za-z0-9:\-\.TZ\+]+$", RegexOptions.NonBacktracking, matchTimeoutMilliseconds: -1)]
     private static partial Regex DeltaTokenRegex();
 
     private readonly IJiraApi _api;

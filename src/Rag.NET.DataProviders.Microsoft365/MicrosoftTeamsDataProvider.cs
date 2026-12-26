@@ -36,7 +36,7 @@ public sealed partial class MicrosoftTeamsDataProvider : FileContentProviderBase
     private readonly GraphServiceClient    _graph;
     private readonly MicrosoftTeamsOptions _options;
 
-    [GeneratedRegex("<[^>]+>", RegexOptions.NonBacktracking)]
+    [GeneratedRegex("<[^>]+>", RegexOptions.NonBacktracking, matchTimeoutMilliseconds: -1)]
     private static partial Regex HtmlTagRegex();
 
     public MicrosoftTeamsDataProvider(GraphServiceClient graph, MicrosoftTeamsOptions options)

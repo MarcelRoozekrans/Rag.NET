@@ -21,9 +21,9 @@ public sealed class HierarchicalMergerOptions
     /// <see langword="null"/> means rely on the parser's heading level metadata only.
     /// </summary>
     /// <remarks>
-    /// A pattern is matched without backtracking and has no time limit. One that needs
-    /// backtracking, such as a lookaround or a backreference, may take a second per match;
-    /// after that the document fails with a <c>RegexMatchTimeoutException</c>.
+    /// A pattern may take a second per match; after that the document fails with a
+    /// <c>RegexMatchTimeoutException</c>. The default patterns of the book and legal templates have
+    /// no time limit.
     /// </remarks>
     public string[][]? HeadingPatterns { get; init; }
 }

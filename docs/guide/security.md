@@ -268,13 +268,13 @@ registerable independently or together. This is the same shape as
 [PII detection](#pii-detection-and-redaction), and the same trade-off: regex is free and literal, the
 LLM variant costs a model call per item and catches paraphrase.
 
-The regex implementations share **one pattern**, case-insensitive with a 1000 ms match timeout. It
+The regex implementations share **one pattern**, case-insensitive and without a time limit. It
 targets role-switch phrases (`ignore previous instructions`, `you are now`, `act as`, `disregard`,
 `new instructions`, `system prompt`) and delimiter injection (`<|system|>`, `<|user|>`, `[INST]`,
 `### instruction`). Matches are replaced with `[REDACTED]` and logged with the matched pattern.
 
-**They fail open.** If sanitisation throws — a regex timeout on a pathological input, an LLM call
-failing — the original text is returned unchanged and the failure is logged. A sanitiser that threw
+**They fail open.** If sanitisation throws, for example because an LLM call
+fails, the original text is returned unchanged and the failure is logged. A sanitiser that threw
 would take the whole request down; one that returns unsanitised text does not, and says so in the
 log. A deliberate refusal of the LLM variants' model call, such as a spent cost budget
 (`CallRefusedException`), is not a failure and is not swallowed: it fails the request
@@ -577,7 +577,7 @@ services.AddRagNet(b => b
 
 #### Timeout protection
 
-Each regex is evaluated with a 1-second timeout. If a regex times out (pathological backtracking on a long chunk), the sanitiser logs a warning and returns the original text unchanged. Downstream processing is never blocked.
+The built-in patterns have no time limit. A pattern you add yourself is evaluated with a 1-second timeout. If it times out, through pathological backtracking on a long chunk or because the machine stalled, the sanitiser logs a warning and returns the original text unchanged, **without any redaction**, also of the built-in patterns. Downstream processing is never blocked. Keep a pattern of your own free of nested repetition such as `(a+)+`.
 
 ### LLM detection (`UseLlmPiiDetection`)
 

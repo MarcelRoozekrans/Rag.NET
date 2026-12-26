@@ -32,8 +32,8 @@ public sealed partial class RegexChunkSanitiser(
             activity?.SetRagNetTag("ragnet.security.matches.count", matchCount);
             return result;
         }
-        // Non-blocking by design: RegexMatchTimeoutException and other infrastructure failures
-        // return the original text unmodified. OperationCanceledException propagates as normal.
+        // Non-blocking by design: a failure returns the original text unmodified. The pattern has no time
+        // limit, so a timeout is not one of them (#1359). OperationCanceledException propagates as normal.
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             LogSanitiseFailed(_logger, ex);

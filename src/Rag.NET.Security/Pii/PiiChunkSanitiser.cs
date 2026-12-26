@@ -17,7 +17,7 @@ public sealed partial class PiiChunkSanitiser : IChunkSanitiser
         _logger = logger ?? NullLogger<PiiChunkSanitiser>.Instance;
         _compiled = options.Patterns
             .Select(p => (
-                new Regex(p.RegexPattern, RegexOptions.Compiled | RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1)),
+                PiiPatternRegex.Compile(p.RegexPattern),
                 p.Placeholder))
             .ToArray();
     }

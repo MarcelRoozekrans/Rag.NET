@@ -19,8 +19,9 @@ public sealed class HeadingPatternTests
     }
 
     [Theory]
+    [InlineData("^Chapter ")]
     [InlineData("^(?=CHAPTER)")]
     [InlineData(@"^(\w)\1")]
-    public void PatternThatNeedsBacktracking_KeepsALimit(string pattern) =>
+    public void ConfiguredPattern_KeepsALimit(string pattern) =>
         Assert.Equal(TimeSpan.FromSeconds(1), HeadingPattern.Compile(pattern).MatchTimeout);
 }

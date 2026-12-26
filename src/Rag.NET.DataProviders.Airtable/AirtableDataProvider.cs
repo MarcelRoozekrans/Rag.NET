@@ -69,7 +69,7 @@ public sealed partial class AirtableDataProvider : FileContentProviderBase
     /// </summary>
     [System.Text.RegularExpressions.GeneratedRegex(
         @"^[A-Za-z0-9:\-\.TZ\+ ]+$",
-        System.Text.RegularExpressions.RegexOptions.NonBacktracking)]
+        System.Text.RegularExpressions.RegexOptions.NonBacktracking, matchTimeoutMilliseconds: -1)]
     private static partial System.Text.RegularExpressions.Regex DeltaTokenRegex();
 
     /// <inheritdoc />
