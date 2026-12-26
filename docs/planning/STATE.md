@@ -1,5 +1,10 @@
-**Last updated:** 2026-12-26. **Next:** #1352, on
-`fix/1352-wiremock-port`. Finished work is in [STATE-archive.md](STATE-archive.md).
+**Last updated:** 2026-12-26. **Next:** a feature from the
+open work below, once #1352 is merged. Finished work is in [STATE-archive.md](STATE-archive.md).
+
+**#1352 fixed** on `fix/1352-wiremock-port`, tests only. In record mode `WireMockServerFixture`
+disposed its server and rebound the same port, which another process could take in between. The
+recording server now starts on a port of its own before the old one is disposed, so read `BaseUrl`
+after `LoadCassettes`. Replay mode never rebinds: WireMock.Net binds port 0 itself.
 
 **#1359, first part merged** as #1361, `5829baa3`, on 2026-12-26, a `fix`. `RegexOptions.NonBacktracking`
 does not always find the same matches: it can skip all but the last, dotnet/runtime#139906, filed from
@@ -67,7 +72,6 @@ with #1363, waits for the operator.
 
 **Open work:**
 - gergroen's #1344 and #1345 add public API and need the operator's request before a merge.
-- Bugs: #1352, the WireMock fixture that releases and rebinds its port in record mode.
 - Features: #1104, #1105, #1107, #1108 and #1235. #1107 and #1108 can reuse #1106's call budgets and
   #1103's `ModelFailureHandling`.
 - Blocked: #1207, remove the simulator's store-certificate override once dotnet/aspnetcore#70027
