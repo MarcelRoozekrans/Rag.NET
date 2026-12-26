@@ -1,7 +1,7 @@
-**Last updated:** 2026-12-26. **Next:** a feature from the
-open work below, once #1352 is merged. Finished work is in [STATE-archive.md](STATE-archive.md).
+**Last updated:** 2026-12-26. **Next:** design #1104, embedding
+model versioning and re-embedding, on `feat/1104-embedding-model-versioning`. Finished work is in [STATE-archive.md](STATE-archive.md).
 
-**#1352 fixed** on `fix/1352-wiremock-port`, tests only. In record mode `WireMockServerFixture`
+**#1352 merged** as #1365, `b20aa79d`, on 2026-12-26, tests only; #1352 is closed. In record mode `WireMockServerFixture`
 disposed its server and rebound the same port, which another process could take in between. The
 recording server now starts on a port of its own before the old one is disposed, so read `BaseUrl`
 after `LoadCassettes`. Replay mode never rebinds: WireMock.Net binds port 0 itself.
