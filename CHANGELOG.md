@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.12.0](https://github.com/MarcelRoozekrans/Rag.NET/compare/v3.11.2...v3.12.0) (2026-12-26)
+
+
+### Features
+
+* publish the telemetry source and meter names ([#1346](https://github.com/MarcelRoozekrans/Rag.NET/issues/1346)) ([3455a9c](https://github.com/MarcelRoozekrans/Rag.NET/commit/3455a9cb5aa98eac9aedc16323fd4f61c667d4e0))
+
 ## [3.11.2](https://github.com/MarcelRoozekrans/Rag.NET/compare/v3.11.1...v3.11.2) (2026-12-25)
 
 
