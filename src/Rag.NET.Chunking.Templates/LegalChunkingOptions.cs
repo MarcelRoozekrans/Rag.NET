@@ -31,6 +31,11 @@ public sealed class LegalChunkingOptions
     /// the pattern's own assumption, written into the input meant to test it.
     /// <c>RealContractExerciseTests</c> runs a real licence instead.
     /// </para>
+    /// <para>
+    /// A pattern is matched without backtracking and has no time limit. One that needs
+    /// backtracking, such as a lookaround or a backreference, may take a second per match;
+    /// after that the document fails with a <c>RegexMatchTimeoutException</c>.
+    /// </para>
     /// </remarks>
     public string[] HeadingPatterns { get; set; } =
     [

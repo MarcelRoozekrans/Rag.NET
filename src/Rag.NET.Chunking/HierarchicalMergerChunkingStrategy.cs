@@ -32,7 +32,7 @@ public sealed class HierarchicalMergerChunkingStrategy(HierarchicalMergerOptions
     private readonly Regex[][]? _compiledPatterns = options.HeadingPatterns is null ? null :
         options.HeadingPatterns
             .Select(level => level
-                .Select(p => new Regex(p, RegexOptions.Compiled | RegexOptions.Multiline, TimeSpan.FromSeconds(1)))
+                .Select(p => HeadingPattern.Compile(p, RegexOptions.Compiled | RegexOptions.Multiline))
                 .ToArray())
             .ToArray();
 

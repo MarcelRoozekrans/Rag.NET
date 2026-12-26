@@ -19,8 +19,8 @@ namespace Rag.NET.Chunking.Templates;
 /// </remarks>
 public sealed class BookChunkingStrategy : IDocumentChunkingStrategy, IChunkingStrategy
 {
-    private static readonly Regex PageNumberLine =
-        new(@"\s+\d+\s*$", RegexOptions.Compiled, TimeSpan.FromSeconds(1));
+    internal static readonly Regex PageNumberLine =
+        new(@"\s+\d+\s*$", RegexOptions.NonBacktracking, Regex.InfiniteMatchTimeout);
 
     private static readonly string[] TocHeadings =
         ["table of contents", "contents"];
@@ -47,11 +47,7 @@ public sealed class BookChunkingStrategy : IDocumentChunkingStrategy, IChunkingS
         // where the chapters are. HierarchicalMergerOptions.HeadingPatterns is string[][], one
         // string[] per level, so each per-level pattern is wrapped — the same shape
         // LegalChunkingStrategy uses.
-        _splitPatterns = [.. options.HeadingPatterns.Select(pattern =>
-            new System.Text.RegularExpressions.Regex(
-                pattern,
-                System.Text.RegularExpressions.RegexOptions.None,
-                TimeSpan.FromSeconds(1)))];
+        _splitPatterns = [.. options.HeadingPatterns.Select(pattern => HeadingPattern.Compile(pattern))];
 
         _inner = new HierarchicalMergerChunkingStrategy(new HierarchicalMergerOptions
         {
