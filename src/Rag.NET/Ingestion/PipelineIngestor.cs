@@ -100,34 +100,12 @@ public sealed class PipelineIngestor : IIngestor
             activity?.SetRagNetTag("ragnet.chunk.count", result.ChunksStored);
             return Result<IngestionResult, RagError>.Success(result);
         }
-        catch (NoParserFoundException ex)
-        {
-            activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
-            RagTelemetry.IngestErrors.Add(1);
-            return Result<IngestionResult, RagError>.Failure(new RagError.NoParserFound(ex.ContentType));
-        }
         catch (OperationCanceledException) { throw; }
-        catch (ModelCallException ex)
-        {
-            // Before this case existed the catch-all below reported a failed completion as
-            // StorageFailed, whose own remarks scope it to IVectorStore/persistence — so an
-            // operator was sent to inspect a store that had not been asked to do anything (#504).
-            activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
-            RagTelemetry.IngestErrors.Add(1);
-            return Result<IngestionResult, RagError>.Failure(new RagError.ModelCallFailed(ex));
-        }
-        catch (CallRefusedException ex)
-        {
-            // A refusal is not a storage failure either: no store, and no model, was called (#937).
-            activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
-            RagTelemetry.IngestErrors.Add(1);
-            return Result<IngestionResult, RagError>.Failure(new RagError.CallRefused(ex));
-        }
         catch (Exception ex)
         {
             activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
             RagTelemetry.IngestErrors.Add(1);
-            return Result<IngestionResult, RagError>.Failure(new RagError.StorageFailed(ex));
+            return Result<IngestionResult, RagError>.Failure(ToRagError(ex));
         }
         finally
         {
@@ -136,6 +114,18 @@ public sealed class PipelineIngestor : IIngestor
             RagTelemetry.IngestDuration.Record(sw.Elapsed.TotalMilliseconds);
         }
     }
+
+    // StorageFailed is only for what no other case describes. Reporting a failed completion as one
+    // sent an operator to inspect a store that had not been asked to do anything (#504), and neither a
+    // refusal (#937) nor a sanitiser's failure (#1359) reaches the store either.
+    private static RagError ToRagError(Exception ex) => ex switch
+    {
+        NoParserFoundException e => new RagError.NoParserFound(e.ContentType),
+        ModelCallException e => new RagError.ModelCallFailed(e),
+        CallRefusedException e => new RagError.CallRefused(e),
+        SanitisationFailedException e => new RagError.SanitisationFailed(e),
+        _ => new RagError.StorageFailed(ex),
+    };
 
     /// <inheritdoc/>
     /// <remarks>

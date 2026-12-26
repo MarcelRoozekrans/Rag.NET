@@ -343,6 +343,8 @@ public static class EndpointRouteBuilderExtensions
         RagError.ModelCallFailed m  => Results.Problem($"Model call failed: {m.Inner.Message}", statusCode: 502),
         // Refused on purpose, usually a spent cost budget: a quota, not a fault (#937).
         RagError.CallRefused r      => Results.Problem($"Call refused: {r.Inner.Message}", statusCode: 429),
+        // The server's own pattern failed on this document, so a 500, with the reason (#1359).
+        RagError.SanitisationFailed s => Results.Problem($"Sanitisation failed: {s.Inner.Message}"),
         // Unreachable for every case defined on RagError today. RagError is not a sealed
         // hierarchy — it has no private protected constructor, so an external assembly can
         // derive from it — and C# has no exhaustiveness checking for reference types, so

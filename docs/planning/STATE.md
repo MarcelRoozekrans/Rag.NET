@@ -1,14 +1,18 @@
-**Last updated:** 2026-12-26. **Next:** #1359, on `fix/1359-regex-time-limits`, then its
-option in a second PR. Finished work is in [STATE-archive.md](STATE-archive.md).
+**Last updated:** 2026-12-26. **Next:** the second part of
+#1359, on `feat/1359-fail-on-timeout`. Finished work is in [STATE-archive.md](STATE-archive.md).
 
-**#1359, in progress**, a `fix` and then a `feat`. `RegexOptions.NonBacktracking` does not always find
-the same matches: it can skip all but the last (dotnet/runtime#139906, filed from here) or find none
-(dotnet/runtime#138416), on .NET 10 and 11. So the operator revised the decision on 2026-12-26: only
-built-in patterns run without a time limit, each checked; a configured PII, sitemap or heading pattern
-keeps the backtracking engine and a second per match. That reverts #1358 for configured headings, which
-3.13.1 can miss. Next PR: `PiiDetectionOptions.FailOnTimeout`, off by default in 3.x and on in 4.0.0,
-throws `SanitisationFailedException`, reported as `RagError.SanitisationFailed`. The three injection
-guards get no option, because their pattern can no longer time out.
+**#1359, first part merged** as #1361, `5829baa3`, on 2026-12-26, a `fix`. `RegexOptions.NonBacktracking`
+does not always find the same matches: it can skip all but the last, dotnet/runtime#139906, filed from
+here, or find none, dotnet/runtime#138416, on .NET 10 and 11. So the operator revised the decision:
+only built-in patterns run without a time limit, each checked; a configured PII, sitemap or heading
+pattern keeps the backtracking engine and a second per match. That reverts #1358 for configured
+headings, which 3.13.1 can miss. A generated regex on that engine takes the host's culture and default
+timeout unless it says otherwise; `NonBacktrackingTimeoutTests` guards the timeout.
+
+**#1359, second part**, a `feat` on `feat/1359-fail-on-timeout`: `PiiDetectionOptions.FailOnTimeout`,
+off in 3.x and on in 4.0.0, #1157, throws `SanitisationFailedException`, reported as
+`RagError.SanitisationFailed`. The injection guards get no option, because their pattern cannot time
+out. Two `UsePiiDetection` calls now each keep their own options.
 
 **#1072 merged** as #1355, `322d4891`, on 2026-12-26, a `feat`; #1072 is closed. It adds `chat` and
 `embeddings` spans from the OpenTelemetry clients of Microsoft.Extensions.AI, which core now depends

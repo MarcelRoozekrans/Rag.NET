@@ -1739,6 +1739,23 @@ public sealed class IngestFromProviderTests : IDisposable
         Assert.Same(refusal, Assert.IsType<RagError.CallRefused>(Assert.Single(result.Errors)).Inner);
     }
 
+    /// <summary>The same for a sanitiser's failure (#1359).</summary>
+    [Fact]
+    public async Task APipelineThatThrowsASanitisationFailure_IsReportedAsSanitisationFailed()
+    {
+        var failure = new SanitisationFailedException("PII pattern '[BSN]' timed out");
+        var pipeline = Substitute.For<IRagPipeline>();
+        pipeline.IngestAsync(
+                Arg.Any<Stream>(), Arg.Any<DocumentMetadata>(), Arg.Any<IngestionOptions?>(),
+                Arg.Any<IProgress<IngestionProgress>?>(), Arg.Any<CancellationToken>())
+            .Returns<Task<Result<IngestionResult, RagError>>>(_ => throw failure);
+
+        var result = await pipeline.IngestFromProviderAsync(MakeProvider(("id-1", "a.txt", "hello", null)),
+            new ProviderId("prov"), cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Same(failure, Assert.IsType<RagError.SanitisationFailed>(Assert.Single(result.Errors)).Inner);
+    }
+
     [Fact]
     public async Task AHashStoreThatThrows_IsStillReportedAsStorageFailed()
     {

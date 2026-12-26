@@ -248,4 +248,50 @@ public class RagBuilderExtensionsTests
 
         await auditLog.Received(1).LogAnswerAsync(Arg.Any<AuditAnswerEvent>(), Arg.Any<CancellationToken>());
     }
+
+    [Fact]
+    public void UsePiiDetection_Twice_EachSanitiserKeepsItsOwnOptions()
+    {
+        // Both used to take the last registered options, so a second call silently dropped the
+        // patterns and the FailOnTimeout of the first (#1359).
+        var sp = ServicesWithoutLogging()
+            .AddRagNet(rag => rag
+                .UsePiiDetection(o =>
+                {
+                    o.Patterns = [new PiiPattern { Placeholder = "[SLOW]", RegexPattern = "(?:a|aa)+$" }];
+                    o.FailOnTimeout = true;
+                })
+                .UsePiiDetection(o => o.Patterns = [PiiPatterns.Ssn]))
+            .BuildServiceProvider();
+        var sanitisers = sp.GetServices<IChunkSanitiser>().ToList();
+        var metadata = new Dictionary<string, MetadataValue>(StringComparer.Ordinal);
+
+        Assert.Equal(2, sanitisers.Count);
+        Assert.Equal("[SLOW]", sanitisers[0].Sanitise("aaa", metadata));
+        Assert.Throws<SanitisationFailedException>(() => sanitisers[0].Sanitise(new string('a', 60) + "!", metadata));
+        Assert.Equal("[SSN]", sanitisers[1].Sanitise("123-45-6789", metadata));
+    }
+
+    [Fact]
+    public async Task UsePiiDetection_FailOnTimeout_FailsTheDocumentAndStoresNoChunk()
+    {
+        var services = ServicesWithoutLogging();
+        var sp = services.AddRagNet(rag => rag.UsePiiDetection(o =>
+        {
+            o.Patterns = [new PiiPattern { Placeholder = "[SLOW]", RegexPattern = "(?:a|aa)+$" }];
+            o.FailOnTimeout = true;
+        })).BuildServiceProvider();
+        using var document = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(new string('a', 60) + "!"));
+
+        var result = await sp.GetRequiredService<IRagPipeline>().IngestAsync(
+            document,
+            new DocumentMetadata { DocumentId = new DocumentId("doc"), FileName = "a.txt", ContentType = "text/plain" },
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.False(result.IsSuccess);
+        var error = Assert.IsType<RagError.SanitisationFailed>(result.Error);
+        Assert.Contains("a.txt", error.Inner.Message, StringComparison.Ordinal);
+        await sp.GetRequiredService<IVectorStore>().DidNotReceiveWithAnyArgs()
+            .StoreAsync(default!, TestContext.Current.CancellationToken);
+    }
 }

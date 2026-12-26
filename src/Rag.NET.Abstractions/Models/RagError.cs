@@ -133,4 +133,17 @@ public abstract record RagError
     /// </summary>
     /// <param name="Inner">The refusal that was caught, such as a <see cref="BudgetExceededException"/>.</param>
     public sealed record CallRefused(CallRefusedException Inner) : RagError;
+
+    /// <summary>
+    /// A sanitiser could not sanitise a text, and is configured to fail the document rather than let
+    /// the text through. The text it failed on was not stored.
+    /// <para>
+    /// The cause is usually a custom PII pattern that timed out with
+    /// <c>PiiDetectionOptions.FailOnTimeout</c> on. A stalled machine can cause that, and then a retry
+    /// succeeds; when it returns for the same document, the pattern backtracks too much on that text
+    /// (#1359).
+    /// </para>
+    /// </summary>
+    /// <param name="Inner">The sanitiser's exception, which names the pattern and the file.</param>
+    public sealed record SanitisationFailed(SanitisationFailedException Inner) : RagError;
 }

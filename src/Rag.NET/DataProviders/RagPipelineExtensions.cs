@@ -609,11 +609,15 @@ public static class RagPipelineExtensions
         return deleted;
     }
 
-    // A refusal a pipeline throws instead of returning is still a refusal (#937); anything else
-    // that reaches ProcessEntryAsync's catch-all is a storage failure.
-    private static RagError CatchAllError(Exception ex) => ex is CallRefusedException refusal
-        ? new RagError.CallRefused(refusal)
-        : new RagError.StorageFailed(ex);
+    // A refusal a pipeline throws instead of returning is still a refusal (#937), and a
+    // sanitiser's failure keeps its own case too (#1359); anything else that reaches ProcessEntryAsync's catch-all is a
+    // storage failure.
+    private static RagError CatchAllError(Exception ex) => ex switch
+    {
+        CallRefusedException refusal => new RagError.CallRefused(refusal),
+        SanitisationFailedException failure => new RagError.SanitisationFailed(failure),
+        _ => new RagError.StorageFailed(ex),
+    };
 
     private static string ComputeHash(byte[] buffer, int length)
     {
