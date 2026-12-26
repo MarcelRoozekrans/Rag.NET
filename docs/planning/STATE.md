@@ -45,9 +45,9 @@ closes #1038 and #1069.
 **3.11.2 released** on 2026-12-25: release PR #1347, `9c0e0abc`.
 
 **3.12.0 released** on 2026-12-26: release PR #1354, `dda12568`, with #1346.
+**3.13.0 released** on 2026-12-26: release PR #1356, `ec7991b8`, with #1355.
 
 **Open work:**
-- Release PR #1356, 3.13.0, waits for the operator.
 - gergroen's #1344 and #1345 add public API and need the operator's request before a merge.
 - Bugs: #1350 and #1352, described above.
 - Features: #1104, #1105, #1107, #1108 and #1235. #1107 and #1108 can reuse #1106's call budgets and

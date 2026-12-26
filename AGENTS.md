@@ -117,8 +117,8 @@ checks below hold. In every other case, also when a nearby change on main alters
 new review.
 
 ```bash
-# prints nothing: git made the merge by itself, with no conflict resolved by hand
-git show --remerge-diff --format= <new-head>
+# prints nothing: since the approval only merges, none with a conflict resolved by hand
+git log --first-parent --remerge-diff --format= <approved-head>..<new-head>
 # the same id for the approved head and the new head; --stable would ignore whitespace
 git diff "$(git merge-base origin/main <head>)" <head> | git patch-id --verbatim
 ```
