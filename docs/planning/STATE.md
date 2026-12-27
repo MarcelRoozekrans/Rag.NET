@@ -1,8 +1,23 @@
-**Last updated:** 2026-12-27. **Next:** #1104, embedding model stamps, in four pull requests by [the approved
-design](../plans/2026-12-27-embedding-model-stamp-design.md). The first, on `fix/raptor-reindex-summaries`,
-keeps RAPTOR's per-document summaries in `ReindexStaleAsync`. Next comes #1368: an ingest
-without `Overwrite` leaves the previous version's surplus chunks. Then the second step stamps every
-chunk and adds `StampStoredChunksAsync`. Finished work is in [STATE-archive.md](STATE-archive.md).
+**Last updated:** 2026-12-27. **Next:** #1368, on `fix/1368-ingest-surplus-chunks`: an ingest without `Overwrite`
+leaves the previous version's surplus chunks searchable. Then step 2 of #1104. Finished work is in
+[STATE-archive.md](STATE-archive.md).
+
+**#1366 merged**, `733d87a3`, on 2026-12-27, a `fix`: step 1 of #1104, by [the approved design](../plans/2026-12-27-embedding-model-stamp-design.md)
+and its amendments. `ReindexStaleAsync` keeps RAPTOR's per-document summaries, and replaces every
+document in place through `DocumentReplacement`: write first, remove leftovers after.
+`IReindexWrite.DocumentChunks`, `ReplacesDocumentsOwnChunks` and `IReindexParticipant.DocumentStore`
+are the seam. `IWriteTargetLookup` reads chunks from the store the write reaches, a federation's
+primary. A copy of the summaries in memory for a retry was tried and dropped: it went stale.
+
+**#1368 is a decision before code.** The operator chose on 2026-12-27 to fix it at the source, in its
+own pull request: write the new version first, then remove everything else under the id. The issue
+lists what to settle: graph chunks at negative indices in a shared store, stores without range deletes,
+and what `Overwrite` still means.
+
+**Steps left in #1104:** 2, the `embedding_model` stamp on every write and `StampStoredChunksAsync`; 3, the
+corpus RAPTOR tree and the leaf store; 4, `SearchActiveModelOnly`, the startup check and progress.
+Amendments 2 to 6 of the design correct steps 2 and 4. #1367 waits for a decision: a half-written
+document counts as fresh after a switch back to the old model.
 
 **#1352 merged** as #1365, `b20aa79d`, on 2026-12-26, tests only; #1352 is closed. In record mode `WireMockServerFixture`
 disposed its server and rebound the same port, which another process could take in between. The
