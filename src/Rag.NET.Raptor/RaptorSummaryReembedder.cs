@@ -25,7 +25,7 @@ namespace Rag.NET.Raptor;
 /// <b>Summaries exist only in the vector store,</b> and the re-index deletes them before they are
 /// written again. Those read are therefore kept until written: when a write fails or the run is
 /// cancelled in between, the next run in this process writes them, provided the document's leaves are
-/// unchanged. After a restart they are gone, and re-ingesting the document builds them again.
+/// unchanged and no later ingest stored another tree. After a restart they are gone, and re-ingesting the document builds them again.
 /// </para>
 /// <para>
 /// The corpus tree of <see cref="RaptorTreeScope.Corpus"/> belongs to no document and is not
@@ -92,7 +92,8 @@ internal sealed partial class RaptorSummaryReembedder : IReindexParticipant
         var summaries = await ReadAsync(lookup, documentId, first, cancellationToken).ConfigureAwait(false);
         if (_unwritten.TryGetValue(documentId, out var kept)
             && kept.Summaries.Count > summaries.Count
-            && kept.Follows(leaves))
+            && kept.Follows(leaves)
+            && kept.Covers(summaries))
         {
             summaries = kept.Summaries;
         }
@@ -178,6 +179,21 @@ internal sealed partial class RaptorSummaryReembedder : IReindexParticipant
         /// <summary>Whether the document still has the leaves these summaries describe.</summary>
         public bool Follows(IReadOnlyList<TextChunk> leaves) =>
             LeafTexts.SequenceEqual(leaves.Select(l => l.Text), StringComparer.Ordinal);
+
+        /// <summary>
+        /// Whether what the store holds is a part of these summaries, as after a partial write. A
+        /// summary that is not among them comes from a later ingest, whose tree replaces this one.
+        /// </summary>
+        public bool Covers(IReadOnlyList<TextChunk> stored)
+        {
+            var kept = Summaries.ToDictionary(s => s.ChunkIndex);
+            return stored.All(s => kept.TryGetValue(s.ChunkIndex, out var same)
+                && string.Equals(s.Text, same.Text, StringComparison.Ordinal)
+                && string.Equals(ChildIds(s), ChildIds(same), StringComparison.Ordinal));
+        }
+
+        private static string? ChildIds(TextChunk summary) =>
+            summary.Metadata.TryGetValue("raptor_child_ids", out var ids) ? ids.ToString() : null;
     }
 
     private sealed class Write(

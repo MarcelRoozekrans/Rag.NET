@@ -155,5 +155,30 @@ re-embed.
    Core deletes a document before participants write, and the summaries exist nowhere else. A failed
    write or a cancelled run in that window would lose them, and the next run would stamp the document
    current without them. The participant keeps the summaries it read until they are written, and the
-   next run in the same process uses them when the document's leaves are unchanged. After a restart
+   next run in the same process uses them when the document's leaves are unchanged and no later
+   ingest stored another tree. After a restart
    they are gone; the RAPTOR guide says so.
+
+The amendments below come from the review of step 1, 2026-12-27. They correct steps 2 and 4.
+
+2. **Decision 8, `unstampedModelId` never guesses between models.** RAPTOR summaries lack
+   `document_id`, so one value for every leftover chunk is wrong when the documents have different
+   recorded models. The call writes `unstampedModelId` only when every recorded document stamp names
+   that same model, or there are none. Otherwise it leaves the leftover chunks alone and returns
+   their number.
+3. **Decision 8, the way out for chunks the call cannot stamp.** `IncludeUnstamped` skips a document
+   whose own stamp is current, although its chunks may lack the new one. From step 2 on, a run with
+   `IncludeUnstamped` also reads the document's first chunk and its first summary by key, and
+   re-indexes the document when either has no `embedding_model`. That covers the stores that cannot
+   set metadata, and the leftover summaries of amendment 2. It costs one lookup per document, only
+   with the option on.
+4. **Decision 2, exact matching on Weaviate.** Auto-schema gives a `meta_*` property `word`
+   tokenization, so two identities that share tokens would match each other. The store creates
+   `meta_embedding_model` with `field` tokenization, on new and existing classes, before the first
+   stamp is written.
+5. **Decision 2, existing Redis indexes.** An index cannot gain a filterable key. Turning the filter
+   on needs `embedding_model` in `filterableMetadataKeys`, a recreated index and a re-ingest. The
+   guide says so next to the option.
+6. **Tests added for these.** Weaviate with two identities that share tokens; an existing Redis index
+   without the key; a document with a current stamp and unstamped chunks under `IncludeUnstamped`;
+   leftover summaries of documents with different models.

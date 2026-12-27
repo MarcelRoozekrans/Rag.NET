@@ -69,8 +69,8 @@ closes #1038 and #1069.
 **3.12.0 released** on 2026-12-26: release PR #1354, `dda12568`, with #1346.
 **3.13.0 released** on 2026-12-26: release PR #1356, `ec7991b8`, with #1355.
 **3.13.1 released** on 2026-12-26: release PR #1360, `13321fd3`, with #1358.
-**3.13.2 released** on 2026-12-26: release PR #1362, `73274aee`, with #1361. Release PR #1364, 3.14.0
-with #1363, waits for the operator.
+**3.13.2 released** on 2026-12-26: release PR #1362, `73274aee`, with #1361.
+**3.14.0 released** on 2026-12-27: release PR #1364, `2cc0606d`, with #1363.
 
 **Open work:**
 - gergroen's #1344 and #1345 add public API and need the operator's request before a merge.

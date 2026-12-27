@@ -158,6 +158,53 @@ public sealed class RaptorReindexTests : IDisposable
     }
 
     [Fact]
+    public async Task Reindex_AfterAFailedWriteAndASmallerTreeOverTheSameLeaves_KeepsTheNewTree()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        _tracked = [Chunk(0, summary: false)];
+        await StoreSummariesAsync("old", count: 3, ct);
+        var participant = Participant(new RaptorOptions());
+
+        // Prepared and never written, as when the store fails after the delete.
+        Assert.NotNull(await participant.PrepareDocumentAsync(DocumentId, Embedding(), ct));
+        await _store.DeleteByDocumentIdAsync(DocumentId, ct);
+        await StoreSummariesAsync("new", count: 2, ct);
+
+        var write = await participant.PrepareDocumentAsync(DocumentId, Embedding(), ct);
+        Assert.NotNull(write);
+        await write.WriteAsync(ct);
+
+        Assert.Equal(["new 1", "new 2"], (await SummariesAsync(ct)).Select(c => c.Text), StringComparer.Ordinal);
+    }
+
+    [Fact]
+    public async Task Reindex_AfterAPartialWrite_RestoresEverySummary()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        _tracked = [Chunk(0, summary: false)];
+        await StoreSummariesAsync("old", count: 3, ct);
+        var participant = Participant(new RaptorOptions());
+        Assert.NotNull(await participant.PrepareDocumentAsync(DocumentId, Embedding(), ct));
+        await _store.DeleteByDocumentIdAsync(DocumentId, ct);
+        await StoreSummariesAsync("old", count: 1, ct);
+
+        var write = await participant.PrepareDocumentAsync(DocumentId, Embedding(), ct);
+        Assert.NotNull(write);
+        await write.WriteAsync(ct);
+
+        Assert.Equal(["old 1", "old 2", "old 3"], (await SummariesAsync(ct)).Select(c => c.Text), StringComparer.Ordinal);
+    }
+
+    private Task StoreSummariesAsync(string text, int count, CancellationToken ct) =>
+        _store.StoreAsync(
+            [.. Enumerable.Range(1, count).Select(i => new EmbeddedChunk
+            {
+                Chunk = Chunk(i, summary: true) with { Text = $"{text} {i}" },
+                Embedding = new float[8],
+            })],
+            ct);
+
+    [Fact]
     public async Task Reindex_RegeneratesTheSummariesSparseVectors()
     {
         var ct = TestContext.Current.CancellationToken;
