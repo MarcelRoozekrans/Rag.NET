@@ -310,8 +310,11 @@ public static class RagPipelineReindexExtensions
             var writes = new List<IReindexWrite>(participants.Count);
             foreach (var participant in participants)
             {
-                if (await participant.PrepareDocumentAsync(documentId, embedding, ct).ConfigureAwait(false) is { } write)
-                    writes.Add(write);
+                if (await participant.PrepareDocumentAsync(documentId, embedding, ct).ConfigureAwait(false) is not { } write)
+                    continue;
+
+                ThrowIfForeign(participant, write, documentId);
+                writes.Add(write);
             }
 
             var dimension = await ReindexChunksAsync(
@@ -423,6 +426,25 @@ public static class RagPipelineReindexExtensions
             services.GetService<ISparseEmbeddingGenerator>(),
             services.GetService<ILoggerFactory>()?.CreateLogger(typeof(RagPipelineReindexExtensions)),
             cancellationToken);
+    }
+
+    /// <summary>
+    /// Refuses a participant's chunk that is filed under another document: the run would store it
+    /// without that document's lock and without changing its stamp.
+    /// </summary>
+    private static void ThrowIfForeign(IReindexParticipant participant, IReindexWrite write, string documentId)
+    {
+        foreach (var chunk in write.DocumentChunks)
+        {
+            var owner = chunk.Chunk.DocumentId.Value;
+            if (!string.Equals(owner, documentId, StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException(
+                    $"{participant.GetType().Name} returned a chunk of document '{owner}' while document "
+                    + $"'{documentId}' was re-indexed. {nameof(IReindexWrite.DocumentChunks)} may hold chunks of the "
+                    + "document being re-indexed only.");
+            }
+        }
     }
 
     /// <summary>Reads one document's stored chunks; a document with none cannot be re-embedded.</summary>

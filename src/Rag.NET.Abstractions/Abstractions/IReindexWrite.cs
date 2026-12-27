@@ -13,7 +13,8 @@ public interface IReindexWrite
     /// <para>
     /// The run stores them together with the document's chunks and regenerates their sparse vectors
     /// with them, so <see cref="WriteAsync"/> does not store them again. Empty by default: a
-    /// participant that keeps its chunks elsewhere has none.
+    /// participant that keeps its chunks elsewhere has none. A chunk of another document fails the
+    /// document before anything is written.
     /// </para>
     /// <para>
     /// <b>When the run writes in place.</b> It writes first and removes leftovers after, so a failed

@@ -502,7 +502,9 @@ then stores the leaves alone and reports the document as re-indexed.
 
 **Summaries are re-embedded with the pipeline's embedder,** also when `RaptorOptions.SummaryEmbedder`
 is set, because queries are embedded with that model and the document's stamp names it. If summary
-text may not go to that provider, do not run `ReindexStaleAsync`; re-ingest the documents.
+text may not go to that provider, do not run `ReindexStaleAsync`. Set
+`SummaryEmbedder` to a permitted provider of the same model and re-ingest the documents: without it,
+ingestion embeds summaries with the pipeline's embedder too.
 
 The corpus tree and the leaf store are not covered. After a model switch under `Corpus` scope,
 re-ingest the documents, which replaces their leaves, and then call
