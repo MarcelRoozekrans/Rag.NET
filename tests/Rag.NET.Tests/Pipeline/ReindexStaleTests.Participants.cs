@@ -357,4 +357,194 @@ public partial class ReindexStaleTests
 
         public void Dispose() => _inner.Dispose();
     }
+
+    /// <summary>A store that replaces by key and can delete a range, over an in-memory one.</summary>
+    private sealed class RangeStore : IVectorStore, IDisposable
+    {
+        public Rag.NET.Storage.InMemoryVectorStore Inner { get; } = new();
+        public List<string> Operations { get; } = [];
+        public bool FailWrites { get; set; }
+
+        /// <summary>How many chunks a failing write stores before it throws.</summary>
+        public int StoredBeforeFailure { get; set; }
+        public bool SupportsDeleteChunkIndexRange => true;
+
+        public async Task StoreAsync(IReadOnlyList<EmbeddedChunk> chunks, CancellationToken cancellationToken = default)
+        {
+            if (FailWrites)
+            {
+                await Inner.StoreAsync([.. chunks.Take(StoredBeforeFailure)], cancellationToken);
+                throw new InvalidOperationException("the store is down");
+            }
+
+            Operations.Add($"store:{chunks.Count}");
+            await Inner.StoreAsync(chunks, cancellationToken);
+        }
+
+        public Task<IReadOnlyList<SearchResult>> SearchAsync(
+            ReadOnlyMemory<float> queryEmbedding, SearchOptions options, CancellationToken cancellationToken = default) =>
+            Inner.SearchAsync(queryEmbedding, options, cancellationToken);
+
+        public Task DeleteByDocumentIdAsync(string documentId, CancellationToken cancellationToken = default)
+        {
+            Operations.Add("delete-all");
+            return Inner.DeleteByDocumentIdAsync(documentId, cancellationToken);
+        }
+
+        public Task DeleteByDocumentIdAsync(
+            string documentId, int fromChunkIndex, int toChunkIndex, CancellationToken cancellationToken = default)
+        {
+            Operations.Add("trim");
+            return Inner.DeleteByDocumentIdAsync(documentId, fromChunkIndex, toChunkIndex, cancellationToken);
+        }
+
+        public async Task<List<int>> IndicesAsync()
+        {
+            var keys = Enumerable.Range(-5, 20).Select(i => new ChunkKey("doc-1", i)).ToList();
+            return [.. (await Inner.GetChunksAsync(keys, TestContext.Current.CancellationToken)).Select(c => c.ChunkIndex).Order()];
+        }
+
+        public void Dispose() => Inner.Dispose();
+    }
+
+    /// <summary>Keeps one chunk of its own in the document store, at index 2.</summary>
+    private sealed class DocumentStoreParticipant(RangeStore store, string chunkDocumentId = "doc-1") : IReindexParticipant
+    {
+        public IVectorStore? DocumentStore => store;
+
+        public int Prepared { get; private set; }
+
+        public Task<IReindexWrite?> PrepareDocumentAsync(
+            string documentId, ReindexEmbedding embedding, CancellationToken cancellationToken = default)
+        {
+            Prepared++;
+            return Task.FromResult<IReindexWrite?>(new Write(store, chunkDocumentId));
+        }
+
+        public Task<IReadOnlyList<ReindexOutcome>> ReindexCorpusAsync(
+            ReindexEmbedding embedding, ReindexCorpusMode mode, CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<ReindexOutcome>>([]);
+
+        private sealed class Write(RangeStore store, string chunkDocumentId) : IReindexWrite
+        {
+            public IReadOnlyList<EmbeddedChunk> DocumentChunks => [StoredChunk(2, chunkDocumentId)];
+
+            public Task WriteAsync(CancellationToken cancellationToken = default)
+            {
+                store.Operations.Add("write");
+                return Task.CompletedTask;
+            }
+        }
+    }
+
+    private static EmbeddedChunk StoredChunk(int index, string documentId) => new()
+    {
+        Chunk = new TextChunk { Text = $"text {index}", DocumentId = new DocumentId(documentId), ChunkIndex = index },
+        Embedding = new float[3],
+    };
+
+    [Fact]
+    public async Task ReindexStale_OnAStoreThatCanDeleteARange_WritesInPlace_WithAParticipantsDocumentChunks()
+    {
+        using var store = new RangeStore();
+        await store.Inner.StoreAsync([.. Enumerable.Range(0, 5).Select(i => StoredChunk(i, "doc-1"))], TestContext.Current.CancellationToken);
+        var versionStore = new FakeVersionStore();
+        versionStore.Rows["doc-1"] = ("old/model", 3);
+
+        var result = await Pipeline().ReindexStaleAsync(
+            versionStore, CurrentEmbedder(), store, null, [new DocumentStoreParticipant(store)],
+            MakeDataManager(("doc-1", ["a", "b"])), null, null, null, null, CancellationToken.None);
+
+        Assert.Equal(["doc-1"], result.Reindexed);
+        Assert.Equal(["store:3", "trim", "trim", "write"], store.Operations);
+        Assert.Equal([0, 1, 2], await store.IndicesAsync());
+    }
+
+    [Fact]
+    public async Task ReindexStale_OnAStoreThatCanDeleteARange_KeepsEveryChunkWhenTheWriteFails()
+    {
+        using var store = new RangeStore();
+        await store.Inner.StoreAsync([.. Enumerable.Range(0, 5).Select(i => StoredChunk(i, "doc-1"))], TestContext.Current.CancellationToken);
+        store.FailWrites = true;
+        var versionStore = new FakeVersionStore();
+        versionStore.Rows["doc-1"] = ("old/model", 3);
+
+        var result = await Pipeline().ReindexStaleAsync(
+            versionStore, CurrentEmbedder(), store, null, [],
+            MakeDataManager(("doc-1", ["a", "b"])), null, null, null, null, CancellationToken.None);
+
+        Assert.Equal("doc-1", Assert.Single(result.Failed).DocumentId);
+        Assert.Equal([0, 1, 2, 3, 4], await store.IndicesAsync());
+        Assert.Equal("old/model", versionStore.Rows["doc-1"].ModelId);
+    }
+
+    [Fact]
+    public async Task ReindexStale_WhenAParticipantReturnsAnotherDocumentsChunk_FailsBeforeWriting()
+    {
+        using var store = new RangeStore();
+        var versionStore = new FakeVersionStore();
+        versionStore.Rows["doc-1"] = ("old/model", 3);
+
+        var result = await Pipeline().ReindexStaleAsync(
+            versionStore, CurrentEmbedder(), store, null, [new DocumentStoreParticipant(store, "doc-2")],
+            MakeDataManager(("doc-1", ["a", "b"])), null, null, null, null, CancellationToken.None);
+
+        var (documentId, error) = Assert.Single(result.Failed);
+        Assert.Equal("doc-1", documentId);
+        Assert.Contains("doc-2", error, StringComparison.Ordinal);
+        Assert.Contains(nameof(DocumentStoreParticipant), error, StringComparison.Ordinal);
+        Assert.Empty(store.Operations);
+        Assert.Equal("old/model", versionStore.Rows["doc-1"].ModelId);
+    }
+
+    [Fact]
+    public async Task ReindexStale_WhenAParticipantKeepsChunksInAnotherStore_FailsBeforeAskingIt()
+    {
+        using var store = new RangeStore();
+        using var other = new RangeStore();
+        var participant = new DocumentStoreParticipant(other);
+        var versionStore = new FakeVersionStore();
+        versionStore.Rows["doc-1"] = ("old/model", 3);
+
+        var result = await Pipeline().ReindexStaleAsync(
+            versionStore, CurrentEmbedder(), store, null, [participant],
+            MakeDataManager(("doc-1", ["a", "b"])), null, null, null, null, CancellationToken.None);
+
+        var (documentId, error) = Assert.Single(result.Failed);
+        Assert.Equal("doc-1", documentId);
+        Assert.Contains(nameof(DocumentStoreParticipant), error, StringComparison.Ordinal);
+        Assert.Equal(0, participant.Prepared);
+        Assert.Empty(store.Operations);
+        Assert.Empty(other.Operations);
+    }
+
+    [Fact]
+    public async Task ReindexStale_AfterAWriteThatStoredOnlySomeChunks_FinishesOnTheNextRun()
+    {
+        using var store = new RangeStore();
+        await store.Inner.StoreAsync([.. Enumerable.Range(0, 5).Select(i => StoredChunk(i, "doc-1"))], TestContext.Current.CancellationToken);
+        store.FailWrites = true;
+        store.StoredBeforeFailure = 1;
+        var versionStore = new FakeVersionStore();
+        versionStore.Rows["doc-1"] = ("old/model", 3);
+        Task<ReindexResult> RunAsync() => Pipeline().ReindexStaleAsync(
+            versionStore, CurrentEmbedder(), store, null, [new DocumentStoreParticipant(store)],
+            MakeDataManager(("doc-1", ["a", "b"])), null, null, null, null, CancellationToken.None);
+
+        var failed = await RunAsync();
+
+        Assert.Equal("doc-1", Assert.Single(failed.Failed).DocumentId);
+        Assert.Equal([0, 1, 2, 3, 4], await store.IndicesAsync());
+        Assert.Equal("old/model", versionStore.Rows["doc-1"].ModelId);
+
+        store.FailWrites = false;
+        var retried = await RunAsync();
+
+        Assert.Equal(["doc-1"], retried.Reindexed);
+        Assert.Equal([0, 1, 2], await store.IndicesAsync());
+        var stored = await store.Inner.GetChunksAsync(
+            [new ChunkKey("doc-1", 0), new ChunkKey("doc-1", 1)], TestContext.Current.CancellationToken);
+        Assert.Equal(["a", "b"], stored.OrderBy(c => c.ChunkIndex).Select(c => c.Text), StringComparer.Ordinal);
+        Assert.Equal(CurrentModel, versionStore.Rows["doc-1"].ModelId);
+    }
 }

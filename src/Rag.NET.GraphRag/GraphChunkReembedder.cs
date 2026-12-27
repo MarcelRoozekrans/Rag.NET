@@ -40,7 +40,7 @@ namespace Rag.NET.GraphRag;
 /// stored again under its key, as a Qdrant collection written by an earlier version did not, so
 /// a write deletes
 /// first, by the document's or the report set's id, then stores the chunks with their stored text
-/// and metadata. When the graph chunk store is the document store, the re-index's own delete has
+/// and metadata. When the graph chunk store is the document store, the re-index's own replacement has
 /// already removed a document's graph chunks, and deleting again would remove its new chunks.
 /// </para>
 /// <para>
@@ -82,7 +82,7 @@ public sealed partial class GraphChunkReembedder : IReindexParticipant
     /// <param name="logger">Logs each failure, if any.</param>
     /// <param name="documentStore">
     /// The document vector store, compared with the graph chunk store to tell whether the re-index's
-    /// delete already removed a document's graph chunks.
+    /// replacement already removed a document's graph chunks.
     /// </param>
     internal GraphChunkReembedder(
         GraphChunkStore chunkStore,
@@ -138,7 +138,7 @@ public sealed partial class GraphChunkReembedder : IReindexParticipant
 
         var embedded = await EmbedAsync(chunks, embedding, stamp: false, cancellationToken).ConfigureAwait(false);
 
-        // The re-index deleted the document from the document store already; deleting again here
+        // The re-index replaced the document in the document store already; deleting again here
         // would remove the chunks it stored since.
         return new Write(_chunkStore.Store, Shared ? null : documentId, embedded);
     }

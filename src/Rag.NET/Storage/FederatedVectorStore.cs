@@ -30,7 +30,7 @@ namespace Rag.NET.Storage;
 /// support it contributes nothing rather than failing the lookup.
 /// </para>
 /// </remarks>
-public sealed class FederatedVectorStore : IVectorStore, IScoreScaleAware, IChunkLookup, IChunkMetadataCountable, IChunkMetadataWritable, ISparseVectorHolder
+public sealed class FederatedVectorStore : IVectorStore, IScoreScaleAware, IChunkLookup, IChunkMetadataCountable, IChunkMetadataWritable, ISparseVectorHolder, IWriteTargetLookup
 {
     private const string SourceStoreMetadataKey = "source.store";
 
@@ -125,6 +125,9 @@ public sealed class FederatedVectorStore : IVectorStore, IScoreScaleAware, IChun
     public Task DeleteByDocumentIdAsync(
         string documentId, int fromChunkIndex, int toChunkIndex, CancellationToken cancellationToken = default) =>
         _stores[_options.PrimaryIndex].DeleteByDocumentIdAsync(documentId, fromChunkIndex, toChunkIndex, cancellationToken);
+
+    /// <summary>The primary store's lookup, since every write goes there.</summary>
+    IChunkLookup? IWriteTargetLookup.WriteTargetLookup => IWriteTargetLookup.Of(_stores[_options.PrimaryIndex]);
 
     /// <summary>Whether any federated store can serve chunk lookups.</summary>
     /// <remarks>

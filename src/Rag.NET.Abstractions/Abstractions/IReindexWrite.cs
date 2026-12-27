@@ -1,9 +1,44 @@
+using Rag.NET.Models;
+
 namespace Rag.NET.Abstractions;
 
 /// <summary>The write half of <see cref="IReindexParticipant.PrepareDocumentAsync"/>.</summary>
 public interface IReindexWrite
 {
-    /// <summary>Stores the re-embedded vectors. Runs after the document's own chunks are stored.</summary>
+    /// <summary>
+    /// The re-embedded chunks this participant keeps in the document store, under the document's own
+    /// id and at indices the document's own chunks do not use.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The run stores them together with the document's chunks and regenerates their sparse vectors
+    /// with them, so <see cref="WriteAsync"/> does not store them again. Empty by default: a
+    /// participant that keeps its chunks elsewhere has none. A chunk of another document fails the
+    /// document before anything is written.
+    /// </para>
+    /// <para>
+    /// <b>When the run writes in place.</b> It writes first and removes leftovers after, so a failed
+    /// write never leaves the store without these chunks, when the store reports
+    /// <see cref="IVectorStore.SupportsDeleteChunkIndexRange"/>; when a store that holds sparse
+    /// vectors can clear them, <see cref="ISparseSearchable.SupportsDeleteSparseVectors"/>, or
+    /// replaces them on a dense write, <see cref="ISparseSearchable.DenseWriteReplacesSparseVectors"/>;
+    /// and when these chunks and the document's own together use each index of one unbroken range
+    /// once. Otherwise it deletes the document first, and a failed write can lose them.
+    /// </para>
+    /// </remarks>
+    IReadOnlyList<EmbeddedChunk> DocumentChunks => [];
+
+    /// <summary>
+    /// Whether <see cref="DocumentChunks"/> are all the document store holds of this document, so the
+    /// run neither embeds nor stores the document's own chunks.
+    /// </summary>
+    /// <remarks>
+    /// For a document whose ingestion stored something in place of its chunks, such as RAPTOR
+    /// summaries without their leaves. Ignored when <see cref="DocumentChunks"/> is empty.
+    /// </remarks>
+    bool ReplacesDocumentsOwnChunks => false;
+
+    /// <summary>Stores the re-embedded vectors that are not in <see cref="DocumentChunks"/>. Runs after the document's own chunks are stored.</summary>
     /// <param name="cancellationToken">Cancels the write.</param>
     /// <returns>A task that completes when written.</returns>
     Task WriteAsync(CancellationToken cancellationToken = default);

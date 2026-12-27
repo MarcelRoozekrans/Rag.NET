@@ -19,9 +19,11 @@ namespace Rag.NET.Abstractions;
 /// <para>
 /// <b>Two phases per document.</b> The run holds the document's lock, reads its chunks and checks its
 /// stamp, then calls <see cref="PrepareDocumentAsync"/> on every participant, embeds the chunks,
-/// deletes the document from the vector store, stores the chunks, regenerates sparse vectors, calls
-/// <see cref="IReindexWrite.WriteAsync"/> on every prepared write, and stamps the document. A
-/// participant reads and embeds before the delete and writes after the store, so its data survives
+/// replaces the document in the vector store with them and every write's
+/// <see cref="IReindexWrite.DocumentChunks"/>, regenerates sparse vectors, calls
+/// <see cref="IReindexWrite.WriteAsync"/> on every prepared write, and stamps the document. The
+/// replacement removes whatever else is stored under the document's id. A
+/// participant reads and embeds before it and writes after it, so its data survives
 /// when its store is the document store. A failure in either phase fails the document, which keeps
 /// its old stamp, and the next run retries it.
 /// </para>
@@ -33,6 +35,17 @@ namespace Rag.NET.Abstractions;
 /// </remarks>
 public interface IReindexParticipant
 {
+    /// <summary>
+    /// The document store this participant returns <see cref="IReindexWrite.DocumentChunks"/> for, or
+    /// <see langword="null"/> when it returns none.
+    /// </summary>
+    /// <remarks>
+    /// The run writes those chunks to its own store, which a caller of the explicit overload chooses.
+    /// When that is another store, the chunks would be copied from one to the other, so the run fails
+    /// each stale document before it asks this participant for anything.
+    /// </remarks>
+    IVectorStore? DocumentStore => null;
+
     /// <summary>Reads and re-embeds what this participant holds for a stale document, without writing it.</summary>
     /// <param name="documentId">The document being re-indexed. The run holds its lock.</param>
     /// <param name="embedding">The run's embedding.</param>

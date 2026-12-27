@@ -117,8 +117,10 @@ public static class RagPipelineReindexExtensions
     /// <remarks>
     /// <para>
     /// Per stale document, holding its lock: read the chunks, check the stamp, prepare every
-    /// participant, embed the chunks, delete the document from <paramref name="vectorStore"/>, store
-    /// the chunks, regenerate sparse vectors, write every prepared participant, stamp. A failure in
+    /// participant, embed the chunks, replace the document in <paramref name="vectorStore"/> with them
+    /// and the participants' <see cref="IReindexWrite.DocumentChunks"/>, regenerate sparse vectors,
+    /// write every prepared participant, stamp. The document is written in place and trimmed after
+    /// where <see cref="IReindexWrite.DocumentChunks"/> says that is possible; otherwise it is deleted first. A failure in
     /// any step fails the document, which keeps its old stamp, so the next run retries it with every
     /// participant.
     /// </para>
@@ -302,17 +304,23 @@ public static class RagPipelineReindexExtensions
             if (requireStamp && !await IsStampedAsync(documentId, ct).ConfigureAwait(false))
                 return false;
 
-            // Before the delete: a participant whose store is the document store reads what the
-            // delete below removes, and writes it back after the store (#1189).
+            // Before the replacement: a participant whose store is the document store reads what the
+            // replacement below removes, and hands it over in DocumentChunks or writes it back
+            // after the store (#1189).
             var writes = new List<IReindexWrite>(participants.Count);
             foreach (var participant in participants)
             {
-                if (await participant.PrepareDocumentAsync(documentId, embedding, ct).ConfigureAwait(false) is { } write)
-                    writes.Add(write);
+                ThrowIfOtherStore(participant, vectorStore);
+                if (await participant.PrepareDocumentAsync(documentId, embedding, ct).ConfigureAwait(false) is not { } write)
+                    continue;
+
+                ThrowIfForeign(participant, write, documentId);
+                writes.Add(write);
             }
 
             var dimension = await ReindexChunksAsync(
-                embedding, vectorStore, sparseGenerator, chunks, documentId, log, ct).ConfigureAwait(false);
+                embedding, vectorStore, sparseGenerator, OwnChunks(chunks, writes), [.. writes.SelectMany(w => w.DocumentChunks)],
+                documentId, log, ct).ConfigureAwait(false);
 
             foreach (var write in writes)
                 await write.WriteAsync(ct).ConfigureAwait(false);
@@ -421,6 +429,46 @@ public static class RagPipelineReindexExtensions
             cancellationToken);
     }
 
+    /// <summary>
+    /// The document's own chunks to store: none when a participant's chunks are stored in their place.
+    /// </summary>
+    private static IReadOnlyList<TextChunk> OwnChunks(IReadOnlyList<TextChunk> chunks, List<IReindexWrite> writes) =>
+        writes.Exists(w => w.ReplacesDocumentsOwnChunks && w.DocumentChunks.Count > 0) ? [] : chunks;
+
+    /// <summary>
+    /// Refuses a participant whose document chunks live in another store than the run writes to,
+    /// before it reads or embeds anything.
+    /// </summary>
+    private static void ThrowIfOtherStore(IReindexParticipant participant, IVectorStore vectorStore)
+    {
+        if (participant.DocumentStore is { } store && !ReferenceEquals(store, vectorStore))
+        {
+            throw new InvalidOperationException(
+                $"{participant.GetType().Name} keeps chunks in another vector store than the one being re-indexed, so "
+                + "the run would copy them between the two. Pass the store the participant was registered with, or "
+                + "leave the participant out.");
+        }
+    }
+
+    /// <summary>
+    /// Refuses a participant's chunk that is filed under another document: the run would store it
+    /// without that document's lock and without changing its stamp.
+    /// </summary>
+    private static void ThrowIfForeign(IReindexParticipant participant, IReindexWrite write, string documentId)
+    {
+        foreach (var chunk in write.DocumentChunks)
+        {
+            var owner = chunk.Chunk.DocumentId.Value;
+            if (!string.Equals(owner, documentId, StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException(
+                    $"{participant.GetType().Name} returned a chunk of document '{owner}' while document "
+                    + $"'{documentId}' was re-indexed. {nameof(IReindexWrite.DocumentChunks)} may hold chunks of the "
+                    + "document being re-indexed only.");
+            }
+        }
+    }
+
     /// <summary>Reads one document's stored chunks; a document with none cannot be re-embedded.</summary>
     private static async Task<IReadOnlyList<TextChunk>> ReadChunksAsync(
         IRagDataManager dataManager, string documentId, CancellationToken ct)
@@ -437,7 +485,7 @@ public static class RagPipelineReindexExtensions
 
     /// <summary>
     /// Re-embeds one document's stored chunks through the run's <see cref="ReindexEmbedding"/>
-    /// (batched by <see cref="IngestionOptions.EmbedBatchSize"/>), re-stores dense (and, when
+    /// (batched by <see cref="IngestionOptions.EmbedBatchSize"/>), re-stores with the participants' chunks dense (and, when
     /// available, sparse) vectors, and returns the new dense dimension.
     /// </summary>
     private static async Task<int> ReindexChunksAsync(
@@ -445,6 +493,7 @@ public static class RagPipelineReindexExtensions
         IVectorStore vectorStore,
         ISparseEmbeddingGenerator? sparseGenerator,
         IReadOnlyList<TextChunk> chunks,
+        IReadOnlyList<EmbeddedChunk> participantChunks,
         string documentId,
         ILogger logger,
         CancellationToken ct)
@@ -455,20 +504,16 @@ public static class RagPipelineReindexExtensions
         for (var i = 0; i < chunks.Count; i++)
             embedded.Add(new EmbeddedChunk { Chunk = chunks[i], Embedding = vectors[i] });
 
-        // Delete-first: StoreAsync replaces by (DocumentId, ChunkIndex), so stale vectors
-        // under chunk indices beyond the current chunk count would otherwise survive in the
-        // wrong embedding space. Deleting after re-embedding succeeded keeps the failure
-        // window minimal; the brief search-visibility gap is acceptable because the document
-        // was already returning wrong-embedding-space results. Sparse vectors are covered
-        // too: DeleteByDocumentIdAsync removes them on the sparse-capable stores
-        // (InMemoryVectorStore clears its postings; QdrantSparseVectorStore shares point ids
-        // with the dense side; PineconeSparseVectorStore stores sparse values on the same
-        // records, which the delete removes whole).
-        await vectorStore.DeleteByDocumentIdAsync(documentId, ct).ConfigureAwait(false);
-        await vectorStore.StoreAsync(embedded, ct).ConfigureAwait(false);
+        // The participants' chunks go in the same replacement, so they are never absent when the
+        // store can write in place (#1104). Anything else under the id, such as chunks beyond the
+        // current count, is in the wrong embedding space and goes. The replacement writes first and
+        // trims after where it can, and deletes first otherwise; its remarks give the conditions.
+        // Sparse vectors are covered too: it clears those a dense write leaves behind.
+        embedded.AddRange(participantChunks);
+        await DocumentReplacement.StoreReplacingAsync(vectorStore, embedded, [documentId], ct).ConfigureAwait(false);
         await RegenerateSparseAsync(vectorStore, sparseGenerator, embedded, documentId, logger, ct).ConfigureAwait(false);
 
-        return vectors[0].Length;
+        return embedded[0].Embedding.Length;
     }
 
     /// <summary>

@@ -1,7 +1,10 @@
-**Last updated:** 2026-12-26. **Next:** a feature from the
-open work below, once #1352 is merged. Finished work is in [STATE-archive.md](STATE-archive.md).
+**Last updated:** 2026-12-27. **Next:** #1104, embedding model stamps, in four pull requests by [the approved
+design](../plans/2026-12-27-embedding-model-stamp-design.md). The first, on `fix/raptor-reindex-summaries`,
+keeps RAPTOR's per-document summaries in `ReindexStaleAsync`. Next comes #1368: an ingest
+without `Overwrite` leaves the previous version's surplus chunks. Then the second step stamps every
+chunk and adds `StampStoredChunksAsync`. Finished work is in [STATE-archive.md](STATE-archive.md).
 
-**#1352 fixed** on `fix/1352-wiremock-port`, tests only. In record mode `WireMockServerFixture`
+**#1352 merged** as #1365, `b20aa79d`, on 2026-12-26, tests only; #1352 is closed. In record mode `WireMockServerFixture`
 disposed its server and rebound the same port, which another process could take in between. The
 recording server now starts on a port of its own before the old one is disposed, so read `BaseUrl`
 after `LoadCassettes`. Replay mode never rebinds: WireMock.Net binds port 0 itself.
@@ -67,8 +70,8 @@ closes #1038 and #1069.
 **3.12.0 released** on 2026-12-26: release PR #1354, `dda12568`, with #1346.
 **3.13.0 released** on 2026-12-26: release PR #1356, `ec7991b8`, with #1355.
 **3.13.1 released** on 2026-12-26: release PR #1360, `13321fd3`, with #1358.
-**3.13.2 released** on 2026-12-26: release PR #1362, `73274aee`, with #1361. Release PR #1364, 3.14.0
-with #1363, waits for the operator.
+**3.13.2 released** on 2026-12-26: release PR #1362, `73274aee`, with #1361.
+**3.14.0 released** on 2026-12-27: release PR #1364, `2cc0606d`, with #1363.
 
 **Open work:**
 - gergroen's #1344 and #1345 add public API and need the operator's request before a merge.

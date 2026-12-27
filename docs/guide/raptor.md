@@ -475,6 +475,52 @@ unbalanced clustering all want a smaller target.
 options.TargetClusterSize = 100; // Floor on cluster count — must be greater than 1
 ```
 
+## Re-indexing after a model switch
+
+[`ReindexStaleAsync`](ingestion.md#embedding-versioning--re-indexing) re-embeds the summaries of a
+per-document tree together with their document, from their stored text and without an LLM call.
+With `StoreLeafChunks` off, the document still holds only its summaries afterwards.
+
+**In releases before this fix, `ReindexStaleAsync` deleted those summaries** and reported the
+document as re-indexed. They were stored nowhere else, so re-ingest the affected documents to build
+their trees again.
+
+The run overwrites the document in place and removes leftovers afterwards, so a run that fails or is
+cancelled leaves the summaries in the store, and the next run finishes the document. That needs:
+
+- a vector store that can delete a range of chunk indices and, if it holds sparse vectors, can clear or
+  replace those, as every bundled store can;
+- all chunks the run stores for the document, summaries and any other participant's included, together
+  numbered without gaps. The bundled chunkers and RAPTOR number them that way.
+
+Otherwise the document is deleted first, and a write that fails after that loses its summaries:
+re-ingest it.
+
+**If you recreate the collection, re-ingest instead.** A switch to a model with another vector width
+needs a new collection on Qdrant and pgvector, and the summaries go with the old one. The re-index
+then stores the leaves alone and reports the document as re-indexed.
+
+**Summaries are re-embedded with the pipeline's embedder,** also when `RaptorOptions.SummaryEmbedder`
+is set, because queries are embedded with that model and the document's stamp names it. If summary
+text may not go to that provider, do not run `ReindexStaleAsync`. Set
+`SummaryEmbedder` to a permitted provider of the same model and re-ingest the documents: without it,
+ingestion embeds summaries with the pipeline's embedder too.
+
+**Where this section says to re-ingest,** decide whether to set `IngestionOptions.Overwrite`. Without
+it, an ingest replaces chunks by index and leaves any the new version no longer has, still with their
+old vectors. That happens when the document got shorter, and also for an unchanged document whose
+tree has fewer summaries this time, for example after lowering `MaxTreeDepth`, after a tree skipped
+by `OnModelFailure`, or because the clustering came out differently. The
+ingest stamps the document as current, so `ReindexStaleAsync` skips it until the model changes again.
+Even then it removes only leftover summaries it can tell from the current tree: an old top summary
+whose children still exist by index stays (#1368). With `Overwrite` nothing old
+stays, but the document is deleted before it is parsed: if the ingest then fails, the document can
+be missing or partly stored until you ingest it again.
+
+The corpus tree and the leaf store are not covered. After a model switch under `Corpus` scope,
+re-ingest the documents, which replaces their leaves, and then call
+`RaptorTreeRebuilder.RebuildAsync`.
+
 ## Known Limitations
 
 These apply under `Corpus` scope. **Most of what this section once listed is now fixed.** The

@@ -540,17 +540,40 @@ public class QdrantVectorStore
             filter.Should.Add(new Condition { Filter = pair });
         }
 
-        var points = await Client.ScrollAsync(
-            CollectionName,
-            filter: filter,
-            limit: (uint)keys.Count,
-            cancellationToken: cancellationToken).ConfigureAwait(false);
+        // A key can match more than one point, beside random-id copies from before
+        // MigratePointIdsAsync, so one page of keys.Count points can leave keys out. The point under
+        // the derived id is the one writes replace, so it is the one returned.
+        var chunks = new Dictionary<ChunkKey, TextChunk>(keys.Count);
+        PointId? offset = null;
+        do
+        {
+            var page = await Client.ScrollAsync(
+                CollectionName,
+                filter: filter,
+                limit: (uint)keys.Count,
+                offset: offset,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
 
-        var chunks = new List<TextChunk>(keys.Count);
-        foreach (var point in points.Result)
-            chunks.Add(MapChunk(point.Payload));
+            foreach (var point in page.Result)
+            {
+                var chunk = MapChunk(point.Payload);
+                var key = new ChunkKey(chunk.DocumentId.Value, chunk.ChunkIndex);
+                if (point.Id.HasUuid && Guid.TryParse(point.Id.Uuid, out var id)
+                    && id == DeterministicPointId(key.DocumentId, key.ChunkIndex))
+                {
+                    chunks[key] = chunk;
+                }
+                else
+                {
+                    _ = chunks.TryAdd(key, chunk);
+                }
+            }
 
-        return chunks;
+            offset = page.NextPageOffset;
+        }
+        while (offset is not null);
+
+        return [.. chunks.Values];
     }
 
     /// <summary>
