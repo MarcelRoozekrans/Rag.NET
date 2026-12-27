@@ -148,6 +148,31 @@ public class QdrantPointIdTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ALookupFindsEveryKeyBesideRandomIdCopies_AndReturnsTheDerivedPoint()
+    {
+        const int count = 40;
+        var token = TestContext.Current.CancellationToken;
+        await _sut.InitializeAsync(token);
+        var legacy = Enumerable.Range(0, count)
+            .SelectMany(i => Enumerable.Range(0, 3).Select(_ => LegacyPoint(Guid.NewGuid(), "doc-dup", i, $"old {i}", [1f, i, 0f])))
+            .ToList();
+        await _raw.UpsertAsync(CollectionName, legacy, cancellationToken: token);
+        await _sut.StoreAsync(
+            [.. Enumerable.Range(0, count).Select(i => new EmbeddedChunk
+            {
+                Chunk = new TextChunk { DocumentId = new DocumentId("doc-dup"), ChunkIndex = i, Text = $"new {i}" },
+                Embedding = new[] { 1f, 0f, 0f },
+            })],
+            token);
+
+        var found = await _sut.GetChunksAsync([.. Enumerable.Range(0, count).Select(i => new ChunkKey("doc-dup", i))], token);
+
+        Assert.Equal(
+            Enumerable.Range(0, count).Select(i => (i, $"new {i}")),
+            found.OrderBy(c => c.ChunkIndex).Select(c => (c.ChunkIndex, c.Text)));
+    }
+
+    [Fact]
     public async Task MigrationLeavesAPointWithoutAChunkKeyAlone()
     {
         var token = TestContext.Current.CancellationToken;

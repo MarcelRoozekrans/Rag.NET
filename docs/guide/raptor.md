@@ -490,7 +490,8 @@ cancelled leaves the summaries in the store, and the next run finishes the docum
 
 - a vector store that can delete a range of chunk indices and, if it holds sparse vectors, can clear or
   replace those, as every bundled store can;
-- leaf chunks numbered without gaps, as the bundled chunkers number them.
+- all chunks the run stores for the document, summaries and any other participant's included, together
+  numbered without gaps. The bundled chunkers and RAPTOR number them that way.
 
 Otherwise the document is deleted first, and a write that fails after that loses its summaries:
 re-ingest it.
@@ -509,7 +510,9 @@ ingestion embeds summaries with the pipeline's embedder too.
 it, an ingest replaces chunks by index and leaves any the new version no longer has, still with their
 old vectors. That happens when the document got shorter, and also for an unchanged document whose
 tree has fewer summaries this time, for example after lowering `MaxTreeDepth`, after a tree skipped
-by `OnModelFailure`, or because the clustering came out differently. With `Overwrite` nothing old
+by `OnModelFailure`, or because the clustering came out differently. A later
+`ReindexStaleAsync` removes the older tree's leftover summaries when it can tell them from the current
+tree. With `Overwrite` nothing old
 stays, but the document is deleted before it is parsed: if the ingest then fails, the document can
 be missing or partly stored until you ingest it again.
 

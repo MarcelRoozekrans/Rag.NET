@@ -262,6 +262,38 @@ public sealed class RaptorReindexTests : IDisposable
         Assert.Equal(300, _embedder.Calls.Skip(before).Sum(c => c.Inputs.Count));
     }
 
+    /// <summary>
+    /// Four leaves, 0 to 3. Each case lists the summaries from index 4 as "level:children", and how
+    /// many of them belong to the current tree; the rest is the tail of an older one.
+    /// </summary>
+    [Theory]
+    [InlineData("1:0,1|1:2,3", 2)]
+    [InlineData("1:0,1|1:2,3|2:4,5", 3)]
+    [InlineData("1:0,1,2,3|1:2,3", 1)]
+    [InlineData("1:0,1|1:2,3|1:3|2:4,5,6", 2)]
+    [InlineData("1:0,1|1:2,3|2:4,5|2:6,7", 3)]
+    [InlineData("1:0,1|1:9", 2)]
+    [InlineData("1:|1:", 2)]
+    public async Task Prepare_LeavesOutTheTailOfAnOlderTree(string stored, int current)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        _tracked = [.. Enumerable.Range(0, 4).Select(i => Chunk(i, summary: false))];
+        var summaries = stored.Split('|').Select((entry, i) =>
+        {
+            var chunk = Chunk(4 + i, summary: true);
+            var parts = entry.Split(':');
+            chunk.Metadata["raptor_level"] = parts[0];
+            chunk.Metadata["raptor_child_ids"] = parts[1];
+            return new EmbeddedChunk { Chunk = chunk, Embedding = new float[8] };
+        });
+        await _store.StoreAsync([.. summaries], ct);
+
+        var write = await Participant(new RaptorOptions()).PrepareDocumentAsync(DocumentId, Embedding(), ct);
+
+        Assert.NotNull(write);
+        Assert.Equal(Enumerable.Range(4, current), write.DocumentChunks.Select(c => c.Chunk.ChunkIndex));
+    }
+
     [Fact]
     public async Task Prepare_WithoutADataManager_FailsUnderPerDocumentScopeOnly()
     {

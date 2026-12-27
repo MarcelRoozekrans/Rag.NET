@@ -1,3 +1,4 @@
+using System.Globalization;
 using Rag.NET.Abstractions;
 using Rag.NET.Models;
 
@@ -37,6 +38,9 @@ internal sealed class RaptorSummaryReembedder(
     /// <summary>The metadata key every summary carries.</summary>
     private const string LevelKey = "raptor_level";
 
+    /// <summary>The metadata key listing the chunk indices a summary was written from.</summary>
+    private const string ChildIdsKey = "raptor_child_ids";
+
     /// <summary>How many keys one lookup asks for.</summary>
     private const int PageSize = 256;
 
@@ -69,7 +73,8 @@ internal sealed class RaptorSummaryReembedder(
         }
 
         var first = System.Math.Max(0, leaves.Max(l => l.ChunkIndex) + 1);
-        var summaries = await ReadAsync(lookup, documentId, first, cancellationToken).ConfigureAwait(false);
+        var stored = await ReadAsync(lookup, documentId, first, cancellationToken).ConfigureAwait(false);
+        var summaries = CurrentTree(stored, leaves);
         if (summaries.Count == 0)
         {
             return null;
@@ -99,6 +104,58 @@ internal sealed class RaptorSummaryReembedder(
                 + $"key. It does not implement {nameof(IChunkLookup)}, or its "
                 + $"{nameof(IChunkLookup.SupportsLookupOfEveryChunk)} is false. The document is left as it is rather than "
                 + "stored without its summaries. Re-ingest it instead.";
+
+    /// <summary>
+    /// The summaries of the tree over <paramref name="leaves"/>, without the tail of an older one.
+    /// </summary>
+    /// <remarks>
+    /// An ingest without <c>Overwrite</c> whose tree has fewer summaries leaves the older tree's last
+    /// ones behind it, without a gap. Every level summarises each chunk of the level below exactly
+    /// once, so the tree ends at the last level that covers the one below it. When the first level
+    /// does not cover the leaves, the child ids cannot be relied on and every summary is kept:
+    /// leaving one out deletes it.
+    /// </remarks>
+    private static IReadOnlyList<TextChunk> CurrentTree(IReadOnlyList<TextChunk> stored, IReadOnlyList<TextChunk> leaves)
+    {
+        var below = new HashSet<int>(leaves.Select(l => l.ChunkIndex));
+        var end = 0;
+        while (TryReadLevel(stored, end, below) is { } level)
+        {
+            end += level.Count;
+            below = level;
+        }
+
+        return end == 0 ? stored : [.. stored.Take(end)];
+    }
+
+    /// <summary>
+    /// The indices of the summaries from <paramref name="start"/> that together cover
+    /// <paramref name="below"/>, or <see langword="null"/> when they do not.
+    /// </summary>
+    private static HashSet<int>? TryReadLevel(IReadOnlyList<TextChunk> stored, int start, HashSet<int> below)
+    {
+        var uncovered = new HashSet<int>(below);
+        var level = new HashSet<int>();
+        for (var i = start; i < stored.Count && uncovered.Count > 0; i++)
+        {
+            if (!stored[i].Metadata.TryGetValue(ChildIdsKey, out var ids))
+            {
+                return null;
+            }
+
+            foreach (var id in ids.ToString().Split(','))
+            {
+                if (!int.TryParse(id, NumberStyles.Integer, CultureInfo.InvariantCulture, out var child) || !uncovered.Remove(child))
+                {
+                    return null;
+                }
+            }
+
+            _ = level.Add(stored[i].ChunkIndex);
+        }
+
+        return uncovered.Count == 0 && level.Count > 0 ? level : null;
+    }
 
     /// <summary>Reads the summaries stored from <paramref name="first"/> up to the first index without one.</summary>
     private static async Task<IReadOnlyList<TextChunk>> ReadAsync(

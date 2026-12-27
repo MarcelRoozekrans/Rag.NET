@@ -27,6 +27,19 @@ public sealed class WriteTargetLookupTests : IDisposable
     public void AStoreWithoutLookup_HasNone() => Assert.Null(IWriteTargetLookup.Of(Substitute.For<IVectorStore>()));
 
     [Fact]
+    public void ADecoratorThatCannotSayWhereAFederationWrites_HasNone()
+    {
+        var decorator = Substitute.For<IVectorStore, IVectorStoreDecorator, IChunkLookup>();
+        ((IVectorStoreDecorator)decorator).InnerStoreType.Returns(typeof(FederatedVectorStore));
+        ((IChunkLookup)decorator).SupportsLookupOfEveryChunk.Returns(true);
+
+        Assert.Null(IWriteTargetLookup.Of(decorator));
+
+        ((IVectorStoreDecorator)decorator).InnerStoreType.Returns(typeof(InMemoryVectorStore));
+        Assert.Same(decorator, IWriteTargetLookup.Of(decorator));
+    }
+
+    [Fact]
     public void AFederation_ReadsItsPrimary_AlsoBehindTheResilienceDecorator()
     {
         var federation = new FederatedVectorStore([_first, _second], new FederatedStoreOptions { PrimaryIndex = 1 });
