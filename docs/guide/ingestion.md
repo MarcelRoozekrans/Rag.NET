@@ -984,7 +984,11 @@ A package can keep vectors derived from your documents in a store of its own. It
 
 After the documents, each participant re-embeds data that belongs to no single document, once per run. Its ids land in the same `ReindexResult` lists as document ids. Without a data manager these are only reported, as documents are. Data without a stamp is listed in `Unstamped`; it is re-embedded only when `IncludeUnstamped` is set and a data manager is registered.
 
-[GraphRAG](graphrag.md) is the participant that ships. `UseGraphRag` registers `GraphChunkReembedder`, which covers:
+Two participants ship: RAPTOR's and GraphRAG's.
+
+[RAPTOR](raptor.md) stores a per-document tree's summaries under the document's own id, and the data manager does not hold them. `UseRaptor` registers a participant that reads them before the delete, re-embeds their stored text and stores them again, without an LLM call. With `StoreLeafChunks` off it also removes the leaves the run stored. The vector store must implement `IChunkLookup` with `SupportsLookupOfEveryChunk`, as every bundled one does; on any other store each stale document fails and is left as it is. The corpus tree belongs to no document and is not covered: re-ingest or rebuild it as [the RAPTOR guide](raptor.md#re-indexing-after-a-model-switch) describes.
+
+[GraphRAG](graphrag.md): `UseGraphRag` registers `GraphChunkReembedder`, which covers:
 
 - **Entity and relationship chunks.** They are re-embedded from their stored text whenever their document is, before its stamp, so one stamp describes both. They stay in place when the graph chunk store is the document store.
 - **The community report set.** Each report chunk carries the model and dimension it was embedded with in its metadata. A set embedded with another model is re-embedded under the id it is stored under, which is the id listed in the result: `graphrag://communities/{generation}` for a set published under a generation, and `graphrag://communities` for generation 0: a set published before generations, also in a `SqliteGraphStore`, or by a graph store that keeps no version. A set published before this release has no stamp and is listed in `Unstamped`. No LLM call is made.

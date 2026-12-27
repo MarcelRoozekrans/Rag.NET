@@ -475,6 +475,24 @@ unbalanced clustering all want a smaller target.
 options.TargetClusterSize = 100; // Floor on cluster count — must be greater than 1
 ```
 
+## Re-indexing after a model switch
+
+[`ReindexStaleAsync`](ingestion.md#embedding-versioning--re-indexing) re-embeds the summaries of a
+per-document tree together with their document, from their stored text and without an LLM call.
+With `StoreLeafChunks` off, the document still holds only its summaries afterwards.
+
+**In releases before this fix, `ReindexStaleAsync` deleted those summaries** and reported the
+document as re-indexed. They were stored nowhere else, so re-ingest the affected documents to build
+their trees again.
+
+The run deletes a document from the vector store before it writes the new vectors. If that write
+fails or the run is cancelled there, the next run in the same process restores the summaries. If the
+process ends first, they are lost, and the next run stores the document without them: re-ingest it.
+
+The corpus tree and the leaf store are not covered. After a model switch under `Corpus` scope,
+re-ingest the documents, which replaces their leaves, and then call
+`RaptorTreeRebuilder.RebuildAsync`.
+
 ## Known Limitations
 
 These apply under `Corpus` scope. **Most of what this section once listed is now fixed.** The

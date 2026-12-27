@@ -1,7 +1,7 @@
 # Embedding model stamps on chunks, and search that respects them (#1104)
 
 **Date:** 2026-12-27 · **Issue:** #1104, extending #888, #1114 and #1189 · **Release:** 3.x minors ·
-**Status:** waits for the operator's approval
+**Approved by the operator:** 2026-12-27
 
 ## Intent
 
@@ -38,8 +38,8 @@ Checked against main at b20aa79d.
 
 ## Decisions
 
-Decisions 1 to 4 were put to the operator with options and chosen on 2026-12-26. The rest are
-proposed here.
+Decisions 1 to 4 were put to the operator with options and chosen on 2026-12-26. The rest were
+approved with this record.
 
 1. **#1104 is the next feature.**
 
@@ -148,3 +148,12 @@ re-embed.
 - A run cancelled after the first document re-embeds only the others when it is started again.
 - Filtering on the stamp against pgvector, Qdrant and Redis in the Docker tier, Redis with the key
   declared.
+
+## Amendments
+
+1. **Decision 11, a write that fails after the delete.** Found while building step 1, 2026-12-27.
+   Core deletes a document before participants write, and the summaries exist nowhere else. A failed
+   write or a cancelled run in that window would lose them, and the next run would stamp the document
+   current without them. The participant keeps the summaries it read until they are written, and the
+   next run in the same process uses them when the document's leaves are unchanged. After a restart
+   they are gone; the RAPTOR guide says so.

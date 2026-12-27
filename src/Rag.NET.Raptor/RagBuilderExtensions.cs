@@ -1,5 +1,6 @@
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Rag.NET.Abstractions;
 using Rag.NET.Models.Options;
@@ -81,6 +82,8 @@ public static class RagBuilderExtensions
 
         builder.Services.AddSingleton<RaptorIngestionBehavior>(sp => CreateIngestionBehavior(sp, options));
 
+        AddSummaryReembedder(builder.Services);
+
         if (leafStorePath is not null)
         {
             // The on-demand counterpart to the ingest-time growth threshold. Registered rather
@@ -107,6 +110,22 @@ public static class RagBuilderExtensions
 
         return builder;
     }
+
+    /// <summary>Registers the participant that re-embeds summaries with their document.</summary>
+    /// <remarks>
+    /// Per-document summaries live only in the vector store, under the document's own id, so a
+    /// re-index has to read them before it deletes the document. <c>TryAddEnumerable</c> keeps a
+    /// second <c>UseRaptor</c> call from embedding them twice.
+    /// </remarks>
+    /// <param name="services">The service collection.</param>
+    private static void AddSummaryReembedder(IServiceCollection services) =>
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IReindexParticipant, RaptorSummaryReembedder>(
+            static sp => new RaptorSummaryReembedder(
+                sp.GetRequiredService<RaptorOptions>(),
+                sp.GetRequiredService<IVectorStore>(),
+                sp.GetService<IRagDataManager>(),
+                sp.GetService<ISparseEmbeddingGenerator>(),
+                sp.GetService<ILogger<RaptorSummaryReembedder>>())));
 
     /// <summary>Builds the ingestion behaviour from the container and the configured options.</summary>
     /// <param name="sp">The container.</param>
