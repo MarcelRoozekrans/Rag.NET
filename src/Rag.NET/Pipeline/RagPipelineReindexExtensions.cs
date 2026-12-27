@@ -310,6 +310,7 @@ public static class RagPipelineReindexExtensions
             var writes = new List<IReindexWrite>(participants.Count);
             foreach (var participant in participants)
             {
+                ThrowIfOtherStore(participant, vectorStore);
                 if (await participant.PrepareDocumentAsync(documentId, embedding, ct).ConfigureAwait(false) is not { } write)
                     continue;
 
@@ -426,6 +427,21 @@ public static class RagPipelineReindexExtensions
             services.GetService<ISparseEmbeddingGenerator>(),
             services.GetService<ILoggerFactory>()?.CreateLogger(typeof(RagPipelineReindexExtensions)),
             cancellationToken);
+    }
+
+    /// <summary>
+    /// Refuses a participant whose document chunks live in another store than the run writes to,
+    /// before it reads or embeds anything.
+    /// </summary>
+    private static void ThrowIfOtherStore(IReindexParticipant participant, IVectorStore vectorStore)
+    {
+        if (participant.DocumentStore is { } store && !ReferenceEquals(store, vectorStore))
+        {
+            throw new InvalidOperationException(
+                $"{participant.GetType().Name} keeps chunks in another vector store than the one being re-indexed, so "
+                + "the run would copy them between the two. Pass the store the participant was registered with, or "
+                + "leave the participant out.");
+        }
     }
 
     /// <summary>

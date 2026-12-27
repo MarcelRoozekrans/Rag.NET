@@ -506,6 +506,11 @@ text may not go to that provider, do not run `ReindexStaleAsync`. Set
 `SummaryEmbedder` to a permitted provider of the same model and re-ingest the documents: without it,
 ingestion embeds summaries with the pipeline's embedder too.
 
+**Where this section says to re-ingest:** an unchanged document replaces all its chunks. A document
+that got shorter leaves its previous last chunks in the store, unless you ingest it with
+`IngestionOptions.Overwrite`. That deletes the document before it is parsed, so if the ingest then
+fails, the document is gone until you ingest it again.
+
 The corpus tree and the leaf store are not covered. After a model switch under `Corpus` scope,
 re-ingest the documents, which replaces their leaves, and then call
 `RaptorTreeRebuilder.RebuildAsync`.

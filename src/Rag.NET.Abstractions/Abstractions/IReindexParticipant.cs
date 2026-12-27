@@ -35,6 +35,17 @@ namespace Rag.NET.Abstractions;
 /// </remarks>
 public interface IReindexParticipant
 {
+    /// <summary>
+    /// The document store this participant returns <see cref="IReindexWrite.DocumentChunks"/> for, or
+    /// <see langword="null"/> when it returns none.
+    /// </summary>
+    /// <remarks>
+    /// The run writes those chunks to its own store, which a caller of the explicit overload chooses.
+    /// When that is another store, the chunks would be copied from one to the other, so the run fails
+    /// each stale document before it asks this participant for anything.
+    /// </remarks>
+    IVectorStore? DocumentStore => null;
+
     /// <summary>Reads and re-embeds what this participant holds for a stale document, without writing it.</summary>
     /// <param name="documentId">The document being re-indexed. The run holds its lock.</param>
     /// <param name="embedding">The run's embedding.</param>

@@ -273,6 +273,22 @@ public sealed class RaptorReindexTests : IDisposable
     }
 
     [Fact]
+    public async Task Prepare_WhenItsDataManagerDoesNotHoldTheDocument_Fails()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await _store.StoreAsync([new EmbeddedChunk { Chunk = Chunk(1, summary: true), Embedding = new float[8] }], ct);
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Participant(new RaptorOptions()).PrepareDocumentAsync(DocumentId, Embedding(), ct));
+
+        Assert.Contains(nameof(IRagDataManager), error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TheParticipant_NamesTheStoreItsSummariesAreIn() =>
+        Assert.Same(_store, ((IReindexParticipant)Participant(new RaptorOptions())).DocumentStore);
+
+    [Fact]
     public async Task Prepare_WithoutStoredLeaves_OnAStoreThatCannotDeleteARange_Fails()
     {
         var ct = TestContext.Current.CancellationToken;

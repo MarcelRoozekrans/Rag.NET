@@ -41,6 +41,9 @@ internal sealed class RaptorSummaryReembedder(
     private const int PageSize = 256;
 
     /// <inheritdoc/>
+    public IVectorStore? DocumentStore => store;
+
+    /// <inheritdoc/>
     public async Task<IReindexWrite?> PrepareDocumentAsync(
         string documentId, ReindexEmbedding embedding, CancellationToken cancellationToken = default)
     {
@@ -57,7 +60,15 @@ internal sealed class RaptorSummaryReembedder(
         }
 
         var leaves = await dataManager.GetChunksAsync(documentId, cancellationToken).ConfigureAwait(false);
-        var first = leaves.Count == 0 ? 0 : System.Math.Max(0, leaves.Max(l => l.ChunkIndex) + 1);
+        if (leaves.Count == 0)
+        {
+            // The run has just read the document's chunks from its own data manager.
+            throw new InvalidOperationException(
+                $"The {nameof(IRagDataManager)} registered with RAPTOR holds no chunks of document '{documentId}', so its "
+                + "summaries cannot be told from its own chunks. Run the re-index with that same data manager.");
+        }
+
+        var first = System.Math.Max(0, leaves.Max(l => l.ChunkIndex) + 1);
         var summaries = await ReadAsync(lookup, documentId, first, cancellationToken).ConfigureAwait(false);
         if (summaries.Count == 0)
         {
