@@ -73,12 +73,6 @@ public sealed partial class RaptorIngestionBehavior(
     private readonly ILogger _logger = NullLogger.Instance;
 
     /// <summary>
-    /// The summaries a re-index keeps for a retry; <c>UseRaptor</c> shares them with
-    /// <see cref="RaptorSummaryReembedder"/>.
-    /// </summary>
-    internal UnwrittenSummaries? Unwritten { get; init; }
-
-    /// <summary>
     /// Creates the behaviour with the embedding purpose hook (#888). Cluster summaries are stored
     /// and searched, so they embed as <see cref="EmbeddingPurpose.Document"/>, also through
     /// <see cref="RaptorOptions.SummaryEmbedder"/> when one is set: its vectors share the store with
@@ -128,17 +122,6 @@ public sealed partial class RaptorIngestionBehavior(
     }
 
     public async ValueTask<IngestionResult> HandleAsync(
-        IngestionContext ctx, CancellationToken ct,
-        Func<IngestionContext, CancellationToken, ValueTask<IngestionResult>> next)
-    {
-        var result = await BuildAndStoreAsync(ctx, ct, next).ConfigureAwait(false);
-
-        // Only now that the new version is stored: until then a re-index may still need them.
-        Unwritten?.Forget(ctx.Metadata.DocumentId.Value);
-        return result;
-    }
-
-    private async ValueTask<IngestionResult> BuildAndStoreAsync(
         IngestionContext ctx, CancellationToken ct,
         Func<IngestionContext, CancellationToken, ValueTask<IngestionResult>> next)
     {

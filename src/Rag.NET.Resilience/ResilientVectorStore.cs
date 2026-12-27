@@ -39,7 +39,7 @@ namespace Rag.NET.Resilience;
 /// — it meant not reached at all.
 /// </para>
 /// </remarks>
-public class ResilientVectorStore : IVectorStore, IScoreScaleAware, IChunkLookup, IChunkMetadataCountable, IChunkMetadataWritable, IVectorStoreDecorator, ISparseVectorHolder
+public class ResilientVectorStore : IVectorStore, IScoreScaleAware, IChunkLookup, IChunkMetadataCountable, IChunkMetadataWritable, IVectorStoreDecorator, ISparseVectorHolder, IWriteTargetLookup
 {
     /// <summary>Creates a decorator over <paramref name="inner"/>.</summary>
     /// <param name="inner">The store to decorate.</param>
@@ -107,6 +107,9 @@ public class ResilientVectorStore : IVectorStore, IScoreScaleAware, IChunkLookup
     /// Sources section would come back empty with nothing saying why.
     /// </remarks>
     public bool SupportsChunkLookup => Inner is IChunkLookup { SupportsChunkLookup: true };
+
+    /// <summary>The lookup of the store the wrapped store's writes reach.</summary>
+    IChunkLookup? IWriteTargetLookup.WriteTargetLookup => IWriteTargetLookup.Of(Inner);
 
     /// <summary>Forwards the inner store's answer, so a decorated federation is checked like a bare one.</summary>
     public bool SupportsLookupOfEveryChunk => Inner is IChunkLookup { SupportsLookupOfEveryChunk: true };

@@ -117,8 +117,10 @@ public static class RagPipelineReindexExtensions
     /// <remarks>
     /// <para>
     /// Per stale document, holding its lock: read the chunks, check the stamp, prepare every
-    /// participant, embed the chunks, delete the document from <paramref name="vectorStore"/>, store
-    /// the chunks, regenerate sparse vectors, write every prepared participant, stamp. A failure in
+    /// participant, embed the chunks, replace the document in <paramref name="vectorStore"/> with them
+    /// and the participants' <see cref="IReindexWrite.DocumentChunks"/>, regenerate sparse vectors,
+    /// write every prepared participant, stamp. A store that can delete a range of chunk indices is
+    /// written in place and trimmed after; any other store has the document deleted first. A failure in
     /// any step fails the document, which keeps its old stamp, so the next run retries it with every
     /// participant.
     /// </para>
@@ -302,8 +304,9 @@ public static class RagPipelineReindexExtensions
             if (requireStamp && !await IsStampedAsync(documentId, ct).ConfigureAwait(false))
                 return false;
 
-            // Before the delete: a participant whose store is the document store reads what the
-            // delete below removes, and writes it back after the store (#1189).
+            // Before the replacement: a participant whose store is the document store reads what the
+            // replacement below removes, and hands it over in DocumentChunks or writes it back
+            // after the store (#1189).
             var writes = new List<IReindexWrite>(participants.Count);
             foreach (var participant in participants)
             {
@@ -312,7 +315,8 @@ public static class RagPipelineReindexExtensions
             }
 
             var dimension = await ReindexChunksAsync(
-                embedding, vectorStore, sparseGenerator, chunks, documentId, log, ct).ConfigureAwait(false);
+                embedding, vectorStore, sparseGenerator, chunks, [.. writes.SelectMany(w => w.DocumentChunks)],
+                documentId, log, ct).ConfigureAwait(false);
 
             foreach (var write in writes)
                 await write.WriteAsync(ct).ConfigureAwait(false);
@@ -437,7 +441,7 @@ public static class RagPipelineReindexExtensions
 
     /// <summary>
     /// Re-embeds one document's stored chunks through the run's <see cref="ReindexEmbedding"/>
-    /// (batched by <see cref="IngestionOptions.EmbedBatchSize"/>), re-stores dense (and, when
+    /// (batched by <see cref="IngestionOptions.EmbedBatchSize"/>), re-stores with the participants' chunks dense (and, when
     /// available, sparse) vectors, and returns the new dense dimension.
     /// </summary>
     private static async Task<int> ReindexChunksAsync(
@@ -445,6 +449,7 @@ public static class RagPipelineReindexExtensions
         IVectorStore vectorStore,
         ISparseEmbeddingGenerator? sparseGenerator,
         IReadOnlyList<TextChunk> chunks,
+        IReadOnlyList<EmbeddedChunk> participantChunks,
         string documentId,
         ILogger logger,
         CancellationToken ct)
@@ -455,17 +460,13 @@ public static class RagPipelineReindexExtensions
         for (var i = 0; i < chunks.Count; i++)
             embedded.Add(new EmbeddedChunk { Chunk = chunks[i], Embedding = vectors[i] });
 
-        // Delete-first: StoreAsync replaces by (DocumentId, ChunkIndex), so stale vectors
-        // under chunk indices beyond the current chunk count would otherwise survive in the
-        // wrong embedding space. Deleting after re-embedding succeeded keeps the failure
-        // window minimal; the brief search-visibility gap is acceptable because the document
-        // was already returning wrong-embedding-space results. Sparse vectors are covered
-        // too: DeleteByDocumentIdAsync removes them on the sparse-capable stores
-        // (InMemoryVectorStore clears its postings; QdrantSparseVectorStore shares point ids
-        // with the dense side; PineconeSparseVectorStore stores sparse values on the same
-        // records, which the delete removes whole).
-        await vectorStore.DeleteByDocumentIdAsync(documentId, ct).ConfigureAwait(false);
-        await vectorStore.StoreAsync(embedded, ct).ConfigureAwait(false);
+        // The participants' chunks go in the same replacement, so they are never absent when the
+        // store can write in place (#1104). Anything else under the id, such as chunks beyond the
+        // current count, is in the wrong embedding space and goes. The replacement writes first and
+        // trims after where the store can delete a range of indices, and deletes first otherwise.
+        // Sparse vectors are covered too: it clears those a dense write leaves behind.
+        embedded.AddRange(participantChunks);
+        await DocumentReplacement.StoreReplacingAsync(vectorStore, embedded, [documentId], ct).ConfigureAwait(false);
         await RegenerateSparseAsync(vectorStore, sparseGenerator, embedded, documentId, logger, ct).ConfigureAwait(false);
 
         return vectors[0].Length;

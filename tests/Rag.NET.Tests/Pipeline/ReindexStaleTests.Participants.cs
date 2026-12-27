@@ -357,4 +357,110 @@ public partial class ReindexStaleTests
 
         public void Dispose() => _inner.Dispose();
     }
+
+    /// <summary>A store that replaces by key and can delete a range, over an in-memory one.</summary>
+    private sealed class RangeStore : IVectorStore, IDisposable
+    {
+        public Rag.NET.Storage.InMemoryVectorStore Inner { get; } = new();
+        public List<string> Operations { get; } = [];
+        public bool FailWrites { get; set; }
+        public bool SupportsDeleteChunkIndexRange => true;
+
+        public Task StoreAsync(IReadOnlyList<EmbeddedChunk> chunks, CancellationToken cancellationToken = default)
+        {
+            if (FailWrites)
+                throw new InvalidOperationException("the store is down");
+            Operations.Add($"store:{chunks.Count}");
+            return Inner.StoreAsync(chunks, cancellationToken);
+        }
+
+        public Task<IReadOnlyList<SearchResult>> SearchAsync(
+            ReadOnlyMemory<float> queryEmbedding, SearchOptions options, CancellationToken cancellationToken = default) =>
+            Inner.SearchAsync(queryEmbedding, options, cancellationToken);
+
+        public Task DeleteByDocumentIdAsync(string documentId, CancellationToken cancellationToken = default)
+        {
+            Operations.Add("delete-all");
+            return Inner.DeleteByDocumentIdAsync(documentId, cancellationToken);
+        }
+
+        public Task DeleteByDocumentIdAsync(
+            string documentId, int fromChunkIndex, int toChunkIndex, CancellationToken cancellationToken = default)
+        {
+            Operations.Add("trim");
+            return Inner.DeleteByDocumentIdAsync(documentId, fromChunkIndex, toChunkIndex, cancellationToken);
+        }
+
+        public async Task<List<int>> IndicesAsync()
+        {
+            var keys = Enumerable.Range(-5, 20).Select(i => new ChunkKey("doc-1", i)).ToList();
+            return [.. (await Inner.GetChunksAsync(keys, TestContext.Current.CancellationToken)).Select(c => c.ChunkIndex).Order()];
+        }
+
+        public void Dispose() => Inner.Dispose();
+    }
+
+    /// <summary>Keeps one chunk of its own in the document store, at index 2.</summary>
+    private sealed class DocumentStoreParticipant(RangeStore store) : IReindexParticipant
+    {
+        public Task<IReindexWrite?> PrepareDocumentAsync(
+            string documentId, ReindexEmbedding embedding, CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReindexWrite?>(new Write(store));
+
+        public Task<IReadOnlyList<ReindexOutcome>> ReindexCorpusAsync(
+            ReindexEmbedding embedding, ReindexCorpusMode mode, CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<ReindexOutcome>>([]);
+
+        private sealed class Write(RangeStore store) : IReindexWrite
+        {
+            public IReadOnlyList<EmbeddedChunk> DocumentChunks => [StoredChunk(2)];
+
+            public Task WriteAsync(CancellationToken cancellationToken = default)
+            {
+                store.Operations.Add("write");
+                return Task.CompletedTask;
+            }
+        }
+    }
+
+    private static EmbeddedChunk StoredChunk(int index) => new()
+    {
+        Chunk = new TextChunk { Text = $"text {index}", DocumentId = new DocumentId("doc-1"), ChunkIndex = index },
+        Embedding = new float[3],
+    };
+
+    [Fact]
+    public async Task ReindexStale_OnAStoreThatCanDeleteARange_WritesInPlace_WithAParticipantsDocumentChunks()
+    {
+        using var store = new RangeStore();
+        await store.Inner.StoreAsync([.. Enumerable.Range(0, 5).Select(StoredChunk)], TestContext.Current.CancellationToken);
+        var versionStore = new FakeVersionStore();
+        versionStore.Rows["doc-1"] = ("old/model", 3);
+
+        var result = await Pipeline().ReindexStaleAsync(
+            versionStore, CurrentEmbedder(), store, null, [new DocumentStoreParticipant(store)],
+            MakeDataManager(("doc-1", ["a", "b"])), null, null, null, null, CancellationToken.None);
+
+        Assert.Equal(["doc-1"], result.Reindexed);
+        Assert.Equal(["store:3", "trim", "trim", "write"], store.Operations);
+        Assert.Equal([0, 1, 2], await store.IndicesAsync());
+    }
+
+    [Fact]
+    public async Task ReindexStale_OnAStoreThatCanDeleteARange_KeepsEveryChunkWhenTheWriteFails()
+    {
+        using var store = new RangeStore();
+        await store.Inner.StoreAsync([.. Enumerable.Range(0, 5).Select(StoredChunk)], TestContext.Current.CancellationToken);
+        store.FailWrites = true;
+        var versionStore = new FakeVersionStore();
+        versionStore.Rows["doc-1"] = ("old/model", 3);
+
+        var result = await Pipeline().ReindexStaleAsync(
+            versionStore, CurrentEmbedder(), store, null, [],
+            MakeDataManager(("doc-1", ["a", "b"])), null, null, null, null, CancellationToken.None);
+
+        Assert.Equal("doc-1", Assert.Single(result.Failed).DocumentId);
+        Assert.Equal([0, 1, 2, 3, 4], await store.IndicesAsync());
+        Assert.Equal("old/model", versionStore.Rows["doc-1"].ModelId);
+    }
 }

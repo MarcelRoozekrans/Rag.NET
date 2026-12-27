@@ -116,26 +116,46 @@ public sealed class RaptorReindexTests : IDisposable
         Assert.Equal(OldModel, _stamps[DocumentId].ModelId);
     }
 
-    [Fact]
-    public async Task Reindex_AfterAFailedSummaryWrite_RestoresTheSummariesOnTheNextRun()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Reindex_WhenTheWriteFails_KeepsTheSummaries_AndARestartedHostFinishesTheRun(bool storeLeaves)
     {
         var ct = TestContext.Current.CancellationToken;
-        await using var sp = Build();
-        await IngestAsync(sp, ct);
-        var before = await SummariesAsync(ct);
-        _store.FailSummaryWrites = true;
+        List<TextChunk> before;
+        await using (var sp = Build(o => o.StoreLeafChunks = storeLeaves))
+        {
+            await IngestAsync(sp, ct);
+            before = await StoredAsync(ct);
+            _store.FailSummaryWrites = true;
 
-        var failed = await SwitchModelAndReindexAsync(sp, ct);
+            var failed = await SwitchModelAndReindexAsync(sp, ct);
 
-        Assert.Equal(DocumentId, Assert.Single(failed.Failed).DocumentId);
-        Assert.Empty(await SummariesAsync(ct));
-        Assert.Equal(OldModel, _stamps[DocumentId].ModelId);
+            Assert.Equal(DocumentId, Assert.Single(failed.Failed).DocumentId);
+            Assert.Equal(before.Select(c => c.ChunkIndex), (await StoredAsync(ct)).Select(c => c.ChunkIndex));
+            Assert.Equal(OldModel, _stamps[DocumentId].ModelId);
+        }
 
         _store.FailSummaryWrites = false;
-        var retried = await SwitchModelAndReindexAsync(sp, ct);
+        await using var restarted = Build(o => o.StoreLeafChunks = storeLeaves);
+        var retried = await SwitchModelAndReindexAsync(restarted, ct);
 
         Assert.Equal([DocumentId], retried.Reindexed);
-        Assert.Equal(before.Select(c => (c.ChunkIndex, c.Text)), (await SummariesAsync(ct)).Select(c => (c.ChunkIndex, c.Text)));
+        Assert.Equal(before.Select(c => (c.ChunkIndex, c.Text)), (await StoredAsync(ct)).Select(c => (c.ChunkIndex, c.Text)));
+    }
+
+    [Fact]
+    public async Task Prepare_OnAFederation_IgnoresASummaryOnlyASecondaryHolds()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var secondary = new InMemoryVectorStore();
+        await secondary.StoreAsync([new EmbeddedChunk { Chunk = Chunk(1, summary: true), Embedding = new float[8] }], ct);
+        _tracked = [Chunk(0, summary: false)];
+        var federation = new FederatedVectorStore([_store, secondary], new FederatedStoreOptions());
+        var participant = new RaptorSummaryReembedder(
+            new RaptorOptions { TreeScope = RaptorTreeScope.PerDocument }, federation, DataManager());
+
+        Assert.Null(await participant.PrepareDocumentAsync(DocumentId, Embedding(), ct));
     }
 
     [Fact]
@@ -187,33 +207,6 @@ public sealed class RaptorReindexTests : IDisposable
         Assert.Equal([DocumentId], result.Reindexed);
         Assert.Equal(current.Select(c => c.ChunkIndex), (await SummariesAsync(ct)).Select(c => c.ChunkIndex));
     }
-
-    [Fact]
-    public async Task Reindex_AfterAPartialWrite_RestoresEverySummary()
-    {
-        var ct = TestContext.Current.CancellationToken;
-        _tracked = [Chunk(0, summary: false)];
-        await StoreSummariesAsync("old", count: 3, ct);
-        var participant = Participant(new RaptorOptions());
-        Assert.NotNull(await participant.PrepareDocumentAsync(DocumentId, Embedding(), ct));
-        await _store.DeleteByDocumentIdAsync(DocumentId, ct);
-        await StoreSummariesAsync("old", count: 1, ct);
-
-        var write = await participant.PrepareDocumentAsync(DocumentId, Embedding(), ct);
-        Assert.NotNull(write);
-        await write.WriteAsync(ct);
-
-        Assert.Equal(["old 1", "old 2", "old 3"], (await SummariesAsync(ct)).Select(c => c.Text), StringComparer.Ordinal);
-    }
-
-    private Task StoreSummariesAsync(string text, int count, CancellationToken ct) =>
-        _store.StoreAsync(
-            [.. Enumerable.Range(1, count).Select(i => new EmbeddedChunk
-            {
-                Chunk = Chunk(i, summary: true) with { Text = $"{text} {i}" },
-                Embedding = new float[8],
-            })],
-            ct);
 
     [Fact]
     public async Task Reindex_RegeneratesTheSummariesSparseVectors()
@@ -268,9 +261,9 @@ public sealed class RaptorReindexTests : IDisposable
     {
         var ct = TestContext.Current.CancellationToken;
         var perDocument = new RaptorSummaryReembedder(
-            new RaptorOptions { TreeScope = RaptorTreeScope.PerDocument }, _store, dataManager: null, sparseGenerator: null, logger: null);
+            new RaptorOptions { TreeScope = RaptorTreeScope.PerDocument }, _store, dataManager: null);
         var corpus = new RaptorSummaryReembedder(
-            new RaptorOptions { TreeScope = RaptorTreeScope.Corpus }, _store, dataManager: null, sparseGenerator: null, logger: null);
+            new RaptorOptions { TreeScope = RaptorTreeScope.Corpus }, _store, dataManager: null);
 
         var error = await Assert.ThrowsAsync<InvalidOperationException>(
             () => perDocument.PrepareDocumentAsync(DocumentId, Embedding(), ct));
@@ -296,7 +289,7 @@ public sealed class RaptorReindexTests : IDisposable
     private RaptorSummaryReembedder Participant(RaptorOptions options)
     {
         options.TreeScope = RaptorTreeScope.PerDocument;
-        return new RaptorSummaryReembedder(options, _store, DataManager(), sparseGenerator: null, logger: null);
+        return new RaptorSummaryReembedder(options, _store, DataManager());
     }
 
     private ReindexEmbedding Embedding() => new(_embedder, NewModel, purposes: null, batchSize: 100);

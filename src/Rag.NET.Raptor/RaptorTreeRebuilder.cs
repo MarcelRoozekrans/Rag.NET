@@ -110,9 +110,7 @@ public sealed partial class RaptorTreeRebuilder
         }
 
         // Generated before anything is written, so a refusal leaves the standing tree as it is.
-        var sparseVectors = await SummarySparseVectors.GenerateAsync(
-            sparseGenerator, vectorStore, ctx.EmbeddedChunks, ex => LogSparseGenerationFailed(logger, ex), cancellationToken)
-            .ConfigureAwait(false);
+        var sparseVectors = await GenerateSparseAsync(ctx.EmbeddedChunks, cancellationToken).ConfigureAwait(false);
 
         return await StoreAsync(ctx.EmbeddedChunks, build, sparseVectors, cancellationToken).ConfigureAwait(false)
             ? count
@@ -160,11 +158,73 @@ public sealed partial class RaptorTreeRebuilder
         }
 
         // After the dense write, which cleared or dropped the previous tree's sparse vectors.
-        await SummarySparseVectors.StoreAsync(
-            vectorStore, summaries, sparseVectors, ex => LogSparseStorageFailed(logger, ex), cancellationToken)
-            .ConfigureAwait(false);
+        if (sparseVectors is not null)
+        {
+            await StoreSparseAsync(summaries, sparseVectors, cancellationToken).ConfigureAwait(false);
+        }
 
         return true;
+    }
+
+    /// <summary>
+    /// Generates the summaries' sparse vectors, or returns <see langword="null"/> when there is no
+    /// generator, the store holds no sparse vectors, or generation failed.
+    /// </summary>
+    private async Task<List<SparseVector>?> GenerateSparseAsync(
+        List<EmbeddedChunk> chunks, CancellationToken cancellationToken)
+    {
+        if (sparseGenerator is null || vectorStore is not ISparseSearchable)
+        {
+            return null;
+        }
+
+        try
+        {
+            var vectors = new List<SparseVector>(chunks.Count);
+            foreach (var chunk in chunks)
+            {
+                vectors.Add(await sparseGenerator.GenerateAsync(chunk.Chunk.Text, cancellationToken).ConfigureAwait(false));
+            }
+
+            return vectors;
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (CallRefusedException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            LogSparseGenerationFailed(logger, ex);
+            return null;
+        }
+    }
+
+    /// <summary>Writes the summaries' sparse vectors; a failure is logged and the dense tree stands.</summary>
+    private async Task StoreSparseAsync(
+        List<EmbeddedChunk> chunks, List<SparseVector> sparseVectors, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var items = new List<(EmbeddedChunk Chunk, SparseVector Sparse)>(chunks.Count);
+            for (var i = 0; i < chunks.Count; i++)
+            {
+                items.Add((chunks[i], sparseVectors[i]));
+            }
+
+            await ((ISparseSearchable)vectorStore).StoreSparseAsync(items, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            LogSparseStorageFailed(logger, ex);
+        }
     }
 
     [LoggerMessage(

@@ -152,12 +152,14 @@ re-embed.
 ## Amendments
 
 1. **Decision 11, a write that fails after the delete.** Found while building step 1, 2026-12-27.
-   Core deletes a document before participants write, and the summaries exist nowhere else. A failed
-   write or a cancelled run in that window would lose them, and the next run would stamp the document
-   current without them. The participant keeps the summaries it read until they are written, and the
-   next run in the same process uses them, unless an ingest
-   has stored the document again: the ingestion behaviour then drops them. After a restart
-   they are gone; the RAPTOR guide says so.
+   The summaries exist only in the vector store, so deleting the document first can lose them. The
+   first version kept a copy in memory for a retry. Review found several ways for that copy to go
+   stale and bring back old summaries, and the operator chose to overwrite in place instead. A
+   participant hands its chunks to the run as `IReindexWrite.DocumentChunks`, and the run replaces
+   the document through `DocumentReplacement`, which writes first and trims after where the store
+   can delete a range of indices. This changes the re-index of every document, not only RAPTOR's.
+   Any other store, or leaves numbered with gaps, still has the document deleted first.
+   A federation is read through its primary, because that is where the write goes.
 
 The amendments below come from the review of step 1, 2026-12-27. They correct steps 2 and 4.
 

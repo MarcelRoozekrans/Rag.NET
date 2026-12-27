@@ -19,9 +19,11 @@ namespace Rag.NET.Abstractions;
 /// <para>
 /// <b>Two phases per document.</b> The run holds the document's lock, reads its chunks and checks its
 /// stamp, then calls <see cref="PrepareDocumentAsync"/> on every participant, embeds the chunks,
-/// deletes the document from the vector store, stores the chunks, regenerates sparse vectors, calls
-/// <see cref="IReindexWrite.WriteAsync"/> on every prepared write, and stamps the document. A
-/// participant reads and embeds before the delete and writes after the store, so its data survives
+/// replaces the document in the vector store with them and every write's
+/// <see cref="IReindexWrite.DocumentChunks"/>, regenerates sparse vectors, calls
+/// <see cref="IReindexWrite.WriteAsync"/> on every prepared write, and stamps the document. The
+/// replacement removes whatever else is stored under the document's id. A
+/// participant reads and embeds before it and writes after it, so its data survives
 /// when its store is the document store. A failure in either phase fails the document, which keeps
 /// its old stamp, and the next run retries it.
 /// </para>

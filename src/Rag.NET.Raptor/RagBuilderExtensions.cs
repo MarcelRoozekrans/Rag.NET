@@ -114,22 +114,16 @@ public static class RagBuilderExtensions
     /// <summary>Registers the participant that re-embeds summaries with their document.</summary>
     /// <remarks>
     /// Per-document summaries live only in the vector store, under the document's own id, so a
-    /// re-index has to read them before it deletes the document. <c>TryAddEnumerable</c> keeps a
+    /// re-index has to read them before it replaces the document. <c>TryAddEnumerable</c> keeps a
     /// second <c>UseRaptor</c> call from embedding them twice.
     /// </remarks>
     /// <param name="services">The service collection.</param>
-    private static void AddSummaryReembedder(IServiceCollection services)
-    {
-        services.TryAddSingleton<UnwrittenSummaries>();
+    private static void AddSummaryReembedder(IServiceCollection services) =>
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IReindexParticipant, RaptorSummaryReembedder>(
             static sp => new RaptorSummaryReembedder(
                 sp.GetRequiredService<RaptorOptions>(),
                 sp.GetRequiredService<IVectorStore>(),
-                sp.GetService<IRagDataManager>(),
-                sp.GetService<ISparseEmbeddingGenerator>(),
-                sp.GetService<ILogger<RaptorSummaryReembedder>>(),
-                sp.GetRequiredService<UnwrittenSummaries>())));
-    }
+                sp.GetService<IRagDataManager>())));
 
     /// <summary>Builds the ingestion behaviour from the container and the configured options.</summary>
     /// <param name="sp">The container.</param>
@@ -143,10 +137,7 @@ public static class RagBuilderExtensions
             options,
             sp.GetService<IRaptorLeafStore>(),
             sp.GetServices<IChunkSanitiser>(),
-            sp.GetService<ILogger<RaptorIngestionBehavior>>())
-        {
-            Unwritten = sp.GetService<UnwrittenSummaries>(),
-        };
+            sp.GetService<ILogger<RaptorIngestionBehavior>>());
 
     /// <summary>
     /// Rejects two <see cref="RaptorTreeScope.Corpus"/> misconfigurations that would otherwise fail
