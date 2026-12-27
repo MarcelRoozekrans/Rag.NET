@@ -157,24 +157,35 @@ public sealed class RaptorReindexTests : IDisposable
         Assert.Empty(await SummariesAsync(ct));
     }
 
-    [Fact]
-    public async Task Reindex_AfterAFailedWriteAndASmallerTreeOverTheSameLeaves_KeepsTheNewTree()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Reindex_AfterAFailedWriteAndANewIngestOfTheSameText_KeepsWhatThatIngestStored(bool smallerTree)
     {
         var ct = TestContext.Current.CancellationToken;
-        _tracked = [Chunk(0, summary: false)];
-        await StoreSummariesAsync("old", count: 3, ct);
-        var participant = Participant(new RaptorOptions());
+        await using var sp = Build(o => o.MaxClusters = 4);
+        await IngestAsync(sp, ct);
+        var old = await SummariesAsync(ct);
+        _store.FailSummaryWrites = true;
+        _ = await SwitchModelAndReindexAsync(sp, ct);
+        _store.FailSummaryWrites = false;
 
-        // Prepared and never written, as when the store fails after the delete.
-        Assert.NotNull(await participant.PrepareDocumentAsync(DocumentId, Embedding(), ct));
-        await _store.DeleteByDocumentIdAsync(DocumentId, ct);
-        await StoreSummariesAsync("new", count: 2, ct);
+        // The same leaves and the same summary text, with fewer summaries or none.
+        var options = sp.GetRequiredService<RaptorOptions>();
+        if (smallerTree)
+            options.MaxClusters = 2;
+        else
+            options.Enabled = false;
+        _versioning.ModelId = OldModel;
+        await IngestAsync(sp, ct);
+        var current = await SummariesAsync(ct);
+        Assert.True(current.Count < old.Count, "the new ingest should store fewer summaries");
+        Assert.Equal(smallerTree, current.Count > 0);
 
-        var write = await participant.PrepareDocumentAsync(DocumentId, Embedding(), ct);
-        Assert.NotNull(write);
-        await write.WriteAsync(ct);
+        var result = await SwitchModelAndReindexAsync(sp, ct);
 
-        Assert.Equal(["new 1", "new 2"], (await SummariesAsync(ct)).Select(c => c.Text), StringComparer.Ordinal);
+        Assert.Equal([DocumentId], result.Reindexed);
+        Assert.Equal(current.Select(c => c.ChunkIndex), (await SummariesAsync(ct)).Select(c => c.ChunkIndex));
     }
 
     [Fact]
@@ -391,6 +402,11 @@ public sealed class RaptorReindexTests : IDisposable
         var vector = new float[8];
         for (var i = 0; i < text.Length; i++)
             vector[offset + (i % 4)] += text[i];
+
+        // Paragraph numbers pull the leaves apart into four groups, so a tree can have four summaries.
+        var digit = text.FirstOrDefault(char.IsAsciiDigit);
+        if (digit != default)
+            vector[offset + (digit % 4)] += 50_000;
         return vector;
     }
 

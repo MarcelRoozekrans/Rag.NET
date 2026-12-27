@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Rag.NET.Abstractions;
@@ -24,8 +23,8 @@ namespace Rag.NET.Raptor;
 /// <para>
 /// <b>Summaries exist only in the vector store,</b> and the re-index deletes them before they are
 /// written again. Those read are therefore kept until written: when a write fails or the run is
-/// cancelled in between, the next run in this process writes them, provided the document's leaves are
-/// unchanged and no later ingest stored another tree. After a restart they are gone, and re-ingesting the document builds them again.
+/// cancelled in between, the next run in this process writes them, unless an ingest has stored the
+/// document again. After a restart they are gone, and re-ingesting the document builds them again.
 /// </para>
 /// <para>
 /// The corpus tree of <see cref="RaptorTreeScope.Corpus"/> belongs to no document and is not
@@ -46,8 +45,7 @@ internal sealed partial class RaptorSummaryReembedder : IReindexParticipant
     private readonly ISparseEmbeddingGenerator? _sparseGenerator;
     private readonly ILogger _logger;
 
-    /// <summary>Summaries read for a document and not yet written back, by document id.</summary>
-    private readonly ConcurrentDictionary<string, Unwritten> _unwritten = new(StringComparer.Ordinal);
+    private readonly UnwrittenSummaries _unwritten;
 
     /// <summary>Creates the re-embedder; <c>UseRaptor</c> registers one.</summary>
     /// <param name="options">The RAPTOR ingestion options.</param>
@@ -55,12 +53,14 @@ internal sealed partial class RaptorSummaryReembedder : IReindexParticipant
     /// <param name="dataManager">Holds the leaves, whose indices the summaries follow.</param>
     /// <param name="sparseGenerator">Regenerates the summaries' sparse vectors, if registered.</param>
     /// <param name="logger">Logs a sparse failure, if any.</param>
+    /// <param name="unwritten">Shared with the ingestion behaviour, which clears a document it stores.</param>
     internal RaptorSummaryReembedder(
         RaptorOptions options,
         IVectorStore store,
         IRagDataManager? dataManager,
         ISparseEmbeddingGenerator? sparseGenerator,
-        ILogger<RaptorSummaryReembedder>? logger)
+        ILogger<RaptorSummaryReembedder>? logger,
+        UnwrittenSummaries? unwritten = null)
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(store);
@@ -69,6 +69,7 @@ internal sealed partial class RaptorSummaryReembedder : IReindexParticipant
         _dataManager = dataManager;
         _sparseGenerator = sparseGenerator;
         _logger = (ILogger?)logger ?? NullLogger.Instance;
+        _unwritten = unwritten ?? new UnwrittenSummaries();
     }
 
     /// <inheritdoc/>
@@ -90,17 +91,13 @@ internal sealed partial class RaptorSummaryReembedder : IReindexParticipant
         var leaves = await _dataManager.GetChunksAsync(documentId, cancellationToken).ConfigureAwait(false);
         var first = leaves.Count == 0 ? 0 : System.Math.Max(0, leaves.Max(l => l.ChunkIndex) + 1);
         var summaries = await ReadAsync(lookup, documentId, first, cancellationToken).ConfigureAwait(false);
-        if (_unwritten.TryGetValue(documentId, out var kept)
-            && kept.Summaries.Count > summaries.Count
-            && kept.Follows(leaves)
-            && kept.Covers(summaries))
+        if (_unwritten.Find(documentId) is { } kept && kept.Count > summaries.Count)
         {
-            summaries = kept.Summaries;
+            summaries = kept;
         }
 
         if (summaries.Count == 0)
         {
-            _ = _unwritten.TryRemove(documentId, out _);
             return null;
         }
 
@@ -124,7 +121,7 @@ internal sealed partial class RaptorSummaryReembedder : IReindexParticipant
             _sparseGenerator, _store, embedded, ex => LogSparseFailed(_logger, documentId, ex), cancellationToken)
             .ConfigureAwait(false);
 
-        _unwritten[documentId] = new Unwritten([.. leaves.Select(l => l.Text)], summaries);
+        _unwritten.Keep(documentId, summaries);
         return new Write(this, documentId, leaves, embedded, sparse);
     }
 
@@ -173,29 +170,6 @@ internal sealed partial class RaptorSummaryReembedder : IReindexParticipant
         }
     }
 
-    /// <summary>Summaries waiting to be written, with the leaf texts they were built from.</summary>
-    private sealed record Unwritten(IReadOnlyList<string> LeafTexts, IReadOnlyList<TextChunk> Summaries)
-    {
-        /// <summary>Whether the document still has the leaves these summaries describe.</summary>
-        public bool Follows(IReadOnlyList<TextChunk> leaves) =>
-            LeafTexts.SequenceEqual(leaves.Select(l => l.Text), StringComparer.Ordinal);
-
-        /// <summary>
-        /// Whether what the store holds is a part of these summaries, as after a partial write. A
-        /// summary that is not among them comes from a later ingest, whose tree replaces this one.
-        /// </summary>
-        public bool Covers(IReadOnlyList<TextChunk> stored)
-        {
-            var kept = Summaries.ToDictionary(s => s.ChunkIndex);
-            return stored.All(s => kept.TryGetValue(s.ChunkIndex, out var same)
-                && string.Equals(s.Text, same.Text, StringComparison.Ordinal)
-                && string.Equals(ChildIds(s), ChildIds(same), StringComparison.Ordinal));
-        }
-
-        private static string? ChildIds(TextChunk summary) =>
-            summary.Metadata.TryGetValue("raptor_child_ids", out var ids) ? ids.ToString() : null;
-    }
-
     private sealed class Write(
         RaptorSummaryReembedder owner,
         string documentId,
@@ -220,7 +194,7 @@ internal sealed partial class RaptorSummaryReembedder : IReindexParticipant
             await SummarySparseVectors.StoreAsync(
                 store, summaries, sparse, ex => LogSparseFailed(owner._logger, documentId, ex), cancellationToken)
                 .ConfigureAwait(false);
-            _ = owner._unwritten.TryRemove(documentId, out _);
+            owner._unwritten.Forget(documentId);
         }
     }
 

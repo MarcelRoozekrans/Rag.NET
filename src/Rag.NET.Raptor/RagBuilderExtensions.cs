@@ -118,14 +118,18 @@ public static class RagBuilderExtensions
     /// second <c>UseRaptor</c> call from embedding them twice.
     /// </remarks>
     /// <param name="services">The service collection.</param>
-    private static void AddSummaryReembedder(IServiceCollection services) =>
+    private static void AddSummaryReembedder(IServiceCollection services)
+    {
+        services.TryAddSingleton<UnwrittenSummaries>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IReindexParticipant, RaptorSummaryReembedder>(
             static sp => new RaptorSummaryReembedder(
                 sp.GetRequiredService<RaptorOptions>(),
                 sp.GetRequiredService<IVectorStore>(),
                 sp.GetService<IRagDataManager>(),
                 sp.GetService<ISparseEmbeddingGenerator>(),
-                sp.GetService<ILogger<RaptorSummaryReembedder>>())));
+                sp.GetService<ILogger<RaptorSummaryReembedder>>(),
+                sp.GetRequiredService<UnwrittenSummaries>())));
+    }
 
     /// <summary>Builds the ingestion behaviour from the container and the configured options.</summary>
     /// <param name="sp">The container.</param>
@@ -139,7 +143,10 @@ public static class RagBuilderExtensions
             options,
             sp.GetService<IRaptorLeafStore>(),
             sp.GetServices<IChunkSanitiser>(),
-            sp.GetService<ILogger<RaptorIngestionBehavior>>());
+            sp.GetService<ILogger<RaptorIngestionBehavior>>())
+        {
+            Unwritten = sp.GetService<UnwrittenSummaries>(),
+        };
 
     /// <summary>
     /// Rejects two <see cref="RaptorTreeScope.Corpus"/> misconfigurations that would otherwise fail
