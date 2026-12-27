@@ -1,0 +1,150 @@
+# Embedding model stamps on chunks, and search that respects them (#1104)
+
+**Date:** 2026-12-27 · **Issue:** #1104, extending #888, #1114 and #1189 · **Release:** 3.x minors ·
+**Status:** waits for the operator's approval
+
+## Intent
+
+After a switch of embedding model, old and new vectors sit in one store and are scored against the
+same query vector. Those scores mean nothing, and nothing reports it at search time. This work
+stamps every stored chunk with its model, lets vector search skip chunks of another model, reports
+at startup how much is left to re-embed, and adds progress to the existing re-index. Nothing public
+is removed. The new filter is off in 3.x.
+
+## Findings it rests on
+
+Checked against main at b20aa79d.
+
+- `IEmbeddingVersionStore` holds one stamp per document, model id and dimension, outside the vector
+  store. No chunk carries a stamp, and no search reads one.
+- `ReindexStaleAsync` stamps each document when it is done. A cancelled run therefore resumes at the
+  first unfinished document. It reports no progress.
+- pgvector and Qdrant fix the vector width per collection, and the in-memory store skips a vector of
+  another width. On those the filter matters for two models of the same width, such as a quantized
+  and an fp32 export.
+- `SearchOptions.MetadataFilter` tests equality only. It cannot ask for "this model or no stamp".
+- `IChunkMetadataWritable` sets metadata in place on the in-memory, pgvector and Qdrant stores, and
+  through the resilient and federated wrappers. Azure AI Search, Weaviate, Chroma, Pinecone and
+  Redis do not implement it.
+- Redis accepts only `[A-Za-z0-9_]` in a filterable key, and throws on a filter over a key that was
+  not declared when the index was made.
+- **A defect in what exists, reproduced with a failing test.** RAPTOR stores per-document summaries
+  under the document's own id, and the data manager never receives them. `ReindexStaleAsync` deletes
+  the document from the vector store and stores the data manager's chunks, so the summaries are
+  lost while the document is listed in `Reindexed`. With `StoreLeafChunks` off, the same run also
+  adds the leaves the host chose not to store.
+- The corpus RAPTOR tree, `raptor://corpus-tree`, has no version stamp and is not in the data
+  manager. No re-index reaches it, or the vectors in the RAPTOR leaf store.
+
+## Decisions
+
+Decisions 1 to 4 were put to the operator with options and chosen on 2026-12-26. The rest are
+proposed here.
+
+1. **#1104 is the next feature.**
+
+2. **Stamp every chunk, filter by option.** With `UseEmbeddingVersioning` on, each chunk written to
+   the vector store gets the metadata key `embedding_model`, holding the same identity the document
+   stamp holds, purpose profile included. A new `EmbeddingVersioningOptions.SearchActiveModelOnly`,
+   off in 3.x, makes vector search return only chunks with the active identity. Rejected: a stamp
+   with a warning only, and no chunk stamp at all.
+
+3. **Old chunks are stamped once, without re-embedding.** Rejected: hiding them until a re-index,
+   and an "or is missing" filter in every store.
+
+4. **Re-embedding stays in `ReindexStaleAsync`.** It gains progress. Rejected: a second, per-chunk
+   `IReembedder` with a new store capability.
+
+5. **The stamp goes on a copy, in the vector store only.** The data manager and the keyword index
+   keep the chunk as it was, so keyword search still finds chunks of every model. The key joins
+   `ReservedMetadataKeys`, so a connector that writes `embedding_model` itself fails at ingest, as
+   for every reserved key. The release notes name it.
+
+6. **Where the filter applies.** `VectorStoreBehavior`, and the dense arm of `EnsembleBehavior`. The
+   BM25 and sparse arms do not get it, since the dense model does not make their data. A native
+   hybrid query takes one filter for both halves, so on Azure AI Search and Weaviate it also hides
+   old chunks from the keyword half until they are re-embedded; the guide says so. A caller's own
+   filter on `embedding_model` is combined with it, so another value returns no dense results.
+
+7. **An unknown identity fails the search.** With the filter on and no resolvable model identity,
+   retrieval throws and names `EmbeddingVersioningOptions.ModelId`. Searching unfiltered would drop
+   the guarantee without a sign.
+
+8. **The one-off call uses what the version store knows.** `StampStoredChunksAsync(services,
+   unstampedModelId, ct)` writes each document's recorded model on its chunks, by a filter on
+   `document_id`. Chunks that still have no stamp get `unstampedModelId` when it is given, and are
+   otherwise counted in the result. It never replaces a stamp. RAPTOR summaries carry no
+   `document_id`, so they fall in the second group; the guide says to run the call before switching
+   models. A store that cannot set metadata gets a `NotSupportedException` that points to
+   `ReindexStaleAsync` with `IncludeUnstamped`.
+
+9. **The startup check counts documents per model.** The version store already holds that, so no
+   store needs a new capability. It logs a warning with the number of documents per model that is not
+   active, and the number of chunks without a stamp where the store can count them. It runs in the
+   background, as the untagged-chunk check does, and never stops the host.
+
+10. **Progress through a new overload.** `IProgress<ReindexProgress>` reports documents done, the
+    total to do and the current document id. Existing overloads keep their signatures.
+
+11. **RAPTOR joins the re-index as a participant,** as GraphRAG did in #1189. `UseRaptor` registers
+    an `IReindexParticipant`.
+    - Per document it reads the summaries by key before the delete, starting above the highest chunk
+      index the data manager holds. It re-embeds their stored text and stores them again with their
+      metadata, sparse vectors included. With `StoreLeafChunks` off it removes the leaves again.
+      A store that cannot look up every chunk fails the document, before anything is deleted.
+    - Per run it re-embeds the leaves and the corpus tree when their stamp is not the active model.
+      The leaf store records the model in a new nullable column. No LLM call is made. Leaves are
+      embedded separately from the chunks they copy, so a corpus-scope re-index embeds each leaf
+      twice, unless the embedding cache is on.
+
+12. **4.0.0 turns the filter on by default,** added to #1157. In 3.x the startup warning names the
+    option when stale documents exist and the filter is off.
+
+## Not in this work
+
+- **GraphRAG's own searches do not get the filter.** `ReindexStaleAsync` already re-embeds the graph
+  chunks with their document. Between a model switch and the re-index, graph search still compares
+  old vectors with new queries; the guide says so.
+- **Persistent conversation memory** keeps its own store and has no re-index.
+- **Members of a federated store filled by another application** carry no stamp, so the filter hides
+  them. The guide says to leave the option off there.
+
+## Acceptance criteria of the issue
+
+| Criterion | Met by |
+|---|---|
+| After a switch, dense search skips old chunks and keyword search finds them | Decisions 2, 5 and 6, except native hybrid |
+| After the re-embed, every chunk carries the new id and dense search covers it | Decisions 4 and 11 |
+| A cancelled run resumes without redoing finished work | Per document, as today; a test pins it |
+| Two exports of one model can be told apart | `EmbeddingVersioningOptions.ModelId`, as today |
+
+## Build order
+
+Each step is one pull request with its failing tests first.
+
+1. `fix`: the RAPTOR participant for per-document summaries. It repairs data loss and needs nothing
+   from the later steps, so it ships first.
+2. `feat`: the stamp on every write to the vector store, by ingest, re-index and the RAPTOR rebuild,
+   and `StampStoredChunksAsync`.
+3. `feat`: the corpus tree and the leaves in the RAPTOR participant.
+4. `feat`: `SearchActiveModelOnly`, the startup check and progress. This closes #1104.
+
+Step 3 comes before step 4, because the filter would otherwise hide a corpus tree that nothing can
+re-embed.
+
+## Tests to write first
+
+- A re-index of a document with RAPTOR summaries keeps them, with new vectors and the same metadata.
+  This one exists and fails on main.
+- The same with `StoreLeafChunks` off: only summaries are stored afterwards.
+- A store without chunk lookup: the document lands in `Failed`, and its chunks are still there.
+- An ingested chunk carries the stamp in the vector store and not in the data manager or BM25 index.
+- `StampStoredChunksAsync` over documents of two models writes each its own, replaces no stamp, and
+  counts what is left.
+- A corpus tree and its leaves of another model are re-embedded once, with no chat call.
+- With the filter on, a chunk of another model with the same width is absent from dense results and
+  present in keyword results. After the re-index it is back in the dense results.
+- The filter on with no identity throws; with the filter off nothing changes.
+- A run cancelled after the first document re-embeds only the others when it is started again.
+- Filtering on the stamp against pgvector, Qdrant and Redis in the Docker tier, Redis with the key
+  declared.

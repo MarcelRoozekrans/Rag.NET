@@ -1,5 +1,7 @@
-**Last updated:** 2026-12-26. **Next:** design #1104, embedding
-model versioning and re-embedding, on `feat/1104-embedding-model-versioning`. Finished work is in [STATE-archive.md](STATE-archive.md).
+**Last updated:** 2026-12-27. **Next:** the operator's approval of the design for #1104, embedding model
+stamps, in [the design record](../plans/2026-12-27-embedding-model-stamp-design.md), on
+`feat/1104-embedding-model-versioning`. Then its first step, a `fix`: `ReindexStaleAsync` loses RAPTOR's
+per-document summaries. Finished work is in [STATE-archive.md](STATE-archive.md).
 
 **#1352 merged** as #1365, `b20aa79d`, on 2026-12-26, tests only; #1352 is closed. In record mode `WireMockServerFixture`
 disposed its server and rebound the same port, which another process could take in between. The
