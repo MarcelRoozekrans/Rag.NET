@@ -17,12 +17,15 @@ internal sealed class DenseStoreView(InMemoryVectorStore inner) : IVectorStore, 
     /// <summary>Makes a write that holds one of the document's own chunks throw.</summary>
     public bool FailOwnWrites { get; set; }
 
+    /// <summary>Makes a write that holds a graph chunk throw.</summary>
+    public bool FailGraphWrites { get; set; }
+
     public bool SupportsDeleteFromChunkIndex => Trims;
 
     public bool SupportsDeleteChunkIndexRange => Trims;
 
     public Task StoreAsync(IReadOnlyList<EmbeddedChunk> chunks, CancellationToken cancellationToken = default) =>
-        FailOwnWrites && chunks.Any(c => c.Chunk.ChunkIndex >= 0)
+        (FailOwnWrites && chunks.Any(c => c.Chunk.ChunkIndex >= 0)) || (FailGraphWrites && chunks.Any(c => c.Chunk.ChunkIndex < 0))
             ? throw new IOException("write failed")
             : inner.StoreAsync(chunks, cancellationToken);
 

@@ -1,4 +1,6 @@
 using System.Globalization;
+using Microsoft.Extensions.Logging;
+using NSubstitute;
 using Rag.NET.Abstractions;
 using Rag.NET.Ingestion;
 using Rag.NET.Ingestion.Behaviors;
@@ -56,16 +58,44 @@ public class StorageReplacesItsDocumentTests
         Assert.Equal([0, 1, 3], await store.IndicesAsync("doc-1"));
     }
 
-    /// <summary>With RAPTOR's leaves left out and no summary, the batch can hold no chunk at all.</summary>
+    /// <summary>
+    /// A behaviour can empty the batch after chunking. That keeps the previous version in every
+    /// store, as a document that yields no chunks does, and another document in the batch is still
+    /// replaced.
+    /// </summary>
     [Fact]
-    public async Task AVersionThatStoresNoChunk_LeavesNoneOfItsOwn()
+    public async Task AVersionThatStoresNoChunk_KeepsThePreviousOneEverywhere()
     {
         using var store = new CapabilityStore { Range = true, Tail = true };
-        await store.SeedAsync("doc-1", -1, 0, 1);
+        await store.SeedAsync("doc-1", 0, 1);
+        await store.SeedAsync("custom://set", 0, 1);
+        var bm25 = new InMemoryBm25Index();
+        bm25.Add(new TextChunk { Text = "quokka", DocumentId = new DocumentId("doc-1"), ChunkIndex = 0 });
+        var dataManager = Substitute.For<IRagDataManager>();
+        var versions = Substitute.For<IEmbeddingVersionStore>();
+        var log = Substitute.For<ILogger<StorageBehavior>>();
+        log.IsEnabled(LogLevel.Warning).Returns(true);
+        var sut = new StorageBehavior
+        {
+            VectorStore = store,
+            Bm25Index = bm25,
+            DataManager = dataManager,
+            VersionStore = versions,
+            VersioningOptions = new EmbeddingVersioningOptions { ModelId = "b" },
+            Logger = log,
+        };
+        var ctx = Context(Embedded("custom://set", 0));
+        ctx.AdditionalAppendOnlyPurgeIds.Add("custom://set");
 
-        await StoreAsync(store);
+        _ = await sut.HandleAsync(
+            ctx, TestContext.Current.CancellationToken, (_, _) => throw new InvalidOperationException("storage is terminal"));
 
-        Assert.Equal([-1], await store.IndicesAsync("doc-1"));
+        Assert.Equal([0, 1], await store.IndicesAsync("doc-1"));
+        Assert.Equal([0], await store.IndicesAsync("custom://set"));
+        Assert.Single(bm25.Search("quokka", topK: 10));
+        Assert.DoesNotContain(dataManager.ReceivedCalls(), c => !Equals(c.GetArguments()[0], "custom://set"));
+        Assert.Empty(versions.ReceivedCalls());
+        Assert.Single(log.ReceivedCalls(), c => string.Equals(c.GetMethodInfo().Name, "Log", StringComparison.Ordinal));
     }
 
     /// <summary>Graph chunks share the document's id at negative indices, and are their router's to replace.</summary>

@@ -26,8 +26,9 @@ namespace Rag.NET.Ingestion.Behaviors;
 /// differ only on those paths.
 /// </para>
 /// <para>
-/// The price is that a failed ingest leaves the document missing until it is ingested again, where
-/// a plain re-ingest keeps the previous version.
+/// The price is that a failed ingest leaves the document missing until it is ingested again. A
+/// plain re-ingest removes nothing before the new version is ready to store, and on a store that can
+/// trim, nothing before it is written.
 /// </para>
 /// </summary>
 [Singleton(As = typeof(OverwriteBehavior))]

@@ -55,8 +55,16 @@ These follow from the four:
    one collection.
 
 10. **A shared store with neither delete** loses the document's graph chunks to decision 2's delete, so
-    there the router writes them after storage. It knows the store is shared when both are the same
-    object.
+    there they are written after storage's own chunks and before the document is stamped. The store
+    counts as shared when writes to both reach the same object, through a federation or decorator too.
+
+The review of the pull request added these:
+
+11. **A batch emptied after chunking follows decision 3,** in every store. RAPTOR no longer empties it:
+    a tree without a summary keeps its leaves, also with `StoreLeafChunks` off.
+
+12. **A write to Azure AI Search that stores only some chunks fails.** The SDK reports it as a success
+    unless asked, and the trim would then follow a write that had lost chunks.
 
 ## Limits
 

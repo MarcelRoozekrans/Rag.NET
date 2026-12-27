@@ -479,7 +479,8 @@ options.TargetClusterSize = 100; // Floor on cluster count — must be greater t
 
 [`ReindexStaleAsync`](ingestion.md#embedding-versioning--re-indexing) re-embeds the summaries of a
 per-document tree together with their document, from their stored text and without an LLM call.
-With `StoreLeafChunks` off, the document still holds only its summaries afterwards.
+With `StoreLeafChunks` off, the document still holds only its summaries afterwards. A document whose
+tree has no summary, because one cluster took every leaf, is stored with its leaves either way.
 
 **In releases before this fix, `ReindexStaleAsync` deleted those summaries** and reported the
 document as re-indexed. They were stored nowhere else, so re-ingest the affected documents to build

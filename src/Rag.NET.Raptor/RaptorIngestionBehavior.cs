@@ -145,14 +145,13 @@ public sealed partial class RaptorIngestionBehavior(
             activity,
             ct).ConfigureAwait(false);
 
-        // A skipped tree leaves the leaves as the document's only chunks, so they are stored
-        // whatever StoreLeafChunks says: dropping them too would store nothing at all.
-        if (summaryCount is null)
-            return await next(ctx, ct).ConfigureAwait(false);
+        if (summaryCount is not null)
+            activity?.SetRagNetTag("ragnet.raptor.summary.count", summaryCount);
 
-        activity?.SetRagNetTag("ragnet.raptor.summary.count", summaryCount);
-
-        if (!options.StoreLeafChunks)
+        // A skipped tree, or one that ended without a summary because one cluster took every leaf,
+        // leaves the leaves as the document's only chunks, so they are stored whatever
+        // StoreLeafChunks says: dropping them too would store nothing at all.
+        if (summaryCount > 0 && !options.StoreLeafChunks)
         {
             var summaries = ctx.EmbeddedChunks
                 .Where(c => c.Chunk.Metadata.ContainsKey("raptor_level"))

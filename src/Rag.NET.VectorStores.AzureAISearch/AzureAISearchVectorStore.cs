@@ -286,8 +286,12 @@ public sealed class AzureAISearchVectorStore
         })).ToList();
 
         var batch = IndexDocumentsBatch.Upload(documents);
-        await _searchClient.IndexDocumentsAsync(batch, cancellationToken: cancellationToken)
-            .ConfigureAwait(false);
+        // A batch stored in part answers 207, which the SDK returns as a success otherwise. An ingest
+        // then removes chunks its new version no longer has, so a lost one must fail first (#1368).
+        await _searchClient.IndexDocumentsAsync(
+            batch,
+            new IndexDocumentsOptions { ThrowOnAnyError = true },
+            cancellationToken: cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>

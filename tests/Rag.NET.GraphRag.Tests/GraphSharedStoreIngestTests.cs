@@ -81,6 +81,49 @@ public sealed class GraphSharedStoreIngestTests
         Assert.Equal(["third 0"], await TextsAsync(inner));
     }
 
+    /// <remarks>
+    /// The document store is often wrapped, by the resilience decorator or a federation, while the
+    /// graph chunk store was given the store itself. Writes to both still reach one store.
+    /// </remarks>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AWrappedDocumentStoreOverTheSharedStore_KeepsTheGraphChunks(bool wrapGraphToo)
+    {
+        using var inner = new InMemoryVectorStore();
+        using var secondary = new InMemoryVectorStore();
+        var store = new DenseStoreView(inner);
+        var documents = new FederatedVectorStore([store, secondary], new FederatedStoreOptions());
+        IVectorStore graph = wrapGraphToo
+            ? new FederatedVectorStore([store, secondary], new FederatedStoreOptions())
+            : store;
+
+        await IngestAsync(documents, graph, "old", 0, 1, -1, -2);
+        await IngestAsync(documents, graph, "new", 0, -1);
+
+        Assert.Equal(["new -1", "new 0"], await TextsAsync(inner));
+    }
+
+    /// <remarks>
+    /// The stamp says the document's vectors are current, so it must not be written when the graph
+    /// chunks could not be: a re-index would skip the document.
+    /// </remarks>
+    [Fact]
+    public async Task AFailedGraphWriteAfterStorage_LeavesTheDocumentUnstamped()
+    {
+        using var inner = new InMemoryVectorStore();
+        var store = new DenseStoreView(inner) { FailGraphWrites = true };
+        var versions = Substitute.For<IEmbeddingVersionStore>();
+
+        await Assert.ThrowsAsync<IOException>(
+            () => IngestAsync(store, store, [Chunk("new", 0), Chunk("new", -1)], versions));
+        Assert.Empty(versions.ReceivedCalls());
+
+        store.FailGraphWrites = false;
+        await IngestAsync(store, store, [Chunk("new", 0), Chunk("new", -1)], versions);
+        await versions.Received(1).SetAsync("doc1", "b", 1, Arg.Any<CancellationToken>());
+    }
+
     [Fact]
     public async Task OnASharedStoreThatCanOnlyDeleteADocument_AReportSetIsReplacedToo()
     {
@@ -135,7 +178,7 @@ public sealed class GraphSharedStoreIngestTests
     private static Task IngestAsync(IVectorStore documents, IVectorStore graph, string version, params int[] indices) =>
         IngestAsync(documents, graph, [.. indices.Select(i => Chunk(version, i))]);
 
-    private static async Task IngestAsync(IVectorStore documents, IVectorStore graph, EmbeddedChunk[] chunks)
+    private static async Task IngestAsync(IVectorStore documents, IVectorStore graph, EmbeddedChunk[] chunks, IEmbeddingVersionStore? versions = null)
     {
         var ctx = new IngestionContext
         {
@@ -144,7 +187,13 @@ public sealed class GraphSharedStoreIngestTests
         };
         ctx.EmbeddedChunks.AddRange(chunks);
         var router = new GraphChunkRoutingBehavior(new GraphChunkStore(graph), Substitute.For<IGraphStore>(), documents);
-        var storage = new StorageBehavior { VectorStore = documents, Bm25Index = new InMemoryBm25Index() };
+        var storage = new StorageBehavior
+        {
+            VectorStore = documents,
+            Bm25Index = new InMemoryBm25Index(),
+            VersionStore = versions,
+            VersioningOptions = new EmbeddingVersioningOptions { ModelId = "b" },
+        };
 
         _ = await router.HandleAsync(
             ctx,

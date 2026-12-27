@@ -113,7 +113,7 @@ public sealed class IngestionOptions
 }
 ```
 
-Ingesting a `DocumentId` again replaces the document, with or without `Overwrite`. A plain re-ingest writes the new version first and then removes the chunks it no longer has, so an ingest that fails keeps the old version in the vector store, or leaves a mix of the two when it fails partway. Ingest the document again to finish it.
+Ingesting a `DocumentId` again replaces the document, with or without `Overwrite`. A plain re-ingest writes the new version first and then removes the chunks it no longer has, so an ingest that fails before the write keeps the old version. A write that fails partway can leave a mix of the two in the vector store. Ingest the document again to finish it.
 
 `Overwrite = true` deletes the old version *before* the document is parsed, so it is gone whatever happens next, also when the new version fails to parse or yields no chunks. The price is that a failed ingest leaves the document missing until you ingest it again. Use it when the old version must not stay searchable; an ordinary refresh does not need it.
 
@@ -129,9 +129,9 @@ await pipeline.IngestAsync(stream, metadata,
 | GraphRAG graph and graph chunks | Replaced when the new version is written | Deleted before parsing, then written |
 | Parent chunk store | **Partial**: upserted on `(documentId, parentChunkIndex)` | **Partial**: only `IIngestor.DeleteAsync` removes parent chunks |
 
-**A new version without chunks keeps the old one.** An emptied file, or a scanned PDF without OCR, parses and yields nothing. A plain re-ingest then succeeds with `ChunksStored` 0, logs a warning that names the document, and leaves the old version searchable everywhere. Ingest it with `Overwrite`, or call `DeleteAsync`, to remove it.
+**A new version without chunks keeps the old one.** An emptied file, or a scanned PDF without OCR, parses and yields nothing; a behaviour of your own can also drop every chunk. A plain re-ingest then succeeds with `ChunksStored` 0, logs a warning that names the document, and leaves the old version searchable everywhere. Ingest it with `Overwrite`, or call `DeleteAsync`, to remove it.
 
-**On a vector store written outside this library** that cannot delete a range of chunk indices, or that holds sparse vectors it can neither clear nor replace, a plain re-ingest deletes the document's chunks just before it writes the new ones. A write that fails there leaves the document missing. See [Replacing a document without a gap](vector-stores.md#replacing-a-document-without-a-gap).
+**On a vector store written outside this library** that cannot delete a range of chunk indices, or that holds sparse vectors it can neither clear nor replace, a plain re-ingest deletes the document's chunks just before it writes the new ones, and a write that fails there leaves the document missing. A store that can at least delete from a chunk index up still writes first when the new chunks run from 0 without a gap and it has no sparse vectors to clear. See [Replacing a document without a gap](vector-stores.md#replacing-a-document-without-a-gap).
 
 **Before this release a plain re-ingest left surplus chunks behind** in the vector store: a 9-chunk document re-ingested as 5 chunks kept chunks 5 to 8 searchable (#1368). Ingest such a document once more to remove them.
 

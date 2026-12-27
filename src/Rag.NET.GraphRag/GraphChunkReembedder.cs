@@ -107,7 +107,7 @@ public sealed partial class GraphChunkReembedder : IReindexParticipant
     }
 
     /// <summary>Whether the graph chunk store is the document store.</summary>
-    private bool Shared => ReferenceEquals(_chunkStore.Store, _documentStore);
+    private bool Shared => _documentStore is not null && IWriteTargetLookup.SameTarget(_chunkStore.Store, _documentStore);
 
     /// <summary>
     /// Runs after a report set is read and re-embedded and before it is stored, so a test can

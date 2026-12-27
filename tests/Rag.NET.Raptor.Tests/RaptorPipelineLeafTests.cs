@@ -116,6 +116,36 @@ public class RaptorPipelineLeafTests
         Assert.Equal(after, await CountAsync(vectorStore, ct));
     }
 
+    /// <summary>
+    /// One cluster over every leaf ends the tree without a summary. The leaves are then all there is
+    /// of the document, so they are stored although <c>StoreLeafChunks</c> is off (#1368).
+    /// </summary>
+    [Fact]
+    public async Task ATreeWithoutSummaries_StoresTheLeaves_WhenStoreLeafChunksIsOff()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        _helpers.SetupChatClient("a summary");
+        _helpers.SetupEmbedder(8);
+        using var vectorStore = new InMemoryVectorStore();
+        await using var sp = new ServiceCollection()
+            .AddSingleton(_helpers.ChatClient)
+            .AddSingleton(_helpers.Embedder)
+            .AddSingleton<IVectorStore>(vectorStore)
+            .AddRagNet(rag => rag.UseRaptor(o =>
+            {
+                o.TreeScope = RaptorTreeScope.PerDocument;
+                o.StoreLeafChunks = false;
+                o.MinChunksForRaptor = 2;
+                o.MaxClusters = 2;
+            }))
+            .BuildServiceProvider();
+
+        var stored = await IngestAsync(sp.GetRequiredService<IIngestor>(), "doc-a", paragraphs: 2, ct);
+
+        Assert.Equal(2, stored);
+        Assert.Equal(2, await CountAsync(vectorStore, ct));
+    }
+
     private static async Task<int> CountAsync(InMemoryVectorStore store, CancellationToken ct) =>
         (await store.GetChunksAsync([.. Enumerable.Range(0, 100).Select(i => new ChunkKey("doc-a", i))], ct)).Count;
 }

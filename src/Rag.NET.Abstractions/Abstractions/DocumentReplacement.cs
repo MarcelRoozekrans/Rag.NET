@@ -16,6 +16,14 @@ internal static class DocumentReplacement
     internal const string RaptorCorpusTreeId = "raptor://corpus-tree";
 
     /// <summary>
+    /// The key in <c>IngestionContext.Extensions</c> of a write that has to follow storage's own, a
+    /// <c>Func&lt;CancellationToken, Task&gt;</c>, because storage may delete the whole document
+    /// first. <c>StorageBehavior</c> runs it before it updates any other store or stamps the
+    /// document, so a failure does not leave the document looking current (#1368).
+    /// </summary>
+    internal const string AfterVectorsStoredKey = "ragnet.after_vectors_stored";
+
+    /// <summary>
     /// Stores <paramref name="chunks"/>, replacing every document in
     /// <paramref name="replacedDocumentIds"/> wholesale.
     /// </summary>

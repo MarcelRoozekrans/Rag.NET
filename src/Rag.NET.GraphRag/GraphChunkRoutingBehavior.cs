@@ -79,6 +79,10 @@ public sealed class GraphChunkRoutingBehavior : IIngestionBehavior
     /// <summary>Creates the router, publishing report chunks in the order the graph store records.</summary>
     /// <param name="chunkStore">Where the graph's chunks go.</param>
     /// <param name="graphStore">The graph the report chunks were committed to.</param>
+    /// <remarks>
+    /// Pass the document store too when it is also the graph chunk store and cannot delete a range of
+    /// chunk indices: without it storage removes the graph chunks this router has just written.
+    /// </remarks>
     public GraphChunkRoutingBehavior(GraphChunkStore chunkStore, IGraphStore graphStore)
     {
         ArgumentNullException.ThrowIfNull(chunkStore);
@@ -91,10 +95,10 @@ public sealed class GraphChunkRoutingBehavior : IIngestionBehavior
     /// <param name="chunkStore">Where the graph's chunks go.</param>
     /// <param name="graphStore">The graph the report chunks were committed to.</param>
     /// <param name="documentStore">
-    /// The document vector store, compared with the graph chunk store to tell whether storage may
-    /// delete the document's graph chunks.
+    /// The document vector store. When it is the graph chunk store too and can only delete whole
+    /// documents, storage deletes the document's graph chunks, so they are written after it (#1368).
     /// </param>
-    internal GraphChunkRoutingBehavior(GraphChunkStore chunkStore, IGraphStore graphStore, IVectorStore documentStore)
+    public GraphChunkRoutingBehavior(GraphChunkStore chunkStore, IGraphStore graphStore, IVectorStore documentStore)
         : this(chunkStore, graphStore)
     {
         ArgumentNullException.ThrowIfNull(documentStore);
@@ -106,7 +110,9 @@ public sealed class GraphChunkRoutingBehavior : IIngestionBehavior
     /// store that cannot delete part of a document. They are then written after it.
     /// </summary>
     private bool StorageDeletesGraphChunks =>
-        ReferenceEquals(chunkStore.Store, documentStore) && !DocumentReplacement.CanSpareChunksBelowZero(chunkStore.Store);
+        documentStore is not null
+        && IWriteTargetLookup.SameTarget(chunkStore.Store, documentStore)
+        && !DocumentReplacement.CanSpareChunksBelowZero(documentStore);
 
     public async ValueTask<IngestionResult> HandleAsync(
         IngestionContext ctx,
@@ -161,15 +167,19 @@ public sealed class GraphChunkRoutingBehavior : IIngestionBehavior
         ctx.EmbeddedChunks.Clear();
         ctx.EmbeddedChunks.AddRange(keep);
 
-        var result = await next(ctx, ct).ConfigureAwait(false);
+        // Storage runs it before it stamps the document, so a failure does not leave the document
+        // looking current without its graph chunks.
         if (afterStorage.Count > 0)
-            await chunkStore.Store.StoreAsync(afterStorage, ct).ConfigureAwait(false);
+        {
+            Func<CancellationToken, Task> write = token => chunkStore.Store.StoreAsync(afterStorage, token);
+            ctx.Extensions[DocumentReplacement.AfterVectorsStoredKey] = write;
+        }
 
-        return result;
+        return await next(ctx, ct).ConfigureAwait(false);
     }
 
     /// <summary>
-    /// Stores the batch's graph chunks, and returns those left to write once storage has run.
+    /// Stores the batch's graph chunks, and returns those storage has to write after its own.
     /// </summary>
     private async Task<List<EmbeddedChunk>> StoreGraphChunksAsync(
         string documentId, List<EmbeddedChunk> graphChunks, List<EmbeddedChunk> reports, long generation, CancellationToken ct)

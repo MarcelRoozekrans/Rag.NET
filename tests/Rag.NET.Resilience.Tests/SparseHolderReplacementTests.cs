@@ -94,6 +94,24 @@ public sealed class SparseHolderReplacementTests
         Assert.Single(await primary.GetChunksAsync([new ChunkKey("custom://set", 0)], ct));
     }
 
+    /// <summary>
+    /// GraphRAG asks whether the document store and its own are one, and either can be wrapped
+    /// (#1368). A federation's secondary takes no writes, so it does not count.
+    /// </summary>
+    [Fact]
+    public void WritesThroughAnyStackOfWrappers_ReachTheSameStore()
+    {
+        using var primary = new InMemoryVectorStore();
+        using var secondary = new InMemoryVectorStore();
+        IVectorStore stacked = ResilientVectorStore.Create(
+            new FederatedVectorStore(
+                [ResilientVectorStore.Create(primary, Polly.ResiliencePipeline.Empty), secondary], new FederatedStoreOptions()),
+            Polly.ResiliencePipeline.Empty);
+
+        Assert.True(IWriteTargetLookup.SameTarget(stacked, primary));
+        Assert.False(IWriteTargetLookup.SameTarget(stacked, secondary));
+    }
+
     // Fails every write that holds a chunk of custom://set, so a delete-first replacement, which
     // deletes before that write, would lose the standing version. With denseWriteReplacesSparse it
     // cannot clear sparse vectors, and says its dense write replaces them instead.

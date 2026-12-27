@@ -49,7 +49,21 @@ public sealed class StorageBehavior : IIngestionBehavior
         activity?.SetRagNetTag("ragnet.chunk.count", ctx.EmbeddedChunks.Count);
         activity?.SetRagNetTag("ragnet.vector.store", VectorStore.GetType().Name);
 
-        await StoreVectorsAsync(ctx, ct).ConfigureAwait(false);
+        // A behaviour that emptied the batch after chunking leaves nothing to replace the document
+        // with, so the previous version stays in every store, as when a document yields no chunks
+        // (#1368). Under Overwrite it is already gone.
+        var keepsPrevious = ctx.Options?.Overwrite != true
+            && !ctx.EmbeddedChunks.Exists(c => c.Chunk.DocumentId == ctx.Metadata.DocumentId);
+        if (keepsPrevious)
+            RagPipelineLog.DocumentYieldedNoChunks((ILogger?)Logger ?? NullLogger.Instance, ctx.Metadata.DocumentId.Value);
+
+        await StoreVectorsAsync(ctx, keepsPrevious, ct).ConfigureAwait(false);
+        if (ctx.Extensions.TryGetValue(DocumentReplacement.AfterVectorsStoredKey, out var after)
+            && after is Func<CancellationToken, Task> write)
+        {
+            await write(ct).ConfigureAwait(false);
+        }
+
         await StoreSparseVectorsAsync(ctx, ct).ConfigureAwait(false);
 
         RagTelemetry.ChunksStored.Add(ctx.EmbeddedChunks.Count);
@@ -64,14 +78,16 @@ public sealed class StorageBehavior : IIngestionBehavior
         });
 
         // Storing is a replace, not an append — see RemovePreviousAppendOnlyEntries.
-        RemovePreviousAppendOnlyEntries(ctx);
+        RemovePreviousAppendOnlyEntries(ctx, keepsPrevious);
 
         foreach (ref readonly var ec in CollectionsMarshal.AsSpan(ctx.EmbeddedChunks))
             Bm25Index.Add(ec.Chunk);
 
-        DataManager?.Add(ctx.Metadata, ctx.Chunks);
-
-        await StampEmbeddingVersionAsync(ctx, ct).ConfigureAwait(false);
+        if (!keepsPrevious)
+        {
+            DataManager?.Add(ctx.Metadata, ctx.Chunks);
+            await StampEmbeddingVersionAsync(ctx, ct).ConfigureAwait(false);
+        }
 
         // Terminal — does not call next
         return new IngestionResult
@@ -118,10 +134,13 @@ public sealed class StorageBehavior : IIngestionBehavior
     /// The vector store's half is <see cref="StoreVectorsAsync"/>.
     /// </para>
     /// </summary>
-    private void RemovePreviousAppendOnlyEntries(IngestionContext ctx)
+    private void RemovePreviousAppendOnlyEntries(IngestionContext ctx, bool keepsPrevious)
     {
-        Bm25Index.Remove(ctx.Metadata.DocumentId);
-        DataManager?.Remove(ctx.Metadata.DocumentId);
+        if (!keepsPrevious)
+        {
+            Bm25Index.Remove(ctx.Metadata.DocumentId);
+            DataManager?.Remove(ctx.Metadata.DocumentId);
+        }
 
         // One ingest can carry chunks belonging to another document -- the corpus RAPTOR tree is
         // appended to whichever article triggered the rebuild, under raptor://corpus-tree. Purging
@@ -148,9 +167,10 @@ public sealed class StorageBehavior : IIngestionBehavior
     /// <para>
     /// The vector store upserts on <c>(documentId, chunkIndex)</c>, so a shorter version, or one
     /// with a smaller RAPTOR tree, used to leave the old surplus searchable (#1103, #1368). The new
-    /// chunks are written first and the surplus trimmed after, so a failed write keeps the previous
-    /// version. A store that cannot trim gets the document deleted before it is written; see
-    /// <see cref="DocumentReplacement"/>. A failed trim fails the ingest, so nothing records the
+    /// chunks are written first and the surplus trimmed after, so a failed write removes nothing,
+    /// though a store that writes in batches may already have replaced some chunks. A store that
+    /// cannot trim gets the document deleted before it is written, and a failed write leaves it
+    /// missing; see <see cref="DocumentReplacement"/>. A failed trim fails the ingest, so nothing records the
     /// document as current and a retry removes the surplus.
     /// </para>
     /// <para>
@@ -158,11 +178,11 @@ public sealed class StorageBehavior : IIngestionBehavior
     /// which may have been written to this same store moments ago; their router replaces them.
     /// </para>
     /// </remarks>
-    private Task StoreVectorsAsync(IngestionContext ctx, CancellationToken ct)
+    private Task StoreVectorsAsync(IngestionContext ctx, bool keepsPrevious, CancellationToken ct)
     {
         var documentId = ctx.Metadata.DocumentId.Value;
         var replaced = new List<ReplacedDocument>(ctx.AdditionalAppendOnlyPurgeIds.Count + 1);
-        if (!ctx.AdditionalAppendOnlyPurgeIds.Contains(documentId))
+        if (!keepsPrevious && !ctx.AdditionalAppendOnlyPurgeIds.Contains(documentId))
             replaced.Add(ReplacedDocument.OwnChunks(documentId));
 
         replaced.AddRange(ctx.AdditionalAppendOnlyPurgeIds.Select(ReplacedDocument.Whole));
