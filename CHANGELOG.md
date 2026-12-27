@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.14.0](https://github.com/MarcelRoozekrans/Rag.NET/compare/v3.13.2...v3.14.0) (2026-12-26)
+
+
+### Features
+
+* add FailOnTimeout to PII detection ([#1363](https://github.com/MarcelRoozekrans/Rag.NET/issues/1363)) ([da2ed7b](https://github.com/MarcelRoozekrans/Rag.NET/commit/da2ed7baa09caf69f057c34ae2ff012f46758e0a)), refs [#1359](https://github.com/MarcelRoozekrans/Rag.NET/issues/1359)
+
 ## [3.13.2](https://github.com/MarcelRoozekrans/Rag.NET/compare/v3.13.1...v3.13.2) (2026-12-26)
 
 
