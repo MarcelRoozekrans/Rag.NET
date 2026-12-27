@@ -1,5 +1,10 @@
-**Last updated:** 2026-12-26. **Next:** the second part of
-#1359, on `feat/1359-fail-on-timeout`. Finished work is in [STATE-archive.md](STATE-archive.md).
+**Last updated:** 2026-12-26. **Next:** a feature from the
+open work below, once #1352 is merged. Finished work is in [STATE-archive.md](STATE-archive.md).
+
+**#1352 fixed** on `fix/1352-wiremock-port`, tests only. In record mode `WireMockServerFixture`
+disposed its server and rebound the same port, which another process could take in between. The
+recording server now starts on a port of its own before the old one is disposed, so read `BaseUrl`
+after `LoadCassettes`. Replay mode never rebinds: WireMock.Net binds port 0 itself.
 
 **#1359, first part merged** as #1361, `5829baa3`, on 2026-12-26, a `fix`. `RegexOptions.NonBacktracking`
 does not always find the same matches: it can skip all but the last, dotnet/runtime#139906, filed from
@@ -9,8 +14,8 @@ pattern keeps the backtracking engine and a second per match. That reverts #1358
 headings, which 3.13.1 can miss. A generated regex on that engine takes the host's culture and default
 timeout unless it says otherwise; `NonBacktrackingTimeoutTests` guards the timeout.
 
-**#1359, second part**, a `feat` on `feat/1359-fail-on-timeout`: `PiiDetectionOptions.FailOnTimeout`,
-off in 3.x and on in 4.0.0, #1157, throws `SanitisationFailedException`, reported as
+**#1359, second part merged** as #1363, `da2ed7ba`, on 2026-12-26, a `feat`; #1359 is closed.
+`PiiDetectionOptions.FailOnTimeout`, off in 3.x and on in 4.0.0, #1157, throws `SanitisationFailedException`, reported as
 `RagError.SanitisationFailed`. The injection guards get no option, because their pattern cannot time
 out. Two `UsePiiDetection` calls now each keep their own options.
 
@@ -62,10 +67,11 @@ closes #1038 and #1069.
 **3.12.0 released** on 2026-12-26: release PR #1354, `dda12568`, with #1346.
 **3.13.0 released** on 2026-12-26: release PR #1356, `ec7991b8`, with #1355.
 **3.13.1 released** on 2026-12-26: release PR #1360, `13321fd3`, with #1358.
+**3.13.2 released** on 2026-12-26: release PR #1362, `73274aee`, with #1361. Release PR #1364, 3.14.0
+with #1363, waits for the operator.
 
 **Open work:**
 - gergroen's #1344 and #1345 add public API and need the operator's request before a merge.
-- Bugs: after #1359, #1352, the WireMock fixture that releases and rebinds its port in record mode.
 - Features: #1104, #1105, #1107, #1108 and #1235. #1107 and #1108 can reuse #1106's call budgets and
   #1103's `ModelFailureHandling`.
 - Blocked: #1207, remove the simulator's store-certificate override once dotnet/aspnetcore#70027

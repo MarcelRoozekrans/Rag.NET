@@ -1,3 +1,4 @@
+using System.Net.Sockets;
 using Rag.NET.Testing;
 using WireMock.RequestBuilders;
 using WireMock.ResponseBuilders;
@@ -52,6 +53,86 @@ public sealed class WireMockRecordModeTests
 
         Assert.Contains("/probe", recorded, StringComparison.Ordinal);
         Assert.DoesNotContain(SecretValue, recorded, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// #1352: switching to record mode must not depend on getting a released port back. A competitor
+    /// waits for the replay server's port and takes it the moment it is free, as another test
+    /// process can.
+    /// </summary>
+    [Fact]
+    public async Task RecordMode_StartsWhenAnotherListenerTakesTheReleasedPort()
+    {
+        using var upstream = WireMockServer.Start();
+        upstream
+            .Given(Request.Create().WithPath("/probe").UsingGet())
+            .RespondWith(Response.Create().WithStatusCode(200).WithBody("{\"ok\":true}"));
+
+        var cassettePath = Path.Combine(
+            Path.GetTempPath(), "ragnet-record-" + Guid.NewGuid().ToString("N"));
+
+        var fixture = new WireMockServerFixture();
+        await fixture.InitializeAsync();
+        try
+        {
+            var replayPort = fixture.Server.Ports[0];
+            using var stop = CancellationTokenSource.CreateLinkedTokenSource(
+                TestContext.Current.CancellationToken);
+            var competitor = Task.Factory.StartNew(
+                () => TakePortWhenFree(replayPort, stop.Token),
+                CancellationToken.None,
+                TaskCreationOptions.LongRunning,
+                TaskScheduler.Default);
+            try
+            {
+                fixture.LoadCassettesFrom(cassettePath, upstream.Url!, recordMode: true);
+
+                // The recording server was up before the replay port was released, so it cannot
+                // have that port. This holds even when the competitor is too slow to take it.
+                Assert.NotEqual(replayPort, fixture.Server.Ports[0]);
+
+                using var http = new HttpClient();
+                using var response = await http.GetAsync(
+                    new Uri(fixture.BaseUrl + "/probe"), TestContext.Current.CancellationToken);
+                response.EnsureSuccessStatusCode();
+            }
+            finally
+            {
+                await stop.CancelAsync();
+                (await competitor)?.Dispose();
+            }
+
+            Assert.Contains(
+                "/probe", await ReadRecordedMappingsAsync(cassettePath), StringComparison.Ordinal);
+        }
+        finally
+        {
+            await fixture.DisposeAsync();
+            TryDelete(cassettePath);
+        }
+    }
+
+    /// <summary>
+    /// Tries to listen on <paramref name="port"/> until it succeeds, or returns
+    /// <see langword="null"/> when stopped first.
+    /// </summary>
+    private static TcpListener? TakePortWhenFree(int port, CancellationToken stop)
+    {
+        while (!stop.IsCancellationRequested)
+        {
+            var listener = TcpListener.Create(port);   // both address families, as Kestrel binds
+            try
+            {
+                listener.Start();
+                return listener;
+            }
+            catch (SocketException)
+            {
+                listener.Dispose();
+            }
+        }
+
+        return null;
     }
 
     /// <summary>
