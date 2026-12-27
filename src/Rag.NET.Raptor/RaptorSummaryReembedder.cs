@@ -113,7 +113,8 @@ internal sealed class RaptorSummaryReembedder(
     /// ones behind it, without a gap. Every level summarises each chunk of the level below exactly
     /// once, so the tree ends at the last level that covers the one below it. When the first level
     /// does not cover the leaves, the child ids cannot be relied on and every summary is kept:
-    /// leaving one out deletes it.
+    /// leaving one out deletes it. An older summary whose children all still exist by index looks
+    /// current and is kept too; only the ingest that left it behind can tell (#1368).
     /// </remarks>
     private static IReadOnlyList<TextChunk> CurrentTree(IReadOnlyList<TextChunk> stored, IReadOnlyList<TextChunk> leaves)
     {

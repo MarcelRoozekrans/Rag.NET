@@ -35,6 +35,10 @@ public sealed class WriteTargetLookupTests : IDisposable
 
         Assert.Null(IWriteTargetLookup.Of(decorator));
 
+        // Behind another decorator nothing says what the innermost store is.
+        ((IVectorStoreDecorator)decorator).InnerStoreType.Returns(typeof(IVectorStoreDecorator));
+        Assert.Null(IWriteTargetLookup.Of(decorator));
+
         ((IVectorStoreDecorator)decorator).InnerStoreType.Returns(typeof(InMemoryVectorStore));
         Assert.Same(decorator, IWriteTargetLookup.Of(decorator));
     }

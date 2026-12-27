@@ -21,10 +21,14 @@ internal interface IWriteTargetLookup
     /// <param name="store">The store written to.</param>
     /// <returns>
     /// The lookup, or <see langword="null"/> when it cannot read back every chunk, or when the store
-    /// is a decorator over such a store and cannot say where its writes go.
+    /// is a decorator that cannot say where its writes go, over such a store or over another
+    /// decorator, which could hide one.
     /// </returns>
     static IChunkLookup? Of(IVectorStore store) =>
         store is IWriteTargetLookup target ? target.WriteTargetLookup
-        : store is IVectorStoreDecorator { InnerStoreType: var inner } && typeof(IWriteTargetLookup).IsAssignableFrom(inner) ? null
+        : store is IVectorStoreDecorator { InnerStoreType: var inner } && HidesTarget(inner) ? null
         : store as IChunkLookup is { SupportsLookupOfEveryChunk: true } lookup ? lookup : null;
+
+    private static bool HidesTarget(Type inner) =>
+        typeof(IWriteTargetLookup).IsAssignableFrom(inner) || typeof(IVectorStoreDecorator).IsAssignableFrom(inner);
 }

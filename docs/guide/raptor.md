@@ -510,9 +510,10 @@ ingestion embeds summaries with the pipeline's embedder too.
 it, an ingest replaces chunks by index and leaves any the new version no longer has, still with their
 old vectors. That happens when the document got shorter, and also for an unchanged document whose
 tree has fewer summaries this time, for example after lowering `MaxTreeDepth`, after a tree skipped
-by `OnModelFailure`, or because the clustering came out differently. A later
-`ReindexStaleAsync` removes the older tree's leftover summaries when it can tell them from the current
-tree. With `Overwrite` nothing old
+by `OnModelFailure`, or because the clustering came out differently. The
+ingest stamps the document as current, so `ReindexStaleAsync` skips it until the model changes again.
+Even then it removes only leftover summaries it can tell from the current tree: an old top summary
+whose children still exist by index stays (#1368). With `Overwrite` nothing old
 stays, but the document is deleted before it is parsed: if the ingest then fails, the document can
 be missing or partly stored until you ingest it again.
 
