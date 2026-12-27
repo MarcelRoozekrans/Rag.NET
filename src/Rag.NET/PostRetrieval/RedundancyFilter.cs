@@ -8,7 +8,7 @@ public static class RedundancyFilter
 {
     /// <summary>
     /// Filters out near-duplicate chunks using cosine similarity of their embeddings.
-    /// Re-embeds all chunks in a single batch call, then greedily accepts each chunk
+    /// Embeds all chunks in a single batch call, then greedily accepts each chunk
     /// only if its similarity to every previously accepted chunk is below <paramref name="threshold"/>.
     /// </summary>
     /// <remarks>Embeds without a purpose; the overload that takes <see cref="EmbeddingPurposeOptions"/> passes one.</remarks>
@@ -31,12 +31,25 @@ public static class RedundancyFilter
     /// <param name="embedder">The dense embedding generator.</param>
     /// <param name="threshold">The similarity at or above which a chunk counts as a duplicate.</param>
     /// <param name="cancellationToken">Cancels the embedding call.</param>
-    public static async Task<IReadOnlyList<SearchResult>> FilterAsync(
+    public static Task<IReadOnlyList<SearchResult>> FilterAsync(
         IReadOnlyList<SearchResult> results,
         EmbeddingPurposeOptions? embeddingPurpose,
         IEmbeddingGenerator<string, Embedding<float>> embedder,
         float threshold,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        FilterAsync(results, stored: null, embeddingPurpose, embedder, threshold, cancellationToken);
+
+    /// <summary>
+    /// The filter itself, with the vectors the store already holds: one per result, empty where it
+    /// has none, or <see langword="null"/> to embed them all.
+    /// </summary>
+    internal static async Task<IReadOnlyList<SearchResult>> FilterAsync(
+        IReadOnlyList<SearchResult> results,
+        ReadOnlyMemory<float>[]? stored,
+        EmbeddingPurposeOptions? embeddingPurpose,
+        IEmbeddingGenerator<string, Embedding<float>> embedder,
+        float threshold,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(results);
         ArgumentNullException.ThrowIfNull(embedder);
@@ -44,11 +57,9 @@ public static class RedundancyFilter
         if (results.Count == 0)
             return Array.Empty<SearchResult>();
 
-        var texts = results.Select(r => r.Chunk.Text).ToList();
-        var embeddings = await embedder.EmbedAsync(texts, EmbeddingPurpose.Document, embeddingPurpose, cancellationToken)
+        var vectors = await CandidateEmbeddings
+            .EmbedAsync(results, stored, embeddingPurpose, embedder, cancellationToken)
             .ConfigureAwait(false);
-
-        var vectors = embeddings.Select(e => e.Vector).ToArray();
         var accepted = new List<(SearchResult Result, ReadOnlyMemory<float> Vector)>();
 
         for (int i = 0; i < results.Count; i++)

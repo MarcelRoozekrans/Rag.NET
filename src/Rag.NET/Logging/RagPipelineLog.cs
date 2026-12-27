@@ -51,6 +51,9 @@ internal static partial class RagPipelineLog
     [LoggerMessage(EventId = 410492513, EventName = "mmr_candidate_count_less_than_top_k", Level = LogLevel.Warning, Message = "MmrCandidateCount ({CandidateCount}) is less than TopK ({TopK}); MMR may return fewer results than requested")]
     internal static partial void MmrCandidateCountLessThanTopK(ILogger logger, int candidateCount, int topK);
 
+    [LoggerMessage(EventId = 1384206957, EventName = "stored_embedding_lookup_failed", Level = LogLevel.Warning, Message = "Reading the candidates' stored embeddings failed; embedding the candidates instead")]
+    internal static partial void StoredEmbeddingLookupFailed(ILogger logger, Exception exception);
+
     [LoggerMessage(EventId = 526312510, EventName = "metadata_extraction_completed", Level = LogLevel.Debug, Message = "LLM metadata extraction produced {TagCount} tag(s) for chunk {ChunkIndex}")]
     internal static partial void MetadataExtractionCompleted(ILogger logger, int tagCount, int chunkIndex);
 

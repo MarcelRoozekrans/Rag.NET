@@ -132,6 +132,25 @@ public class PgVectorChunkLookupTests : IAsyncLifetime
         Assert.Equal("a0", only.Text);
     }
 
+    /// <summary>The embedding lookup returns the stored vector with its chunk, matched as pairs.</summary>
+    [Fact]
+    public async Task EmbeddedChunksComeBackByKeyWithTheirStoredVectors()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await StoreAsync(
+            Chunk("doc-a", 0, "a0"),
+            Chunk("doc-a", 1, "a1") with { Embedding = new ReadOnlyMemory<float>([0.25f, -2f, 3f]) },
+            Chunk("doc-b", 1, "b1"));
+
+        var found = await _sut.GetEmbeddedChunksAsync(
+            [new ChunkKey("doc-a", 1), new ChunkKey("missing", 0)], ct);
+
+        var only = Assert.Single(found);
+        Assert.Equal("a1", only.Chunk.Text);
+        Assert.Equal([0.25f, -2f, 3f], only.Embedding.ToArray());
+        Assert.Empty(await _sut.GetEmbeddedChunksAsync([], ct));
+    }
+
     /// <summary>No keys means no round trip and no rows.</summary>
     [Fact]
     public async Task NoKeysReturnsNothing()

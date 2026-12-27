@@ -18,7 +18,7 @@ namespace Rag.NET.PgVector;
 /// pipelines skip sparse work entirely instead of computing SPLADE vectors that nothing could
 /// store.
 /// </summary>
-public partial class PgVectorStore : IVectorStore, ICollectionManageable, IChunkLookup, IChunkMetadataCountable, IChunkMetadataWritable, IDisposable
+public partial class PgVectorStore : IVectorStore, ICollectionManageable, IChunkLookup, IChunkEmbeddingLookup, IChunkMetadataCountable, IChunkMetadataWritable, IDisposable
 {
     /// <summary>
     /// pgvector refuses to build an HNSW index on a column wider than this
@@ -297,9 +297,34 @@ public partial class PgVectorStore : IVectorStore, ICollectionManageable, IChunk
     /// <param name="keys">Chunk identities to fetch.</param>
     /// <param name="cancellationToken">Cancels the lookup.</param>
     /// <returns>The chunks that exist, in unspecified order.</returns>
-    public async Task<IReadOnlyList<TextChunk>> GetChunksAsync(
+    public Task<IReadOnlyList<TextChunk>> GetChunksAsync(
         IReadOnlyList<ChunkKey> keys,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        LookupAsync(LookupSql, keys, ReadChunk, cancellationToken);
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// The statement of <see cref="GetChunksAsync"/> with the <c>embedding</c> column added. It is
+    /// separate so that a caller that needs only the text does not transfer the vectors.
+    /// </remarks>
+    public Task<IReadOnlyList<EmbeddedChunk>> GetEmbeddedChunksAsync(
+        IReadOnlyList<ChunkKey> keys,
+        CancellationToken cancellationToken = default) =>
+        LookupAsync(
+            EmbeddingLookupSql,
+            keys,
+            static reader => new EmbeddedChunk
+            {
+                Chunk = ReadChunk(reader),
+                Embedding = reader.GetFieldValue<Vector>(4).Memory,
+            },
+            cancellationToken);
+
+    private async Task<IReadOnlyList<T>> LookupAsync<T>(
+        string sql,
+        IReadOnlyList<ChunkKey> keys,
+        Func<NpgsqlDataReader, T> read,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(keys);
 
@@ -317,18 +342,18 @@ public partial class PgVectorStore : IVectorStore, ICollectionManageable, IChunk
         var conn = await _dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using (conn.ConfigureAwait(false))
         {
-            var cmd = new NpgsqlCommand(LookupSql, conn);
+            var cmd = new NpgsqlCommand(sql, conn);
             await using (cmd.ConfigureAwait(false))
             {
                 cmd.Parameters.AddWithValue(documentIds);
                 cmd.Parameters.AddWithValue(chunkIndices);
 
-                var chunks = new List<TextChunk>(keys.Count);
+                var chunks = new List<T>(keys.Count);
                 var reader = await cmd.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
                 await using (reader.ConfigureAwait(false))
                 {
                     while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-                        chunks.Add(ReadChunk(reader));
+                        chunks.Add(read(reader));
                 }
 
                 return chunks;
@@ -468,6 +493,13 @@ public partial class PgVectorStore : IVectorStore, ICollectionManageable, IChunk
 
     private const string LookupSql = """
         SELECT c.document_id, c.chunk_index, c.text, c.metadata
+        FROM rag_chunks c
+        JOIN unnest($1::text[], $2::int[]) AS k(document_id, chunk_index)
+          ON c.document_id = k.document_id AND c.chunk_index = k.chunk_index
+        """;
+
+    private const string EmbeddingLookupSql = """
+        SELECT c.document_id, c.chunk_index, c.text, c.metadata, c.embedding
         FROM rag_chunks c
         JOIN unnest($1::text[], $2::int[]) AS k(document_id, chunk_index)
           ON c.document_id = k.document_id AND c.chunk_index = k.chunk_index

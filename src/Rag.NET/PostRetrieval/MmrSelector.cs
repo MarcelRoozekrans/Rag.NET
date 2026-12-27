@@ -43,14 +43,29 @@ public static class MmrSelector
     /// Trade-off weight: 1.0 = pure relevance, 0.0 = pure diversity.
     /// </param>
     /// <param name="cancellationToken">Cancels the embedding calls.</param>
-    public static async Task<IReadOnlyList<SearchResult>> SelectAsync(
+    public static Task<IReadOnlyList<SearchResult>> SelectAsync(
         string query,
         IReadOnlyList<SearchResult> candidates,
         EmbeddingPurposeOptions? embeddingPurpose,
         IEmbeddingGenerator<string, Embedding<float>> embedder,
         int topK,
         float lambda,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        SelectAsync(query, candidates, stored: null, embeddingPurpose, embedder, topK, lambda, cancellationToken);
+
+    /// <summary>
+    /// The selection itself, with the vectors the store already holds: one per candidate, empty where
+    /// it has none, or <see langword="null"/> to embed them all.
+    /// </summary>
+    internal static async Task<IReadOnlyList<SearchResult>> SelectAsync(
+        string query,
+        IReadOnlyList<SearchResult> candidates,
+        ReadOnlyMemory<float>[]? stored,
+        EmbeddingPurposeOptions? embeddingPurpose,
+        IEmbeddingGenerator<string, Embedding<float>> embedder,
+        int topK,
+        float lambda,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(candidates);
         ArgumentNullException.ThrowIfNull(embedder);
@@ -63,7 +78,8 @@ public static class MmrSelector
 
         var k = Math.Min(topK, candidates.Count);
 
-        var (queryVec, chunkVecs) = await EmbedAsync(query, candidates, embedder, embeddingPurpose, cancellationToken)
+        var (queryVec, chunkVecs) = await CandidateEmbeddings
+            .EmbedWithQueryAsync(query, candidates, stored, embeddingPurpose, embedder, cancellationToken)
             .ConfigureAwait(false);
 
         var selected = new List<(SearchResult Result, ReadOnlyMemory<float> Vector)>(k);
@@ -98,37 +114,5 @@ public static class MmrSelector
         }
 
         return selected.Select(s => s.Result).ToList();
-    }
-
-    /// <summary>
-    /// Embeds the query and the candidates. Without a hook this is the single batch MMR has always
-    /// made, so a host that registers none sees the same calls (#888).
-    /// </summary>
-    private static async Task<(ReadOnlyMemory<float> Query, ReadOnlyMemory<float>[] Candidates)> EmbedAsync(
-        string query,
-        IReadOnlyList<SearchResult> candidates,
-        IEmbeddingGenerator<string, Embedding<float>> embedder,
-        EmbeddingPurposeOptions? embeddingPurpose,
-        CancellationToken cancellationToken)
-    {
-        var chunkTexts = candidates.Select(r => r.Chunk.Text).ToList();
-
-        if (embeddingPurpose is null)
-        {
-            var allTexts = new List<string>(chunkTexts.Count + 1) { query };
-            allTexts.AddRange(chunkTexts);
-
-            var allEmbeddings = await embedder.GenerateAsync(allTexts, cancellationToken: cancellationToken)
-                .ConfigureAwait(false);
-            return (allEmbeddings[0].Vector, allEmbeddings.Skip(1).Select(e => e.Vector).ToArray());
-        }
-
-        var queryEmbeddings = await embedder
-            .EmbedAsync([query], EmbeddingPurpose.Query, embeddingPurpose, cancellationToken)
-            .ConfigureAwait(false);
-        var chunkEmbeddings = await embedder
-            .EmbedAsync(chunkTexts, EmbeddingPurpose.Document, embeddingPurpose, cancellationToken)
-            .ConfigureAwait(false);
-        return (queryEmbeddings[0].Vector, chunkEmbeddings.Select(e => e.Vector).ToArray());
     }
 }

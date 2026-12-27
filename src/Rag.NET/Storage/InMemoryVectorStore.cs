@@ -15,7 +15,7 @@ namespace Rag.NET.Storage;
 /// vectors instead of duplicating them.
 /// Intended for tests, samples, and small corpora — nothing is persisted.
 /// </summary>
-public sealed class InMemoryVectorStore : IVectorStore, ISparseSearchable, IChunkLookup, IChunkMetadataCountable, IChunkMetadataWritable, IDisposable
+public sealed class InMemoryVectorStore : IVectorStore, ISparseSearchable, IChunkLookup, IChunkEmbeddingLookup, IChunkMetadataCountable, IChunkMetadataWritable, IDisposable
 {
     private readonly ReaderWriterLockSlim _lock = new();
 
@@ -233,6 +233,36 @@ public sealed class InMemoryVectorStore : IVectorStore, ISparseSearchable, IChun
         }
 
         return Task.FromResult<IReadOnlyList<TextChunk>>(found);
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// A chunk stored only through <see cref="StoreSparseAsync"/> is absent, unlike in
+    /// <see cref="GetChunksAsync"/>: it has no entry in the dense index.
+    /// </remarks>
+    public Task<IReadOnlyList<EmbeddedChunk>> GetEmbeddedChunksAsync(
+        IReadOnlyList<ChunkKey> keys, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(keys);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var found = new List<EmbeddedChunk>(keys.Count);
+
+        _lock.EnterReadLock();
+        try
+        {
+            for (var i = 0; i < keys.Count; i++)
+            {
+                if (_dense.TryGetValue((keys[i].DocumentId, keys[i].ChunkIndex), out var entry))
+                    found.Add(entry.Embedded);
+            }
+        }
+        finally
+        {
+            _lock.ExitReadLock();
+        }
+
+        return Task.FromResult<IReadOnlyList<EmbeddedChunk>>(found);
     }
 
     /// <inheritdoc />
