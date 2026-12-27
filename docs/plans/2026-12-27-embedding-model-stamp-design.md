@@ -158,7 +158,9 @@ re-embed.
    participant hands its chunks to the run as `IReindexWrite.DocumentChunks`, and the run replaces
    the document through `DocumentReplacement`, which writes first and trims after where the store
    can delete a range of indices. This changes the re-index of every document, not only RAPTOR's.
-   Any other store, or leaves numbered with gaps, still has the document deleted first.
+   Any other store, or leaves numbered with gaps, still has the document deleted first. A collection
+   recreated for another vector width has no summaries left to read, so those documents are
+   re-ingested. A half-written document looks fresh after a switch back to the old model: #1367.
    A federation is read through its primary, because that is where the write goes.
 
 The amendments below come from the review of step 1, 2026-12-27. They correct steps 2 and 4.

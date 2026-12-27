@@ -486,10 +486,23 @@ document as re-indexed. They were stored nowhere else, so re-ingest the affected
 their trees again.
 
 The run overwrites the document in place and removes leftovers afterwards, so a run that fails or is
-cancelled leaves the summaries in the store, and the next run finishes the document. That needs a
-vector store that can delete a range of chunk indices, as every bundled one can, and leaf chunks
-numbered without gaps, as the bundled chunkers number them. Otherwise the document is deleted first, and
-a failure after that loses its summaries: re-ingest it.
+cancelled leaves the summaries in the store, and the next run finishes the document. That needs:
+
+- a vector store that can delete a range of chunk indices and, if it holds sparse vectors, can clear or
+  replace those, as every bundled store can;
+- leaf chunks numbered without gaps, as the bundled chunkers number them.
+
+Otherwise the document is deleted first, and a write that fails after that loses its summaries:
+re-ingest it. With `StoreLeafChunks` off, a store that cannot delete a range refuses the document
+before anything changes.
+
+**If you recreate the collection, re-ingest instead.** A switch to a model with another vector width
+needs a new collection on Qdrant and pgvector, and the summaries go with the old one. The re-index
+then stores the leaves alone and reports the document as re-indexed.
+
+**Summaries are re-embedded with the pipeline's embedder,** also when `RaptorOptions.SummaryEmbedder`
+is set, because queries are embedded with that model and the document's stamp names it. If summary
+text may not go to that provider, do not run `ReindexStaleAsync`; re-ingest the documents.
 
 The corpus tree and the leaf store are not covered. After a model switch under `Corpus` scope,
 re-ingest the documents, which replaces their leaves, and then call

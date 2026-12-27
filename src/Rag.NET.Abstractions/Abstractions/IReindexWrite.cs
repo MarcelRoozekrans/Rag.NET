@@ -10,11 +10,20 @@ public interface IReindexWrite
     /// id and at indices the document's own chunks do not use.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// The run stores them together with the document's chunks and regenerates their sparse vectors
-    /// with them, so <see cref="WriteAsync"/> does not store them again. On a store that can delete a
-    /// range of chunk indices the run writes in place and removes what is left over afterwards, so a
-    /// failed run never leaves the store without them. Empty by default: a participant that keeps
-    /// its chunks elsewhere has none.
+    /// with them, so <see cref="WriteAsync"/> does not store them again. Empty by default: a
+    /// participant that keeps its chunks elsewhere has none.
+    /// </para>
+    /// <para>
+    /// <b>When the run writes in place.</b> It writes first and removes leftovers after, so a failed
+    /// write never leaves the store without these chunks, when the store reports
+    /// <see cref="IVectorStore.SupportsDeleteChunkIndexRange"/>; when a store that holds sparse
+    /// vectors can clear them, <see cref="ISparseSearchable.SupportsDeleteSparseVectors"/>, or
+    /// replaces them on a dense write, <see cref="ISparseSearchable.DenseWriteReplacesSparseVectors"/>;
+    /// and when these chunks and the document's own together use each index of one unbroken range
+    /// once. Otherwise it deletes the document first, and a failed write can lose them.
+    /// </para>
     /// </remarks>
     IReadOnlyList<EmbeddedChunk> DocumentChunks => [];
 

@@ -119,8 +119,8 @@ public static class RagPipelineReindexExtensions
     /// Per stale document, holding its lock: read the chunks, check the stamp, prepare every
     /// participant, embed the chunks, replace the document in <paramref name="vectorStore"/> with them
     /// and the participants' <see cref="IReindexWrite.DocumentChunks"/>, regenerate sparse vectors,
-    /// write every prepared participant, stamp. A store that can delete a range of chunk indices is
-    /// written in place and trimmed after; any other store has the document deleted first. A failure in
+    /// write every prepared participant, stamp. The document is written in place and trimmed after
+    /// where <see cref="IReindexWrite.DocumentChunks"/> says that is possible; otherwise it is deleted first. A failure in
     /// any step fails the document, which keeps its old stamp, so the next run retries it with every
     /// participant.
     /// </para>
@@ -463,7 +463,7 @@ public static class RagPipelineReindexExtensions
         // The participants' chunks go in the same replacement, so they are never absent when the
         // store can write in place (#1104). Anything else under the id, such as chunks beyond the
         // current count, is in the wrong embedding space and goes. The replacement writes first and
-        // trims after where the store can delete a range of indices, and deletes first otherwise.
+        // trims after where it can, and deletes first otherwise; its remarks give the conditions.
         // Sparse vectors are covered too: it clears those a dense write leaves behind.
         embedded.AddRange(participantChunks);
         await DocumentReplacement.StoreReplacingAsync(vectorStore, embedded, [documentId], ct).ConfigureAwait(false);

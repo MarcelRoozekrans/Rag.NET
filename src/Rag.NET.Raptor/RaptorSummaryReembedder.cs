@@ -20,8 +20,8 @@ namespace Rag.NET.Raptor;
 /// </para>
 /// <para>
 /// <b>Summaries exist only in the vector store,</b> so they are handed to the run as
-/// <see cref="IReindexWrite.DocumentChunks"/>. On a store that can delete a range of chunk indices
-/// they are overwritten in place and never absent, whatever fails.
+/// <see cref="IReindexWrite.DocumentChunks"/>, whose remarks say when the run overwrites them in
+/// place. When it cannot, it deletes the document first, and a failed write then loses them.
 /// </para>
 /// <para>
 /// The corpus tree of <see cref="RaptorTreeScope.Corpus"/> belongs to no document and is not
