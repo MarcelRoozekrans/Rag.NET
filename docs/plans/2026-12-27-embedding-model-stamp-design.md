@@ -90,7 +90,7 @@ approved with this record.
     an `IReindexParticipant`.
     - Per document it reads the summaries by key before the delete, starting above the highest chunk
       index the data manager holds. It re-embeds their stored text and stores them again with their
-      metadata, sparse vectors included. With `StoreLeafChunks` off it removes the leaves again.
+      metadata, sparse vectors included. With `StoreLeafChunks` off the run stores the summaries alone.
       A store that cannot look up every chunk fails the document, before anything is deleted.
     - Per run it re-embeds the leaves and the corpus tree when their stamp is not the active model.
       The leaf store records the model in a new nullable column. No LLM call is made. Leaves are

@@ -542,6 +542,9 @@ public partial class ReindexStaleTests
 
         Assert.Equal(["doc-1"], retried.Reindexed);
         Assert.Equal([0, 1, 2], await store.IndicesAsync());
+        var stored = await store.Inner.GetChunksAsync(
+            [new ChunkKey("doc-1", 0), new ChunkKey("doc-1", 1)], TestContext.Current.CancellationToken);
+        Assert.Equal(["a", "b"], stored.OrderBy(c => c.ChunkIndex).Select(c => c.Text), StringComparer.Ordinal);
         Assert.Equal(CurrentModel, versionStore.Rows["doc-1"].ModelId);
     }
 }

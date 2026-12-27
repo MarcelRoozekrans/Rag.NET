@@ -493,8 +493,7 @@ cancelled leaves the summaries in the store, and the next run finishes the docum
 - leaf chunks numbered without gaps, as the bundled chunkers number them.
 
 Otherwise the document is deleted first, and a write that fails after that loses its summaries:
-re-ingest it. With `StoreLeafChunks` off, a store that cannot delete a range refuses the document
-before anything changes.
+re-ingest it.
 
 **If you recreate the collection, re-ingest instead.** A switch to a model with another vector width
 needs a new collection on Qdrant and pgvector, and the summaries go with the old one. The re-index
@@ -506,10 +505,13 @@ text may not go to that provider, do not run `ReindexStaleAsync`. Set
 `SummaryEmbedder` to a permitted provider of the same model and re-ingest the documents: without it,
 ingestion embeds summaries with the pipeline's embedder too.
 
-**Where this section says to re-ingest:** an unchanged document replaces all its chunks. A document
-that got shorter leaves its previous last chunks in the store, unless you ingest it with
-`IngestionOptions.Overwrite`. That deletes the document before it is parsed, so if the ingest then
-fails, the document is gone until you ingest it again.
+**Where this section says to re-ingest,** decide whether to set `IngestionOptions.Overwrite`. Without
+it, an ingest replaces chunks by index and leaves any the new version no longer has, still with their
+old vectors. That happens when the document got shorter, and also for an unchanged document whose
+tree has fewer summaries this time, for example after lowering `MaxTreeDepth`, after a tree skipped
+by `OnModelFailure`, or because the clustering came out differently. With `Overwrite` nothing old
+stays, but the document is deleted before it is parsed: if the ingest then fails, the document can
+be missing or partly stored until you ingest it again.
 
 The corpus tree and the leaf store are not covered. After a model switch under `Corpus` scope,
 re-ingest the documents, which replaces their leaves, and then call

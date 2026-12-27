@@ -319,7 +319,7 @@ public static class RagPipelineReindexExtensions
             }
 
             var dimension = await ReindexChunksAsync(
-                embedding, vectorStore, sparseGenerator, chunks, [.. writes.SelectMany(w => w.DocumentChunks)],
+                embedding, vectorStore, sparseGenerator, OwnChunks(chunks, writes), [.. writes.SelectMany(w => w.DocumentChunks)],
                 documentId, log, ct).ConfigureAwait(false);
 
             foreach (var write in writes)
@@ -430,6 +430,12 @@ public static class RagPipelineReindexExtensions
     }
 
     /// <summary>
+    /// The document's own chunks to store: none when a participant's chunks are stored in their place.
+    /// </summary>
+    private static IReadOnlyList<TextChunk> OwnChunks(IReadOnlyList<TextChunk> chunks, List<IReindexWrite> writes) =>
+        writes.Exists(w => w.ReplacesDocumentsOwnChunks && w.DocumentChunks.Count > 0) ? [] : chunks;
+
+    /// <summary>
     /// Refuses a participant whose document chunks live in another store than the run writes to,
     /// before it reads or embeds anything.
     /// </summary>
@@ -507,7 +513,7 @@ public static class RagPipelineReindexExtensions
         await DocumentReplacement.StoreReplacingAsync(vectorStore, embedded, [documentId], ct).ConfigureAwait(false);
         await RegenerateSparseAsync(vectorStore, sparseGenerator, embedded, documentId, logger, ct).ConfigureAwait(false);
 
-        return vectors[0].Length;
+        return embedded[0].Embedding.Length;
     }
 
     /// <summary>

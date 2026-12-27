@@ -75,14 +75,6 @@ internal sealed class RaptorSummaryReembedder(
             return null;
         }
 
-        if (!options.StoreLeafChunks && !store.SupportsDeleteChunkIndexRange)
-        {
-            throw new InvalidOperationException(
-                $"Document '{documentId}' is stored as RAPTOR summaries only, because RaptorOptions.StoreLeafChunks is "
-                + $"false. {store.GetType().Name} cannot delete a range of chunk indices, so the re-index could not "
-                + "remove the leaf chunks it stores. Re-ingest the document instead.");
-        }
-
         var vectors = await embedding.EmbedDocumentsAsync([.. summaries.Select(s => s.Text)], cancellationToken)
             .ConfigureAwait(false);
         var embedded = new List<EmbeddedChunk>(summaries.Count);
@@ -91,7 +83,7 @@ internal sealed class RaptorSummaryReembedder(
             embedded.Add(new EmbeddedChunk { Chunk = summaries[i], Embedding = vectors[i] });
         }
 
-        return new Write(store, documentId, options.StoreLeafChunks ? [] : leaves, embedded);
+        return new Write(embedded, summariesOnly: !options.StoreLeafChunks);
     }
 
     /// <inheritdoc/>
@@ -139,22 +131,13 @@ internal sealed class RaptorSummaryReembedder(
         }
     }
 
-    /// <summary>Hands the summaries to the run, and removes the leaves the host chose not to store.</summary>
-    private sealed class Write(
-        IVectorStore store,
-        string documentId,
-        IReadOnlyList<TextChunk> unwantedLeaves,
-        IReadOnlyList<EmbeddedChunk> summaries) : IReindexWrite
+    /// <summary>Hands the summaries to the run, which stores them; there is nothing else to write.</summary>
+    private sealed class Write(IReadOnlyList<EmbeddedChunk> summaries, bool summariesOnly) : IReindexWrite
     {
         public IReadOnlyList<EmbeddedChunk> DocumentChunks => summaries;
 
-        public Task WriteAsync(CancellationToken cancellationToken = default) =>
-            unwantedLeaves.Count == 0
-                ? Task.CompletedTask
-                : store.DeleteByDocumentIdAsync(
-                    documentId,
-                    unwantedLeaves.Min(l => l.ChunkIndex),
-                    unwantedLeaves.Max(l => l.ChunkIndex),
-                    cancellationToken);
+        public bool ReplacesDocumentsOwnChunks => summariesOnly;
+
+        public Task WriteAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
     }
 }

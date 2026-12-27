@@ -65,17 +65,23 @@ public sealed class RaptorReindexTests : IDisposable
         Assert.Contains(hits, h => h.Chunk.ChunkIndex == after[0].ChunkIndex);
     }
 
-    [Fact]
-    public async Task Reindex_WithoutStoredLeaves_StoresOnlyTheSummaries()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Reindex_WithoutStoredLeaves_NeverWritesALeaf(bool canDeleteRange)
     {
         var ct = TestContext.Current.CancellationToken;
+        _store.CanDeleteRange = canDeleteRange;
         await using var sp = Build(o => o.StoreLeafChunks = false);
         await IngestAsync(sp, ct);
         var before = await StoredAsync(ct);
         Assert.NotEmpty(before);
         Assert.All(before, c => Assert.True(IsSummary(c), "ingestion should store summaries only"));
+        _store.Written.Clear();
 
         var result = await SwitchModelAndReindexAsync(sp, ct);
+
+        Assert.All(_store.Written, c => Assert.True(IsSummary(c), "the re-index should write summaries only"));
 
         Assert.Equal([DocumentId], result.Reindexed);
         Assert.Equal(before.Select(c => c.ChunkIndex), (await StoredAsync(ct)).Select(c => c.ChunkIndex));
@@ -288,20 +294,6 @@ public sealed class RaptorReindexTests : IDisposable
     public void TheParticipant_NamesTheStoreItsSummariesAreIn() =>
         Assert.Same(_store, ((IReindexParticipant)Participant(new RaptorOptions())).DocumentStore);
 
-    [Fact]
-    public async Task Prepare_WithoutStoredLeaves_OnAStoreThatCannotDeleteARange_Fails()
-    {
-        var ct = TestContext.Current.CancellationToken;
-        _store.CanDeleteRange = false;
-        _tracked = [Chunk(0, summary: false)];
-        await _store.StoreAsync([new EmbeddedChunk { Chunk = Chunk(1, summary: true), Embedding = new float[8] }], ct);
-
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(
-            () => Participant(new RaptorOptions { StoreLeafChunks = false }).PrepareDocumentAsync(DocumentId, Embedding(), ct));
-
-        Assert.Contains(nameof(RaptorOptions.StoreLeafChunks), error.Message, StringComparison.Ordinal);
-    }
-
     private RaptorSummaryReembedder Participant(RaptorOptions options)
     {
         options.TreeScope = RaptorTreeScope.PerDocument;
@@ -428,16 +420,21 @@ public sealed class RaptorReindexTests : IDisposable
 
         public bool FailSummaryWrites { get; set; }
 
+        public List<TextChunk> Written { get; } = [];
+
         public bool SupportsChunkLookup => CanLookUp;
 
         public bool CanDeleteRange { get; set; } = true;
 
         public bool SupportsDeleteChunkIndexRange => CanDeleteRange;
 
-        public Task StoreAsync(IReadOnlyList<EmbeddedChunk> chunks, CancellationToken cancellationToken = default) =>
-            FailSummaryWrites && chunks.Any(c => IsSummary(c.Chunk))
-                ? throw new InvalidOperationException("the store is down")
-                : Inner.StoreAsync(chunks, cancellationToken);
+        public Task StoreAsync(IReadOnlyList<EmbeddedChunk> chunks, CancellationToken cancellationToken = default)
+        {
+            if (FailSummaryWrites && chunks.Any(c => IsSummary(c.Chunk)))
+                throw new InvalidOperationException("the store is down");
+            Written.AddRange(chunks.Select(c => c.Chunk));
+            return Inner.StoreAsync(chunks, cancellationToken);
+        }
 
         public Task<IReadOnlyList<SearchResult>> SearchAsync(
             ReadOnlyMemory<float> queryEmbedding, SearchOptions options, CancellationToken cancellationToken = default) =>

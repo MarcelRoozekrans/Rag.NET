@@ -28,6 +28,16 @@ public interface IReindexWrite
     /// </remarks>
     IReadOnlyList<EmbeddedChunk> DocumentChunks => [];
 
+    /// <summary>
+    /// Whether <see cref="DocumentChunks"/> are all the document store holds of this document, so the
+    /// run neither embeds nor stores the document's own chunks.
+    /// </summary>
+    /// <remarks>
+    /// For a document whose ingestion stored something in place of its chunks, such as RAPTOR
+    /// summaries without their leaves. Ignored when <see cref="DocumentChunks"/> is empty.
+    /// </remarks>
+    bool ReplacesDocumentsOwnChunks => false;
+
     /// <summary>Stores the re-embedded vectors that are not in <see cref="DocumentChunks"/>. Runs after the document's own chunks are stored.</summary>
     /// <param name="cancellationToken">Cancels the write.</param>
     /// <returns>A task that completes when written.</returns>
