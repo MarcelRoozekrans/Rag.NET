@@ -214,18 +214,26 @@ both to the store they wrap. An `IVectorStore` written outside this library keep
 Graph chunks are numbered down from -1, so a shorter version of them leaves its surplus below the
 new run, where the tail delete does not reach. `DeleteByDocumentIdAsync(documentId, fromChunkIndex,
 toChunkIndex)` takes both bounds, inclusive, and is reported by `SupportsDeleteChunkIndexRange`. With
-it, a replaced document's new chunks only have to hold a contiguous run, `0..n-1` or `-n..-1`: they
-are written first, and everything below and above the run is trimmed after. A failed write skips
+it, a replaced document's new chunks are written first, and every index they do not use is trimmed
+after: below them, above them, and in any gap between them, with one delete each. A failed write skips
 the trim, so nothing goes missing, though a store that writes in batches may already have replaced
 part of the document. Every store in this
 library implements it too, and the decorators forward it.
 
-The library replaces documents this way wherever it replaces one wholesale: the corpus RAPTOR tree,
-in the ingest path and in `RaptorTreeRebuilder`; any other id a behaviour adds to
-`IngestionContext.AdditionalAppendOnlyPurgeIds`; and GraphRAG's graph chunks and community report
-sets, on ingest and on re-index. On a store with only the tail delete, only the corpus tree is
-replaced write-first, because the library numbers it from 0 in every version. A new run with a gap
-or a duplicate index falls back to deleting first.
+The library replaces documents this way everywhere: the document on every ingest and re-index, RAPTOR
+summaries included; the corpus RAPTOR tree, in the ingest path and in `RaptorTreeRebuilder`; any other
+id a behaviour adds to `IngestionContext.AdditionalAppendOnlyPurgeIds`; and GraphRAG's graph chunks and
+community report sets. So each ingested document costs at least one delete call after its write. Azure
+AI Search, Pinecone and Qdrant also look the document's chunks up for it. Azure AI Search and Pinecone
+show a write in such a lookup only after a short delay, so a document ingested twice in quick
+succession can keep surplus chunks of the first version there. The next ingest removes them.
+
+An ingest replaces a document's own chunks from index 0 up, and GraphRAG replaces the graph chunks
+below 0, so neither removes the other's when both go to one store.
+
+On a store with only the tail delete, an ingested document and the corpus tree are written first when
+their new chunks run from 0 without a gap. Anything else is deleted first there, and everything is on
+a store with neither delete.
 
 A dense write does not replace a sparse vector on every store: PgVector leaves its sparse column
 alone, and the in-memory store keeps sparse entries apart. Writing first would leave the previous

@@ -113,28 +113,29 @@ public sealed class IngestionOptions
 }
 ```
 
-When `Overwrite = true`, the pipeline calls `IVectorStore.DeleteByDocumentIdAsync` before the document is parsed, purging the previous version's vectors outright. That up-front vector-store delete is what `Overwrite` exclusively buys, together with one GraphRAG equivalent: with `UseGraphRag` or `UseMindMapExtraction`, it also removes the document's graph data and graph chunks before parsing, so they are gone even when the new version fails to parse or yields no chunks. Without `Overwrite`, the graph is replaced only when the new version is written. See [GraphRAG](graphrag.md).
+Ingesting a `DocumentId` again replaces the document, with or without `Overwrite`. A plain re-ingest writes the new version first and then removes the chunks it no longer has, so an ingest that fails keeps the old version in the vector store, or leaves a mix of the two when it fails partway. Ingest the document again to finish it.
+
+`Overwrite = true` deletes the old version *before* the document is parsed, so it is gone whatever happens next, also when the new version fails to parse or yields no chunks. The price is that a failed ingest leaves the document missing until you ingest it again. Use it when the old version must not stay searchable; an ordinary refresh does not need it.
 
 ```csharp
 await pipeline.IngestAsync(stream, metadata,
     options: new IngestionOptions { Overwrite = true });
 ```
 
-Removal from the **BM25 index and the data manager is unconditional** — it happens on every ingest, whether or not `Overwrite` is set, immediately before the new postings are written. (`Overwrite` still removes from those two as well, but up front, before parsing, so its extra guarantee is narrow: a re-ingest whose new content fails to parse or yields no chunks leaves nothing of the old one behind.)
-
-So the old advice — *"without `Overwrite`, re-ingesting the same `DocumentId` accumulates duplicate chunks"* — needs correcting in both directions:
-
 | Store | Re-ingest **without** `Overwrite` | Re-ingest **with** `Overwrite` |
 |---|---|---|
-| BM25 index | Clean replace | Clean replace (purged earlier, before parsing) |
-| `IRagDataManager` | Clean replace | Clean replace (purged earlier, before parsing) |
-| Vector store | **Partial** — upserted on `(documentId, chunkIndex)`, so a *shorter* replacement strands the tail | Clean replace |
-| Parent chunk store | **Partial** — upserted on `(documentId, parentChunkIndex)` | **Partial** — `Overwrite` does not purge parent chunks either; only `IIngestor.DeleteAsync` does |
-| GraphRAG graph and graph chunks | Clean replace | Clean replace |
+| Vector store | Replaced: written first, surplus removed after | Deleted before parsing, then written |
+| BM25 index and `IRagDataManager` | Replaced after the vector store write | Deleted before parsing, then written |
+| GraphRAG graph and graph chunks | Replaced when the new version is written | Deleted before parsing, then written |
+| Parent chunk store | **Partial**: upserted on `(documentId, parentChunkIndex)` | **Partial**: only `IIngestor.DeleteAsync` removes parent chunks |
 
-A 9-chunk document re-ingested as 5 chunks therefore leaves chunks 5–8 in the vector store and retrievable unless `Overwrite` is set. **Set `Overwrite` on refresh operations where the document may have shrunk.** You no longer need it to avoid duplicate BM25 postings.
+**A new version without chunks keeps the old one.** An emptied file, or a scanned PDF without OCR, parses and yields nothing. A plain re-ingest then succeeds with `ChunksStored` 0, logs a warning that names the document, and leaves the old version searchable everywhere. Ingest it with `Overwrite`, or call `DeleteAsync`, to remove it.
 
-> BM25 scores changed with this correction. A corpus that had been re-ingested carried inflated term statistics from the duplicated postings; they are gone, so keyword and hybrid scores move. Re-baseline any score thresholds tuned against the old behaviour. See [Re-ingest semantics](data-providers.md#re-ingest-semantics).
+**On a vector store written outside this library** that cannot delete a range of chunk indices, or that holds sparse vectors it can neither clear nor replace, a plain re-ingest deletes the document's chunks just before it writes the new ones. A write that fails there leaves the document missing. See [Replacing a document without a gap](vector-stores.md#replacing-a-document-without-a-gap).
+
+**Before this release a plain re-ingest left surplus chunks behind** in the vector store: a 9-chunk document re-ingested as 5 chunks kept chunks 5 to 8 searchable (#1368). Ingest such a document once more to remove them.
+
+> BM25 scores changed when re-ingest became a replace there. A corpus that had been re-ingested carried inflated term statistics from duplicated postings; they are gone, so keyword and hybrid scores move. Re-baseline any score thresholds tuned against the old behaviour. See [Re-ingest semantics](data-providers.md#re-ingest-semantics).
 
 `MaxDegreeOfParallelism` controls how many documents `IngestFromProviderAsync` processes concurrently. The default `1` preserves the previous sequential behaviour. Increase it when your vector store and embedding service can handle concurrent requests:
 
@@ -854,7 +855,7 @@ See [benchmarks](../reference/benchmarks.md) for detailed measurements. Key take
 
 - Parsing and chunking of a 50 KB document completes in under 400 µs (mocked embedder).
 - Real ingestion time is dominated by the embedding API call, typically 50–500 ms per batch.
-- Use `Overwrite = true` and a stable `DocumentId` for incremental refreshes to avoid accumulating stale chunks.
+- Use a stable `DocumentId` for incremental refreshes, so each ingest replaces the previous version.
 
 ## Data providers
 
@@ -974,7 +975,7 @@ var result = await pipeline.ReindexStaleAsync(serviceProvider, cancellationToken
 // result.Unstamped     — documents with no stamp that this run left alone (needs a data manager)
 ```
 
-A document is stale when its stamped model identity differs from the current one, or when its stamped dimension differs from the current model's output dimension (learned by embedding one constant probe text — a single extra embedding call per run, only made when at least one stamp matches the current model id). Stale documents are re-embedded from the chunk text stored by the `IRagDataManager`, the new vectors replace the old ones, anything else stored under the document's id is removed (so surplus stale chunks under higher chunk indices cannot survive), and the stamp is updated. The new vectors are written first and leftovers removed after, so a failed write never leaves the store without the document. This needs a store that can delete a range of chunk indices and, if it holds sparse vectors, can clear or replace those, as every bundled store can, and chunk indices without gaps. Otherwise the document is deleted first. A document whose run failed can still hold old vectors: they are not comparable with the new model's queries, and a query of another width skips them or fails, until a later run finishes the document. If you go back to the old model after a failed write instead, re-ingest that document, because its old stamp makes it look fresh (#1367). Re-embedding honours `IngestionOptions.EmbedBatchSize`. When a sparse encoder (`ISparseEmbeddingGenerator`) and a sparse-capable store are both registered, sparse vectors are regenerated from the same text; a sparse failure is logged and the dense re-index still succeeds. BM25 needs no re-index (the text is unchanged).
+A document is stale when its stamped model identity differs from the current one, or when its stamped dimension differs from the current model's output dimension (learned by embedding one constant probe text — a single extra embedding call per run, only made when at least one stamp matches the current model id). Stale documents are re-embedded from the chunk text stored by the `IRagDataManager`, the new vectors replace the old ones, anything else stored under the document's id is removed (so surplus stale chunks under higher chunk indices cannot survive), and the stamp is updated. The new vectors are written first and leftovers removed after, so a failed write never leaves the store without the document. This needs a store that can delete a range of chunk indices and, if it holds sparse vectors, can clear or replace those, as every bundled store can. Otherwise the document is deleted first. A document whose run failed can still hold old vectors: they are not comparable with the new model's queries, and a query of another width skips them or fails, until a later run finishes the document. If you go back to the old model after a failed write instead, re-ingest that document, because its old stamp makes it look fresh (#1367). Re-embedding honours `IngestionOptions.EmbedBatchSize`. When a sparse encoder (`ISparseEmbeddingGenerator`) and a sparse-capable store are both registered, sparse vectors are regenerated from the same text; a sparse failure is logged and the dense re-index still succeeds. BM25 needs no re-index (the text is unchanged).
 
 An overload taking explicit dependencies (`versionStore`, `embedder`, `vectorStore`, `dataManager`, options) is available for non-DI composition, mirroring `IngestFromProviderAsync`. It covers the vector store only; to re-embed the stores described below as well, use the overload that also takes `participants`.
 

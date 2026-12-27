@@ -236,7 +236,8 @@ public sealed class GraphChunkRoutingBehaviorTests
 
     /// <remarks>
     /// Written first, then trimmed: a shorter new version loses the old surplus below its lowest
-    /// index, and a document chunk the store holds at 0 and above goes as it did before.
+    /// index. A chunk the store holds at 0 and above is the document's own, for storage to replace
+    /// (#1368).
     /// </remarks>
     [Fact]
     public async Task ReIngestingOnAStoreThatCanTrim_ReplacesTheGraphChunks()
@@ -255,7 +256,7 @@ public sealed class GraphChunkRoutingBehaviorTests
         second.EmbeddedChunks.Add(Chunk("new relationship", graphType: "relationship", index: -2));
         await sut.HandleAsync(second, TestContext.Current.CancellationToken, Next);
 
-        Assert.Equal(["new entity", "new relationship"], (await store.TextsAsync()).Order(StringComparer.Ordinal), StringComparer.Ordinal);
+        Assert.Equal(["article text", "new entity", "new relationship"], (await store.TextsAsync()).Order(StringComparer.Ordinal), StringComparer.Ordinal);
     }
 
     /// <remarks>

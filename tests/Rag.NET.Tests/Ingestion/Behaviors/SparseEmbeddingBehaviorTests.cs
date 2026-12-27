@@ -155,7 +155,8 @@ public class SparseEmbeddingBehaviorTests
         var result = await sut.HandleAsync(ctx, ct,
             (_, _) => throw new InvalidOperationException("terminal — next must not be called"));
 
-        await store.Received(1).StoreAsync(ctx.EmbeddedChunks, ct);
+        await store.Received(1).StoreAsync(
+            Arg.Is<IReadOnlyList<EmbeddedChunk>>(chunks => chunks!.SequenceEqual(ctx.EmbeddedChunks)), ct);
         await ((ISparseSearchable)store).Received(1).StoreSparseAsync(
             Arg.Is<IReadOnlyList<(EmbeddedChunk Chunk, SparseVector Sparse)>>(items =>
                 items!.Count == 1 &&
@@ -183,7 +184,8 @@ public class SparseEmbeddingBehaviorTests
             (_, _) => throw new InvalidOperationException("terminal — next must not be called"));
 
         Assert.Equal(1, result.ChunksStored);
-        await store.Received(1).StoreAsync(ctx.EmbeddedChunks, ct);
+        await store.Received(1).StoreAsync(
+            Arg.Is<IReadOnlyList<EmbeddedChunk>>(chunks => chunks!.SequenceEqual(ctx.EmbeddedChunks)), ct);
     }
 
     [Fact]

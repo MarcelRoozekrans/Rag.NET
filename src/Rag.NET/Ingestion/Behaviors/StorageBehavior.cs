@@ -115,14 +115,7 @@ public sealed class StorageBehavior : IIngestionBehavior
     /// <c>docs/plans/2026-07-27-service-bus-ingestion-design.md</c> §1 and §2.
     /// </para>
     /// <para>
-    /// The ingesting document is deliberately <em>not</em> deleted from the vector store here. It
-    /// upserts on <c>(documentId, chunkIndex)</c>, so a shorter replacement leaves the previous
-    /// version's tail chunks stranded — a recorded limitation, because making delete-before-insert
-    /// unconditional would change what <c>Overwrite</c> means for every existing caller. The ids in
-    /// <see cref="IngestionContext.AdditionalAppendOnlyPurgeIds"/> are different: a behaviour adds
-    /// one only when it replaces that document wholesale, so <see cref="StoreVectorsAsync"/> removes
-    /// every previous chunk of theirs from the vector store.
-    /// See <c>docs/plans/2026-07-27-service-bus-ingestion-design.md</c> §1.
+    /// The vector store's half is <see cref="StoreVectorsAsync"/>.
     /// </para>
     /// </summary>
     private void RemovePreviousAppendOnlyEntries(IngestionContext ctx)
@@ -148,24 +141,33 @@ public sealed class StorageBehavior : IIngestionBehavior
     }
 
     /// <summary>
-    /// Writes the dense vectors, replacing every document in
-    /// <see cref="IngestionContext.AdditionalAppendOnlyPurgeIds"/> wholesale.
+    /// Writes the dense vectors, replacing the ingesting document's previous chunks and every
+    /// document in <see cref="IngestionContext.AdditionalAppendOnlyPurgeIds"/>.
     /// </summary>
     /// <remarks>
     /// <para>
-    /// The vector store upserts on <c>(documentId, chunkIndex)</c>, so a rebuilt corpus RAPTOR tree
-    /// with fewer summaries than the last left the surplus searchable (#1103). A store that
-    /// supports <see cref="IVectorStore.SupportsDeleteFromChunkIndex"/> gets the new tree written
-    /// first and the surplus trimmed after, so the tree is never absent from search (#1211).
-    /// Any other store gets the tree deleted before it is written.
+    /// The vector store upserts on <c>(documentId, chunkIndex)</c>, so a shorter version, or one
+    /// with a smaller RAPTOR tree, used to leave the old surplus searchable (#1103, #1368). The new
+    /// chunks are written first and the surplus trimmed after, so a failed write keeps the previous
+    /// version. A store that cannot trim gets the document deleted before it is written; see
+    /// <see cref="DocumentReplacement"/>. A failed trim fails the ingest, so nothing records the
+    /// document as current and a retry removes the surplus.
     /// </para>
     /// <para>
-    /// <b>The ingesting document's own chunks are written before anything is deleted.</b> A
-    /// store that does not initialise on delete is initialised by the write.
+    /// <b>The ingesting document is replaced from index 0 up.</b> Chunks below 0 are GraphRAG's,
+    /// which may have been written to this same store moments ago; their router replaces them.
     /// </para>
     /// </remarks>
-    private Task StoreVectorsAsync(IngestionContext ctx, CancellationToken ct) =>
-        DocumentReplacement.StoreReplacingAsync(VectorStore, ctx.EmbeddedChunks, ctx.AdditionalAppendOnlyPurgeIds, ct);
+    private Task StoreVectorsAsync(IngestionContext ctx, CancellationToken ct)
+    {
+        var documentId = ctx.Metadata.DocumentId.Value;
+        var replaced = new List<ReplacedDocument>(ctx.AdditionalAppendOnlyPurgeIds.Count + 1);
+        if (!ctx.AdditionalAppendOnlyPurgeIds.Contains(documentId))
+            replaced.Add(ReplacedDocument.OwnChunks(documentId));
+
+        replaced.AddRange(ctx.AdditionalAppendOnlyPurgeIds.Select(ReplacedDocument.Whole));
+        return DocumentReplacement.StoreReplacingAsync(VectorStore, ctx.EmbeddedChunks, replaced, ct);
+    }
 
     /// <summary>
     /// Persists the sparse vectors computed by <see cref="SparseEmbeddingBehavior"/>, when

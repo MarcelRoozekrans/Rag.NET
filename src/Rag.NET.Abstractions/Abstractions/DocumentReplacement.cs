@@ -1,12 +1,11 @@
-using System.Runtime.InteropServices;
 using Rag.NET.Models;
 
 namespace Rag.NET.Abstractions;
 
 /// <summary>
-/// Writes a batch of chunks to an <see cref="IVectorStore"/> in which some documents are replaced
-/// wholesale, so that none of their previous chunks survive (#1103), and, when the store allows
-/// it, so that none of them is ever absent from search (#1211).
+/// Writes a batch of chunks to an <see cref="IVectorStore"/> in which some documents are replaced,
+/// so that none of their previous chunks survive (#1103), and, when the store allows it, so that
+/// none of them is ever absent from search (#1211).
 /// </summary>
 internal static class DocumentReplacement
 {
@@ -20,31 +19,43 @@ internal static class DocumentReplacement
     /// Stores <paramref name="chunks"/>, replacing every document in
     /// <paramref name="replacedDocumentIds"/> wholesale.
     /// </summary>
+    /// <inheritdoc cref="StoreReplacingAsync(IVectorStore, IReadOnlyList{EmbeddedChunk}, IReadOnlyList{ReplacedDocument}, CancellationToken)"/>
+    /// <param name="store">The store written to.</param>
+    /// <param name="chunks">Every chunk to write, replaced documents' and others'.</param>
+    /// <param name="replacedDocumentIds">The documents whose previous chunks must all go.</param>
+    /// <param name="cancellationToken">Cancels the writes and deletes.</param>
+    public static Task StoreReplacingAsync(
+        IVectorStore store,
+        IReadOnlyList<EmbeddedChunk> chunks,
+        ICollection<string> replacedDocumentIds,
+        CancellationToken cancellationToken) =>
+        StoreReplacingAsync(store, chunks, [.. replacedDocumentIds.Select(ReplacedDocument.Whole)], cancellationToken);
+
+    /// <summary>
+    /// Stores <paramref name="chunks"/>, and removes from each document in
+    /// <paramref name="replaced"/> the chunks in its range that the new version does not have.
+    /// </summary>
     /// <remarks>
     /// <para>
-    /// <b>Write, then trim both sides,</b> when the store reports
-    /// <see cref="IVectorStore.SupportsDeleteChunkIndexRange"/>, holds no sparse vectors or can
-    /// clear them, and each replaced document's new chunks hold a contiguous run of indices
-    /// <c>lo..hi</c>: <c>0..n-1</c> for document chunks and the corpus RAPTOR tree, <c>-n..-1</c>
-    /// for graph chunks (#1213). The upsert on <c>(DocumentId, ChunkIndex)</c>
-    /// replaces each of those, and the trims remove every index below <c>lo</c> and above
-    /// <c>hi</c>, which only a previous version holds. A replaced document with no new chunks is
-    /// deleted after the write. A failed write deletes nothing; a failed trim leaves stale
-    /// chunks, not a gap.
+    /// <b>Write, then trim,</b> when the store reports
+    /// <see cref="IVectorStore.SupportsDeleteChunkIndexRange"/> and holds no sparse vectors or can
+    /// clear them. The upsert on <c>(DocumentId, ChunkIndex)</c> replaces each index the new
+    /// version has, and the trims remove the others in the range: those below the new chunks, above
+    /// them, and in any gap between them, one delete each (#1213, #1368). A failed write deletes
+    /// nothing; a failed trim leaves stale chunks, not a gap.
     /// </para>
     /// <para>
     /// <b>Write, then trim the tail,</b> on a store that reports only
-    /// <see cref="IVectorStore.SupportsDeleteFromChunkIndex"/>, when every replaced document is the
-    /// corpus RAPTOR tree and its new chunks hold exactly <c>0..n-1</c>. The tail trim does not
-    /// reach negative indices, so a previous version that held one would keep it. The library
-    /// numbers the corpus tree from 0, every version of it; a document a custom behaviour adds to
-    /// the purge ids carries no such promise (#1211).
+    /// <see cref="IVectorStore.SupportsDeleteFromChunkIndex"/>, when the document's new chunks hold
+    /// exactly <c>0..n-1</c> and nothing below 0 is to go: the range starts at 0, or the document is
+    /// the corpus RAPTOR tree, which the library numbers from 0 in every version. A document a
+    /// custom behaviour adds to the purge ids carries no such promise (#1211).
     /// </para>
     /// <para>
     /// <b>On a sparse-capable store, only when it can clear sparse vectors.</b> A dense write does
     /// not replace a chunk's sparse vector on every store: PgVector leaves the column alone by
     /// design, and the in-memory store keeps sparse entries apart. Writing first would leave the
-    /// previous version's sparse vectors on the rewritten indices, so after the write each run's
+    /// previous version's sparse vectors on the rewritten indices, so after the write their
     /// sparse vectors are cleared with
     /// <see cref="ISparseSearchable.DeleteSparseVectorsAsync(string, int, int, CancellationToken)"/>,
     /// and the caller writes the new ones after. A store that holds sparse vectors, being
@@ -55,79 +66,85 @@ internal static class DocumentReplacement
     /// dropped the previous sparse vectors, so it writes first with no clear (#1230).
     /// </para>
     /// <para>
-    /// <b>Otherwise delete, then write.</b> A gap or a duplicate index would let a previous chunk
-    /// survive inside the run, and a store without either overload has no other way to remove the
-    /// surplus. The documents not being replaced are written before anything is deleted, so a store
-    /// that does not initialise on delete is initialised by then.
+    /// <b>Otherwise delete, then write,</b> after every chunk of the other documents is written, so
+    /// a failure costs only the document being replaced. The delete keeps to the range where the
+    /// store can; one with neither overload loses the whole document, chunks outside the range
+    /// included.
     /// </para>
     /// </remarks>
     /// <param name="store">The store written to.</param>
     /// <param name="chunks">Every chunk to write, replaced documents' and others'.</param>
-    /// <param name="replacedDocumentIds">The documents whose previous chunks must all go.</param>
+    /// <param name="replaced">The documents to replace, each id once, with the range that is replaced.</param>
     /// <param name="cancellationToken">Cancels the writes and deletes.</param>
     public static async Task StoreReplacingAsync(
         IVectorStore store,
         IReadOnlyList<EmbeddedChunk> chunks,
-        ICollection<string> replacedDocumentIds,
+        IReadOnlyList<ReplacedDocument> replaced,
         CancellationToken cancellationToken)
     {
-        if (replacedDocumentIds.Count == 0)
-        {
-            await store.StoreAsync(chunks, cancellationToken).ConfigureAwait(false);
-            return;
-        }
-
         // A dense write leaves the previous sparse vectors on the rewritten indices unless it
         // replaces the whole chunk; only then is there something to clear after writing first.
         var clearsSparse = HoldsSparseVectors(store) && !DenseWriteReplacesSparseVectors(store);
-        if ((!clearsSparse || SupportsDeleteSparseVectors(store)) && TryFindRuns(chunks, replacedDocumentIds, out var runs))
+        var canWriteFirst = !clearsSparse || SupportsDeleteSparseVectors(store);
+        var indices = IndicesByDocument(chunks, replaced);
+
+        var writtenFirst = new List<ReplacedDocument>(replaced.Count);
+        var deletedFirst = new Dictionary<string, List<EmbeddedChunk>>(StringComparer.Ordinal);
+        foreach (var document in replaced)
         {
-            if (store.SupportsDeleteChunkIndexRange)
-            {
-                await store.StoreAsync(chunks, cancellationToken).ConfigureAwait(false);
-                if (clearsSparse)
-                    await ClearSparseRunsAsync(store, runs, cancellationToken).ConfigureAwait(false);
-
-                foreach (var documentId in replacedDocumentIds)
-                    await TrimAroundAsync(store, documentId, runs, cancellationToken).ConfigureAwait(false);
-
-                return;
-            }
-
-            if (store.SupportsDeleteFromChunkIndex
-                && replacedDocumentIds.All(id => string.Equals(id, RaptorCorpusTreeId, StringComparison.Ordinal))
-                && runs.Values.All(run => run.Lowest == 0))
-            {
-                await store.StoreAsync(chunks, cancellationToken).ConfigureAwait(false);
-                if (clearsSparse)
-                    await ClearSparseRunsAsync(store, runs, cancellationToken).ConfigureAwait(false);
-
-                foreach (var documentId in replacedDocumentIds)
-                {
-                    var from = runs.TryGetValue(documentId, out var run) ? run.Highest + 1 : 0;
-                    await store.DeleteByDocumentIdAsync(documentId, from, cancellationToken).ConfigureAwait(false);
-                }
-
-                return;
-            }
+            if (canWriteFirst && CanTrimAfterWrite(store, document, indices[document.DocumentId]))
+                writtenFirst.Add(document);
+            else
+                deletedFirst.Add(document.DocumentId, []);
         }
 
-        var own = new List<EmbeddedChunk>(chunks.Count);
-        var replaced = new List<EmbeddedChunk>();
-        for (var i = 0; i < chunks.Count; i++)
+        var first = deletedFirst.Count == 0 ? chunks : SplitOff(chunks, deletedFirst);
+        if (first.Count > 0 || deletedFirst.Count == 0)
+            await store.StoreAsync(first, cancellationToken).ConfigureAwait(false);
+
+        if (clearsSparse)
         {
-            var chunk = chunks[i];
-            (replacedDocumentIds.Contains(chunk.Chunk.DocumentId.Value) ? replaced : own).Add(chunk);
+            foreach (var document in writtenFirst)
+                await ClearSparseAsync(store, document.DocumentId, indices[document.DocumentId], cancellationToken).ConfigureAwait(false);
         }
 
-        if (own.Count > 0)
-            await store.StoreAsync(own, cancellationToken).ConfigureAwait(false);
+        foreach (var document in writtenFirst)
+            await TrimAsync(store, document, indices[document.DocumentId], cancellationToken).ConfigureAwait(false);
 
-        foreach (var documentId in replacedDocumentIds)
-            await store.DeleteByDocumentIdAsync(documentId, cancellationToken).ConfigureAwait(false);
+        foreach (var document in replaced)
+        {
+            if (!deletedFirst.TryGetValue(document.DocumentId, out var own))
+                continue;
 
-        await store.StoreAsync(replaced, cancellationToken).ConfigureAwait(false);
+            await DeleteAsync(store, document, cancellationToken).ConfigureAwait(false);
+            if (own.Count > 0)
+                await store.StoreAsync(own, cancellationToken).ConfigureAwait(false);
+        }
     }
+
+    /// <summary>
+    /// Removes the document's chunks in its range, or the whole document on a store that cannot
+    /// delete that range.
+    /// </summary>
+    internal static Task DeleteAsync(IVectorStore store, ReplacedDocument document, CancellationToken cancellationToken)
+    {
+        if (!document.IsWhole && store.SupportsDeleteChunkIndexRange)
+        {
+            return store.DeleteByDocumentIdAsync(
+                document.DocumentId, document.FromChunkIndex, document.ToChunkIndex, cancellationToken);
+        }
+
+        return !document.IsWhole && document.ToChunkIndex == int.MaxValue && store.SupportsDeleteFromChunkIndex
+            ? store.DeleteByDocumentIdAsync(document.DocumentId, document.FromChunkIndex, cancellationToken)
+            : store.DeleteByDocumentIdAsync(document.DocumentId, cancellationToken);
+    }
+
+    /// <summary>
+    /// Whether <paramref name="store"/> can delete part of a document, so that replacing the chunks
+    /// from 0 leaves those below 0 in place.
+    /// </summary>
+    internal static bool CanSpareChunksBelowZero(IVectorStore store) =>
+        store.SupportsDeleteChunkIndexRange || store.SupportsDeleteFromChunkIndex;
 
     /// <summary>
     /// Whether <paramref name="store"/>, or the store its writes reach, can hold sparse vectors.
@@ -164,83 +181,116 @@ internal static class DocumentReplacement
             ? sparse.DeleteSparseVectorsAsync(documentId, fromChunkIndex, toChunkIndex, cancellationToken)
             : ((ISparseVectorHolder)store).DeleteSparseVectorsAsync(documentId, fromChunkIndex, toChunkIndex, cancellationToken);
 
-    /// <summary>
-    /// Clears the sparse vectors on each replaced document's rewritten indices, which the dense
-    /// write left in place.
-    /// </summary>
-    private static async Task ClearSparseRunsAsync(
-        IVectorStore store, Dictionary<string, Run> runs, CancellationToken cancellationToken)
+    /// <summary>Whether the document's surplus can be removed after its new chunks are written.</summary>
+    private static bool CanTrimAfterWrite(IVectorStore store, ReplacedDocument document, SortedSet<int> indices)
     {
-        foreach (var (documentId, run) in runs)
-        {
-            await DeleteSparseVectorsAsync(store, documentId, run.Lowest, run.Highest, cancellationToken)
-                .ConfigureAwait(false);
-        }
+        if (store.SupportsDeleteChunkIndexRange)
+            return true;
+
+        var startsAtZero = document.FromChunkIndex == 0
+            || (document.IsWhole && string.Equals(document.DocumentId, RaptorCorpusTreeId, StringComparison.Ordinal));
+        if (!store.SupportsDeleteFromChunkIndex || !startsAtZero || document.ToChunkIndex != int.MaxValue)
+            return false;
+
+        // Distinct, so they fill 0..n-1 exactly when the lowest is 0 and the highest n-1.
+        var inRange = InRange(document, indices);
+        return inRange.Count == 0 || (inRange.Min == 0 && inRange.Max == inRange.Count - 1);
     }
 
-    /// <summary>
-    /// Removes the document's chunks outside its new run, or all of them when it has no new chunks.
-    /// </summary>
-    private static async Task TrimAroundAsync(
-        IVectorStore store, string documentId, Dictionary<string, Run> runs, CancellationToken cancellationToken)
+    /// <summary>Clears the sparse vectors on the rewritten indices, which the dense write left in place.</summary>
+    private static async Task ClearSparseAsync(
+        IVectorStore store, string documentId, SortedSet<int> indices, CancellationToken cancellationToken)
     {
-        if (!runs.TryGetValue(documentId, out var run))
+        int? from = null;
+        var to = 0;
+        foreach (var index in indices)
         {
-            await store.DeleteByDocumentIdAsync(documentId, cancellationToken).ConfigureAwait(false);
+            if (from is { } start && index != to + 1)
+            {
+                await DeleteSparseVectorsAsync(store, documentId, start, to, cancellationToken).ConfigureAwait(false);
+                from = index;
+            }
+
+            from ??= index;
+            to = index;
+        }
+
+        if (from is { } last)
+            await DeleteSparseVectorsAsync(store, documentId, last, to, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Removes every index in the document's range that its new version does not have.</summary>
+    private static async Task TrimAsync(
+        IVectorStore store, ReplacedDocument document, SortedSet<int> indices, CancellationToken cancellationToken)
+    {
+        var kept = InRange(document, indices);
+        if (!store.SupportsDeleteChunkIndexRange)
+        {
+            await store.DeleteByDocumentIdAsync(document.DocumentId, kept.Count, cancellationToken).ConfigureAwait(false);
             return;
         }
 
-        if (run.Lowest > int.MinValue)
+        if (kept.Count == 0)
         {
-            await store.DeleteByDocumentIdAsync(documentId, int.MinValue, run.Lowest - 1, cancellationToken)
-                .ConfigureAwait(false);
+            await DeleteAsync(store, document, cancellationToken).ConfigureAwait(false);
+            return;
         }
 
-        if (run.Highest < int.MaxValue)
+        // A long, because the index after int.MaxValue is where the last trim would start.
+        long next = document.FromChunkIndex;
+        foreach (var index in kept)
         {
-            await store.DeleteByDocumentIdAsync(documentId, run.Highest + 1, int.MaxValue, cancellationToken)
+            if (index > next)
+            {
+                await store.DeleteByDocumentIdAsync(document.DocumentId, (int)next, index - 1, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+
+            next = (long)index + 1;
+        }
+
+        if (next <= document.ToChunkIndex)
+        {
+            await store.DeleteByDocumentIdAsync(document.DocumentId, (int)next, document.ToChunkIndex, cancellationToken)
                 .ConfigureAwait(false);
         }
     }
 
-    /// <summary>
-    /// Finds each replaced document's lowest and highest new index, and reports whether every one
-    /// of them holds each index between the two exactly once.
-    /// </summary>
-    private static bool TryFindRuns(
-        IReadOnlyList<EmbeddedChunk> chunks,
-        ICollection<string> replacedDocumentIds,
-        out Dictionary<string, Run> runs)
+    private static SortedSet<int> InRange(ReplacedDocument document, SortedSet<int> indices) =>
+        document.IsWhole ? indices : indices.GetViewBetween(document.FromChunkIndex, document.ToChunkIndex);
+
+    /// <summary>The distinct new indices of each replaced document, in order.</summary>
+    private static Dictionary<string, SortedSet<int>> IndicesByDocument(
+        IReadOnlyList<EmbeddedChunk> chunks, IReadOnlyList<ReplacedDocument> replaced)
     {
-        runs = new Dictionary<string, Run>(StringComparer.Ordinal);
-        var seen = new HashSet<ChunkKey>();
+        var indices = new Dictionary<string, SortedSet<int>>(replaced.Count, StringComparer.Ordinal);
+        foreach (var document in replaced)
+            indices.Add(document.DocumentId, []);
+
         for (var i = 0; i < chunks.Count; i++)
         {
             var chunk = chunks[i].Chunk;
-            var documentId = chunk.DocumentId.Value;
-            if (!replacedDocumentIds.Contains(documentId))
-                continue;
-
-            if (!seen.Add(new ChunkKey(documentId, chunk.ChunkIndex)))
-                return false;
-
-            ref var run = ref CollectionsMarshal.GetValueRefOrAddDefault(runs, documentId, out var exists);
-            run = exists
-                ? new Run(Math.Min(run.Lowest, chunk.ChunkIndex), Math.Max(run.Highest, chunk.ChunkIndex), run.Count + 1)
-                : new Run(chunk.ChunkIndex, chunk.ChunkIndex, 1);
+            if (indices.TryGetValue(chunk.DocumentId.Value, out var own))
+                own.Add(chunk.ChunkIndex);
         }
 
-        // Distinct, so n indices fill lo..hi exactly when hi - lo + 1 is n.
-        foreach (var run in runs.Values)
-        {
-            if ((long)run.Highest - run.Lowest + 1 != run.Count)
-                return false;
-        }
-
-        return true;
+        return indices;
     }
 
-    /// <summary>A replaced document's new indices: the lowest, the highest and how many.</summary>
-    [StructLayout(LayoutKind.Auto)]
-    private readonly record struct Run(int Lowest, int Highest, int Count);
+    /// <summary>
+    /// Adds each chunk of a document in <paramref name="deletedFirst"/> to its list, and returns the
+    /// other chunks.
+    /// </summary>
+    private static List<EmbeddedChunk> SplitOff(
+        IReadOnlyList<EmbeddedChunk> chunks, Dictionary<string, List<EmbeddedChunk>> deletedFirst)
+    {
+        var others = new List<EmbeddedChunk>(chunks.Count);
+        for (var i = 0; i < chunks.Count; i++)
+        {
+            var chunk = chunks[i];
+            (deletedFirst.TryGetValue(chunk.Chunk.DocumentId.Value, out var own) ? own : others).Add(chunk);
+        }
+
+        return others;
+    }
 }

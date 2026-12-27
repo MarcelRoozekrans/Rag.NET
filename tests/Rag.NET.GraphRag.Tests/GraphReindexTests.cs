@@ -338,6 +338,20 @@ public sealed class GraphReindexTests
         Assert.Equal([-3, -2, -1, 0], (await EmbeddedByBAsync(fixture.Chunks, DocumentId)).Order());
     }
 
+    /// <remarks>
+    /// Storage deletes the whole document there, so the router has to know it shares the store
+    /// (#1368).
+    /// </remarks>
+    [Fact]
+    public async Task WhenTheSharedStoreCanOnlyDeleteADocument_AnIngestKeepsBothKindsOfChunk()
+    {
+        using var inner = new InMemoryVectorStore();
+        await using var fixture = await IngestAsync(sharedStore: true, chunkStore: new DenseStoreView(inner));
+
+        Assert.Equal(3, (await ReadAsync(fixture.Chunks, DocumentId, 3)).Count);
+        Assert.Single(await inner.GetChunksAsync([new ChunkKey(DocumentId, 0)], TestContext.Current.CancellationToken));
+    }
+
     [Fact]
     public async Task AGraphChunkStoreWithoutChunkLookup_FailsTheDocument_NamingIChunkLookup()
     {

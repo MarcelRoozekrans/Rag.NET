@@ -1,6 +1,7 @@
 using System.Globalization;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using NSubstitute;
 using Rag.NET.Abstractions;
 using Rag.NET.DependencyInjection;
@@ -162,15 +163,11 @@ public class ReIngestReplaceTests
     }
 
     /// <summary>
-    /// Pins that the fix did <em>not</em> touch vector-store semantics: without
-    /// <see cref="IngestionOptions.Overwrite"/> the store is still upserted into and
-    /// <c>DeleteByDocumentIdAsync</c> is still not called. Making that delete unconditional
-    /// would change what <c>Overwrite</c> means for every existing caller and is explicitly
-    /// out of scope — <c>docs/plans/2026-07-27-service-bus-ingestion-design.md</c> §1
-    /// ("Recorded, not fixed") and "Out of scope".
+    /// A store with neither ranged delete is replaced by deleting the document before the write,
+    /// as a re-index does; upserting alone left the old version's surplus chunks searchable (#1368).
     /// </summary>
     [Fact]
-    public async Task Ingest_SameDocumentTwice_VectorStoreStillUpserts()
+    public async Task Ingest_SameDocumentTwice_DeletesFirst_OnAStoreThatCannotTrim()
     {
         var ct = TestContext.Current.CancellationToken;
         var vectorStore = new RecordingVectorStore();
@@ -183,23 +180,15 @@ public class ReIngestReplaceTests
 
         Assert.Equal(2, vectorStore.StoreCalls.Count);
         Assert.All(vectorStore.StoreCalls, count => Assert.True(count > 0, "each ingest stores chunks"));
-        Assert.Empty(vectorStore.Deletes);
+        Assert.Equal(["doc-1", "doc-1"], vectorStore.Deletes);
     }
 
     /// <summary>
-    /// RECORDED LIMITATION, not a bug to fix here. The vector store upserts on
-    /// <c>(documentId, chunkIndex)</c> and nothing deletes the tail, so re-ingesting a
-    /// <em>shorter</em> version of a document leaves the surplus chunks of the longer version
-    /// stranded and still retrievable — the design doc's example is a 9-chunk document replaced
-    /// by a 5-chunk one leaving chunks 5-8 behind; here nine paragraphs are replaced by one and
-    /// the tail survives just the same. BM25 is a clean replace; vectors are a partial one.
-    /// This test exists so that asymmetry lives in the suite and not only in prose:
-    /// see <c>docs/plans/2026-07-27-service-bus-ingestion-design.md</c> §1
-    /// ("Recorded, not fixed: orphan tail chunks"). If a later phase makes delete-before-insert
-    /// unconditional, this test is the one that should start failing.
+    /// A shorter version leaves nothing of the longer one in either index (#1368). Vectors used to
+    /// keep the tail: a 9-chunk document replaced by a 5-chunk one left chunks 5-8 searchable.
     /// </summary>
     [Fact]
-    public async Task Ingest_ShorterDocument_LeavesOrphanTailChunks()
+    public async Task Ingest_ShorterDocument_LeavesNoSurplusChunks()
     {
         var ct = TestContext.Current.CancellationToken;
         var chunking = new ChunkingOptions { MaxChunkSize = 512, Overlap = 50 };
@@ -226,13 +215,8 @@ public class ReIngestReplaceTests
         // BM25: a clean replace — indistinguishable from having only ever seen the short document.
         Assert.Equal(controlBm25Hits, sp.GetRequiredService<IBm25Index>().Search("paragraph", topK: 1000).Count);
 
-        // Vectors: a partial replace — the long document's tail survives, so the store still
-        // holds one entry per (documentId, chunkIndex) of the LONGER document.
-        var subjectVectorChunks = await CountVectorChunksAsync(vectorStore, "doc-1", ct);
-        Assert.Equal(longChunks, subjectVectorChunks);
-        Assert.True(
-            subjectVectorChunks > controlVectorChunks,
-            $"orphan tail chunks are expected to survive ({subjectVectorChunks} vs {controlVectorChunks})");
+        // Vectors: the same.
+        Assert.Equal(controlVectorChunks, await CountVectorChunksAsync(vectorStore, "doc-1", ct));
     }
 
     /// <summary>
@@ -324,5 +308,70 @@ public class ReIngestReplaceTests
         Assert.True(replacement.IsSuccess);
         Assert.Equal(0, replacement.Value.ChunksStored);
         Assert.Empty(bm25.Search("quokka", topK: 10));
+    }
+
+    /// <summary>
+    /// A new version that yields no chunks keeps the old one without <c>Overwrite</c>: a parser that
+    /// finds no text must not wipe a document. It is logged, because the old text stays searchable
+    /// (#1368).
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Ingest_EmptyContent_KeepsThePreviousVersionAndWarns_UnlessOverwriting(bool overwrite)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var vectorStore = new InMemoryVectorStore();
+        var log = new WarningLog();
+        var services = new ServiceCollection();
+        services.AddLogging(b => b.AddProvider(log));
+        services.AddSingleton<IVectorStore>(vectorStore);
+        services.AddSingleton<IEmbeddingGenerator<string, Embedding<float>>>(new ConstantEmbedder());
+        services.AddRagNet();
+        await using var sp = services.BuildServiceProvider();
+        var ingestor = sp.GetRequiredService<IIngestor>();
+        await IngestAsync(ingestor, "doc-1", "quokka telemetry arrives on the ingestion path", ct);
+        log.Warnings.Clear();
+
+        var replacement = await TryIngestAsync(
+            ingestor, "doc-1", "   \n  ", ct, options: new IngestionOptions { Overwrite = overwrite });
+
+        Assert.True(replacement.IsSuccess);
+        Assert.Equal(overwrite ? 0 : 1, await CountVectorChunksAsync(vectorStore, "doc-1", ct));
+        Assert.Equal(overwrite ? 0 : 1, sp.GetRequiredService<IBm25Index>().Search("quokka", topK: 10).Count);
+        if (overwrite)
+        {
+            Assert.Empty(log.Warnings);
+        }
+        else
+        {
+            var warning = Assert.Single(log.Warnings);
+            Assert.Contains("doc-1", warning, StringComparison.Ordinal);
+            Assert.Contains("Overwrite", warning, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>Collects every warning and error written to any category.</summary>
+    private sealed class WarningLog : ILoggerProvider, ILogger
+    {
+        public List<string> Warnings { get; } = [];
+
+        public ILogger CreateLogger(string categoryName) => this;
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Warning;
+
+        public void Log<TState>(
+            LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (IsEnabled(logLevel))
+                Warnings.Add(formatter(state, exception));
+        }
+
+        /// <summary>Nothing to release.</summary>
+        public void Dispose()
+        {
+        }
     }
 }

@@ -1,5 +1,4 @@
-**Last updated:** 2026-12-27. **Next:** #1368, on `fix/1368-ingest-surplus-chunks`: an ingest without `Overwrite`
-leaves the previous version's surplus chunks searchable. Then step 2 of #1104. Finished work is in
+**Last updated:** 2026-12-27. **Next:** merge #1368, `fix/1368-ingest-surplus-chunks`, then step 2 of #1104. Finished work is in
 [STATE-archive.md](STATE-archive.md).
 
 **#1366 merged**, `733d87a3`, on 2026-12-27, a `fix`: step 1 of #1104, by [the approved design](../plans/2026-12-27-embedding-model-stamp-design.md)
@@ -9,10 +8,12 @@ document in place through `DocumentReplacement`: write first, remove leftovers a
 are the seam. `IWriteTargetLookup` reads chunks from the store the write reaches, a federation's
 primary. A copy of the summaries in memory for a retry was tried and dropped: it went stale.
 
-**#1368 is a decision before code.** The operator chose on 2026-12-27 to fix it at the source, in its
-own pull request: write the new version first, then remove everything else under the id. The issue
-lists what to settle: graph chunks at negative indices in a shared store, stores without range deletes,
-and what `Overwrite` still means.
+**#1368, in review on `fix/1368-ingest-surplus-chunks`,** a `fix`, by
+[its design](../plans/2026-12-27-ingest-surplus-chunks-design.md), which the operator decided on 2026-12-27.
+An ingest writes the new version first and trims what it no longer has. Storage replaces indices from
+0 up and the graph router those below 0, so a shared store keeps both; `ReplacedDocument` holds that
+range. A store that cannot trim deletes first. A version without chunks keeps the old one and warns,
+and `Overwrite` keeps its meaning. A gap in the indices no longer makes any replacement delete first.
 
 **Steps left in #1104:** 2, the `embedding_model` stamp on every write and `StampStoredChunksAsync`; 3, the
 corpus RAPTOR tree and the leaf store; 4, `SearchActiveModelOnly`, the startup check and progress.

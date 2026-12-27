@@ -9,7 +9,9 @@ public sealed class IngestionOptions
     /// <summary>
     /// When <see langword="true"/>, purges this document's existing vectors, BM25 entries, and
     /// sidecar record up front, before the new content is parsed or chunked — so a document whose
-    /// new content fails to parse still ends up with nothing stale left behind. Does not purge
+    /// new content fails to parse or yields no chunks still ends up with nothing stale left behind,
+    /// and is missing until it is ingested again. A plain re-ingest replaces the document too, after
+    /// the new version is written, and keeps the old one when that fails. Does not purge
     /// parent chunks (see the parent-document chunking strategy), which are upserted rather than
     /// duplicated regardless of this flag. Defaults to <see langword="false"/>.
     /// </summary>

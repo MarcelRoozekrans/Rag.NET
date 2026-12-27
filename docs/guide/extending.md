@@ -170,9 +170,9 @@ public interface IVectorStore
 
 The two capability flags and the two extra `DeleteByDocumentIdAsync` overloads are optional.
 Implement the range pair when your backend can delete a document's chunks between two chunk indices:
-a document replaced wholesale, such as the corpus RAPTOR tree or a document's graph chunks, is then
-written first and trimmed after, so it is never absent from search. The tail pair alone serves only
-the corpus tree. See [Vector stores](vector-stores.md#replacing-a-document-without-a-gap).
+a document that is ingested again is then written first and trimmed after, so it is never absent from
+search. The tail pair alone serves a document whose chunks run from 0 without gaps, and the corpus
+RAPTOR tree, but not graph chunks. With neither, a document is deleted before every write. See [Vector stores](vector-stores.md#replacing-a-document-without-a-gap).
 
 `SearchOptions`:
 

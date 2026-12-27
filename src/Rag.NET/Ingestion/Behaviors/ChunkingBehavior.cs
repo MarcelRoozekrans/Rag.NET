@@ -1,3 +1,6 @@
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Rag.NET.Logging;
 using Rag.NET.Models;
 using Rag.NET.Models.Options;
 using Rag.NET.Telemetry;
@@ -13,6 +16,7 @@ public sealed class ChunkingBehavior : IIngestionBehavior
     /// later behaviour writes tags or parent chunks for it (#888).
     /// </summary>
     [Inject(Required = false)] public EmbeddingPurposeOptions? EmbeddingPurposeOptions { get; set; }
+    [Inject(Required = false)] public ILogger<ChunkingBehavior>? Logger { get; set; }
 
     public async ValueTask<IngestionResult> HandleAsync(
         IngestionContext ctx, CancellationToken ct,
@@ -23,11 +27,18 @@ public sealed class ChunkingBehavior : IIngestionBehavior
         activity?.SetRagNetTag("ragnet.chunk.count", ctx.Chunks.Count);
 
         if (ctx.Chunks.Count == 0)
+        {
+            // A version stored earlier stays: a parser that finds no text must not wipe a document
+            // (#1368). OverwriteBehavior has already removed it when the caller asked for that.
+            if (ctx.Options?.Overwrite != true)
+                RagPipelineLog.DocumentYieldedNoChunks((ILogger?)Logger ?? NullLogger.Instance, ctx.Metadata.DocumentId.Value);
+
             return new IngestionResult
             {
                 DocumentId = ctx.Metadata.DocumentId,
                 ChunksStored = 0,
             };
+        }
 
         EmbeddingBehavior.RejectPrecomputedUnderAHook(ctx, EmbeddingPurposeOptions);
 

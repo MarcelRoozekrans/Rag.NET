@@ -223,8 +223,9 @@ re-embed writes sparse vectors for entity, relationship or report chunks, even w
 `ISparseEmbeddingGenerator` registered. Generating them would cost one sparse model call per graph
 chunk with nothing to read them (#1229).
 
-**Upgrading an existing index:** re-ingest. Nothing removes synthetic chunks already written into a
-document store; the routing applies to what is ingested from now on.
+**Upgrading an existing index:** re-ingest with `IngestionOptions.Overwrite`. The routing applies to
+what is ingested from now on, and a plain re-ingest leaves the synthetic chunks already in the
+document store, because it replaces only the document's own chunks, from index 0 up.
 
 ### Keeping communities current
 
@@ -309,8 +310,9 @@ What a document contributed to the graph leaves with it (#1112):
 - **Re-ingest replaces.** Graph extraction first removes what an earlier ingest of the document
   wrote, with or without `IngestionOptions.Overwrite`, and the document's graph chunks are replaced.
   On a store that reports `SupportsDeleteChunkIndexRange` and holds no sparse vectors or can clear
-  them, the new graph chunks, numbered `-1..-n` without gaps, are written before the old surplus is
-  trimmed. A failed
+  them, the new graph chunks, numbered down from -1, are written before the old surplus is
+  trimmed. The document's own chunks, numbered from 0, are left alone when both go to one store; a
+  behaviour of your own that tags a chunk with `graph_type` has to number it below 0 too. A failed
   write skips the trim, so no graph chunk goes missing; a store that writes in batches or one chunk
   at a time may have replaced some of them already, leaving a mix of old and new. Any other store
   deletes them first. See
@@ -319,7 +321,7 @@ What a document contributed to the graph leaves with it (#1112):
   again.
   With `Overwrite` the graph is removed up front, so a replacement that fails to parse or yields no
   chunks leaves nothing of the old one. Without it, such a re-ingest keeps the old graph, as it keeps
-  the old BM25 postings.
+  the old chunks and BM25 postings.
 - **`IIngestor.DeleteAsync` reaches the graph.** It removes the document's graph data and its chunks
   in the graph chunk store. `UseGraphRag` and `UseMindMapExtraction` register one
   `IDocumentDeletionHook` for this between them.
@@ -376,10 +378,9 @@ registers `GraphChunkReembedder` as an `IReindexParticipant`.
 
 The chunks are read back by key, so the graph chunk store must implement `IChunkLookup` and be able
 to read back every chunk it holds: its `SupportsLookupOfEveryChunk` must be true, as it is for every
-bundled vector store. Each write replaces everything under the document's or the set's id: on a
-store that can delete a range of chunk indices and holds no sparse vectors or can clear them, when
-the re-embedded chunks form a run without gaps, it writes first and trims around the run; otherwise it deletes
-first, so a store that does not replace a chunk stored again under its key
+bundled vector store. Each write replaces the document's chunks below index 0, or everything under
+the set's id: on a store that can delete a range of chunk indices and holds no sparse vectors or can
+clear them, it writes first and trims the rest; otherwise it deletes first, so a store that does not replace a chunk stored again under its key
 keeps one copy. Either way, a lookup that missed some chunks would let the delete or the trim lose
 them. The exception is `ReembedAllAsync` on a graph
 chunk store shared with the documents, described below. With a store that cannot read back every chunk,
