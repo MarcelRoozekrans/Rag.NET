@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.15.0](https://github.com/MarcelRoozekrans/Rag.NET/compare/v3.14.2...v3.15.0) (2026-12-28)
+
+
+### Features
+
+* stamp every stored chunk with its embedding model ([#1375](https://github.com/MarcelRoozekrans/Rag.NET/issues/1375)) ([c7b3c80](https://github.com/MarcelRoozekrans/Rag.NET/commit/c7b3c8096e3ebd32ccc2d4524ae49757ea55fea3)), refs [#1104](https://github.com/MarcelRoozekrans/Rag.NET/issues/1104)
+
 ## [3.14.2](https://github.com/MarcelRoozekrans/Rag.NET/compare/v3.14.1...v3.14.2) (2026-12-28)
 
 
