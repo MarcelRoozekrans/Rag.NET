@@ -104,6 +104,10 @@ file sealed class FakeBatchDeleteApi : IWeaviateApi
         string className, CancellationToken cancellationToken = default) =>
         throw new NotSupportedException();
 
+    public Task<Result<WeaviateProperty, HttpError>> AddPropertyAsync(
+        string className, WeaviateProperty body, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException();
+
     public Task DeleteClassAsync(string className, CancellationToken cancellationToken = default) =>
         throw new NotSupportedException();
 

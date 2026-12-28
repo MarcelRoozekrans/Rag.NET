@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Rag.NET.Abstractions;
 using Rag.NET.DependencyInjection;
+using Rag.NET.Ingestion;
 using Rag.NET.Models.Options;
 
 namespace Rag.NET.Memory;
@@ -34,7 +35,10 @@ public static class RagBuilderExtensions
                 sp.GetRequiredService<IEmbeddingGenerator<string, Embedding<float>>>(),
                 sp.GetService<EmbeddingPurposeOptions>(),
                 persistentOpts,
-                sp.GetService<ILogger<PersistentConversationMemory>>());
+                sp.GetService<ILogger<PersistentConversationMemory>>())
+            {
+                StampModel = ActiveEmbeddingModel.From(sp),
+            };
         return builder;
     }
 }

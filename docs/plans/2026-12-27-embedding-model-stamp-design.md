@@ -186,3 +186,23 @@ The amendments below come from the review of step 1, 2026-12-27. They correct st
 6. **Tests added for these.** Weaviate with two identities that share tokens; an existing Redis index
    without the key; a document with a current stamp and unstamped chunks under `IncludeUnstamped`;
    leftover summaries of documents with different models.
+
+The amendments below come from step 2, 2026-12-28. The operator chose 7 and 8 from options.
+
+7. **Decision 2, GraphRAG's chunks get the stamp in any store.** The design did not say. Entity,
+   relationship and report chunks go to `GraphChunkStore`, which can be the document store or a
+   second client of its collection, and nothing can tell that from a separate store. So every graph
+   chunk write stamps, shared or not. `GraphChunkReembedder` stores chunks with the metadata it read
+   back, so it replaces the stamp, or the old model's name would stay on a new vector. Graph searches
+   still get no filter.
+8. **"Not in this work", conversation memory gets the stamp.** The reason given there is wrong:
+   `UsePersistentMemory` writes each exchange to the registered document store. Without a stamp every
+   new exchange would add to the count of unstamped chunks. Memory still has no re-index.
+9. **Decision 8 and amendment 3, details settled while building.** On a federation the call stamps the
+   primary only, because the version store records what was written there. `IncludeUnstamped` also
+   reads the first graph chunk, index -1, which follows from amendment 7. On a store that cannot read
+   every chunk back the run cannot tell, so it logs one warning and leaves current documents alone.
+   A document re-indexed this way has a current stamp already, so the run removes it before the first
+   write. Otherwise a failure halfway would leave a document that looks finished. In a shared store
+   GraphRAG hands its chunks to the run as `DocumentChunks`, as RAPTOR does, because the run used to
+   remove them before GraphRAG wrote the new ones.

@@ -12,7 +12,7 @@ public interface IReindexWrite
     /// <remarks>
     /// <para>
     /// The run stores them together with the document's chunks and regenerates their sparse vectors
-    /// with them, so <see cref="WriteAsync"/> does not store them again. Empty by default: a
+    /// with them, except for GraphRAG's own, which have none, so <see cref="WriteAsync"/> does not store them again. Empty by default: a
     /// participant that keeps its chunks elsewhere has none. A chunk of another document fails the
     /// document before anything is written.
     /// </para>
@@ -38,6 +38,11 @@ public interface IReindexWrite
     bool ReplacesDocumentsOwnChunks => false;
 
     /// <summary>Stores the re-embedded vectors that are not in <see cref="DocumentChunks"/>. Runs after the document's own chunks are stored.</summary>
+    /// <remarks>
+    /// The run writes <see cref="ReservedMetadataKeys.EmbeddingModel"/> on <see cref="DocumentChunks"/>.
+    /// A chunk written here keeps the metadata it is given, so a participant that read it back from a
+    /// store sets that key to <see cref="ReindexEmbedding.ModelId"/>, or the old model's name stays.
+    /// </remarks>
     /// <param name="cancellationToken">Cancels the write.</param>
     /// <returns>A task that completes when written.</returns>
     Task WriteAsync(CancellationToken cancellationToken = default);

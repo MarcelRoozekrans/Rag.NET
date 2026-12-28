@@ -90,6 +90,12 @@ public sealed class GraphChunkRoutingBehavior : IIngestionBehavior
         this.graphStore = graphStore;
     }
 
+    /// <summary>
+    /// The model stamped on every graph chunk in the chunk store (#1104). <c>UseGraphRag</c> sets it;
+    /// a router made with a constructor stamps nothing.
+    /// </summary>
+    internal ActiveEmbeddingModel? StampModel { get; init; }
+
     public async ValueTask<IngestionResult> HandleAsync(
         IngestionContext ctx,
         CancellationToken ct,
@@ -134,12 +140,13 @@ public sealed class GraphChunkRoutingBehavior : IIngestionBehavior
         activity?.SetRagNetTag("ragnet.graphrag.route.graph_chunks", graphChunks.Count);
         activity?.SetRagNetTag("ragnet.graphrag.route.document_chunks", keep.Count);
 
+        var modelId = StampModel?.Id;
         if (reports.Count > 0)
-            await StoreReportsAsync(reports, generation, ct).ConfigureAwait(false);
+            await StoreReportsAsync(EmbeddingModelStamp.Apply(reports, modelId), generation, ct).ConfigureAwait(false);
 
         // After the reports, so a failed publication leaves the document's earlier graph chunks.
-        var write = await PrepareGraphChunksAsync(
-            documentId, graphChunks.FindAll(c => !ReservedDocumentId.IsReserved(c.Chunk.DocumentId.Value)), ct).ConfigureAwait(false);
+        var own = graphChunks.FindAll(c => !ReservedDocumentId.IsReserved(c.Chunk.DocumentId.Value));
+        var write = await PrepareGraphChunksAsync(documentId, EmbeddingModelStamp.Apply(own, modelId), ct).ConfigureAwait(false);
 
         // Rewritten in place: IngestionContext exposes EmbeddedChunks as a List the pipeline shares,
         // so the downstream StorageBehavior must see the reduced batch rather than a copy of it.
@@ -187,7 +194,7 @@ public sealed class GraphChunkRoutingBehavior : IIngestionBehavior
     /// there they go now, before storage writes the document's own chunks.
     /// </remarks>
     private async Task<Func<CancellationToken, Task>?> PrepareGraphChunksAsync(
-        string documentId, List<EmbeddedChunk> chunks, CancellationToken ct)
+        string documentId, IReadOnlyList<EmbeddedChunk> chunks, CancellationToken ct)
     {
         var store = chunkStore.Store;
         if (chunks.Count > 0 && store.SupportsDeleteChunkIndexRange)
@@ -234,7 +241,7 @@ public sealed class GraphChunkRoutingBehavior : IIngestionBehavior
     /// <param name="reports">The report chunks.</param>
     /// <param name="generation">Their generation; 0 for chunks written without one.</param>
     /// <param name="ct">Cancels the writes.</param>
-    private async Task StoreReportsAsync(List<EmbeddedChunk> reports, long generation, CancellationToken ct)
+    private async Task StoreReportsAsync(IReadOnlyList<EmbeddedChunk> reports, long generation, CancellationToken ct)
     {
         if (generation > 0 && graphStore is not null)
         {

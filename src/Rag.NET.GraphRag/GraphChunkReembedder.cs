@@ -40,8 +40,8 @@ namespace Rag.NET.GraphRag;
 /// stored again under its key, as a Qdrant collection written by an earlier version did not, so
 /// a write deletes
 /// first, by the document's or the report set's id, then stores the chunks with their stored text
-/// and metadata. When the graph chunk store is the document store, the re-index's own replacement has
-/// already removed a document's graph chunks, and deleting again would remove its new chunks.
+/// and metadata. When the graph chunk store is the document store, a document's graph chunks go to
+/// the run as <see cref="IReindexWrite.DocumentChunks"/>, which stores them with the document's own.
 /// </para>
 /// <para>
 /// <b>Missing graph chunks fail the document.</b> A document that contributed an extracted entity
@@ -81,8 +81,8 @@ public sealed partial class GraphChunkReembedder : IReindexParticipant
     /// <param name="versioning">The versioning options, if registered.</param>
     /// <param name="logger">Logs each failure, if any.</param>
     /// <param name="documentStore">
-    /// The document vector store, compared with the graph chunk store to tell whether the re-index's
-    /// replacement already removed a document's graph chunks.
+    /// The document vector store, compared with the graph chunk store to tell whether the re-index has
+    /// to store a document's graph chunks together with its own.
     /// </param>
     internal GraphChunkReembedder(
         GraphChunkStore chunkStore,
@@ -136,15 +136,25 @@ public sealed partial class GraphChunkReembedder : IReindexParticipant
             return null;
         }
 
-        var embedded = await EmbedAsync(chunks, embedding, stamp: false, cancellationToken).ConfigureAwait(false);
+        var embedded = await EmbedAsync(chunks, embedding, reportStamp: false, cancellationToken).ConfigureAwait(false);
 
-        // The re-index replaced the document in the document store already, so in a shared store there
-        // is nothing left to replace. Two store objects can reach one collection without looking
-        // shared, and the document's own chunks were just stored there, so otherwise only the chunks
-        // below 0 are replaced (#1368). A store that cannot delete those alone loses the document's
-        // own chunks in that case; the delete stays, because such a store may not replace by key.
-        return new Write(_chunkStore.Store, Shared ? null : ReplacedDocument.GraphChunks(documentId), embedded);
+        // In a shared store the run stores them in the same replacement as the document's own chunks,
+        // so a failed write loses neither (#1104).
+        if (Shared)
+        {
+            return new WrittenByTheRun(embedded);
+        }
+
+        // Two store objects can reach one collection without looking shared, and the document's own
+        // chunks were just stored there, so only the chunks below 0 are replaced (#1368). A store that
+        // cannot delete those alone loses the document's own chunks in that case; the delete stays,
+        // because such a store may not replace by key.
+        return new Write(_chunkStore.Store, ReplacedDocument.GraphChunks(documentId), embedded);
     }
+
+    /// <inheritdoc/>
+    /// <remarks>The document store when the graph chunks are kept in it, and none otherwise.</remarks>
+    public IVectorStore? DocumentStore => Shared ? _documentStore : null;
 
     /// <inheritdoc/>
     /// <remarks>
@@ -248,7 +258,16 @@ public sealed partial class GraphChunkReembedder : IReindexParticipant
             return false;
         }
 
-        await write.WriteAsync(ct).ConfigureAwait(false);
+        // No run replaces the document here, so its graph chunks are stored over the old ones.
+        if (write is WrittenByTheRun shared)
+        {
+            await _chunkStore.Store.StoreAsync(shared.DocumentChunks, ct).ConfigureAwait(false);
+        }
+        else
+        {
+            await write.WriteAsync(ct).ConfigureAwait(false);
+        }
+
         return true;
     }
 
@@ -302,7 +321,7 @@ public sealed partial class GraphChunkReembedder : IReindexParticipant
                 }
             }
 
-            var embedded = await EmbedAsync(chunks, embedding, stamp: true, ct).ConfigureAwait(false);
+            var embedded = await EmbedAsync(chunks, embedding, reportStamp: true, ct).ConfigureAwait(false);
             if (ReportSetEmbeddedForTesting is { } hook)
             {
                 await hook(ct).ConfigureAwait(false);
@@ -375,10 +394,11 @@ public sealed partial class GraphChunkReembedder : IReindexParticipant
 
     /// <summary>
     /// The chunk store's lookup, which must read back every chunk it holds: a write deletes by id
-    /// before it stores what was read, so a chunk the lookup cannot return would be lost.
+    /// before it stores what was read, so a chunk the lookup cannot return would be lost. Of a
+    /// federation that is the primary's, or a chunk only a secondary holds would be copied into it.
     /// </summary>
     private IChunkLookup Lookup() =>
-        _chunkStore.Store is IChunkLookup { SupportsLookupOfEveryChunk: true } lookup
+        IWriteTargetLookup.Of(_chunkStore.Store) is { } lookup
             ? lookup
             : throw new InvalidOperationException(
                 $"GraphRAG's chunk store, {_chunkStore.Store.GetType().Name}, cannot read back every chunk it holds by key: "
@@ -420,20 +440,24 @@ public sealed partial class GraphChunkReembedder : IReindexParticipant
         return found;
     }
 
-    private static async Task<List<EmbeddedChunk>> EmbedAsync(
-        IReadOnlyList<TextChunk> chunks, ReindexEmbedding embedding, bool stamp, CancellationToken ct)
+    /// <summary>
+    /// Embeds stored chunks and names the new model in <see cref="ReservedMetadataKeys.EmbeddingModel"/>,
+    /// because the metadata read back can name the old one (#1104).
+    /// </summary>
+    private static async Task<IReadOnlyList<EmbeddedChunk>> EmbedAsync(
+        IReadOnlyList<TextChunk> chunks, ReindexEmbedding embedding, bool reportStamp, CancellationToken ct)
     {
         var vectors = await embedding.EmbedDocumentsAsync([.. chunks.Select(c => c.Text)], ct).ConfigureAwait(false);
         var embedded = new List<EmbeddedChunk>(chunks.Count);
         for (var i = 0; i < chunks.Count; i++)
         {
-            var chunk = stamp
+            var chunk = reportStamp
                 ? chunks[i] with { Metadata = GraphEmbeddingStamp.With(chunks[i].Metadata, embedding.ModelId, vectors[i].Length) }
                 : chunks[i];
             embedded.Add(new EmbeddedChunk { Chunk = chunk, Embedding = vectors[i] });
         }
 
-        return embedded;
+        return EmbeddingModelStamp.Apply(embedded, embedding.ModelId);
     }
 
     /// <summary>
@@ -544,18 +568,24 @@ public sealed partial class GraphChunkReembedder : IReindexParticipant
     private const string MindMapNodeType = "mind_map_node";
 
     /// <summary>
-    /// Replaces graph chunks: what <paramref name="replaced"/> covers, when given, then only these. On
+    /// Replaces the graph chunks <paramref name="replaced"/> covers with these. On
     /// a store that can delete a range of chunk indices and holds no sparse vectors or can clear them
     /// (#1215), they are written first and the rest trimmed after, so a failed write leaves no chunk
     /// absent, only some still on their old vectors (#1213). Otherwise the old ones are deleted
     /// first.
     /// </summary>
-    private sealed class Write(IVectorStore store, ReplacedDocument? replaced, IReadOnlyList<EmbeddedChunk> chunks) : IReindexWrite
+    private sealed class Write(IVectorStore store, ReplacedDocument replaced, IReadOnlyList<EmbeddedChunk> chunks) : IReindexWrite
     {
         public Task WriteAsync(CancellationToken cancellationToken = default) =>
-            replaced is { } document
-                ? DocumentReplacement.StoreReplacingAsync(store, chunks, [document], cancellationToken)
-                : store.StoreAsync(chunks, cancellationToken);
+            DocumentReplacement.StoreReplacingAsync(store, chunks, [replaced], cancellationToken);
+    }
+
+    /// <summary>Hands a shared store's graph chunks to the run; there is nothing else to write.</summary>
+    private sealed class WrittenByTheRun(IReadOnlyList<EmbeddedChunk> chunks) : IDenseOnlyReindexWrite
+    {
+        public IReadOnlyList<EmbeddedChunk> DocumentChunks => chunks;
+
+        public Task WriteAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
     }
 
     [LoggerMessage(

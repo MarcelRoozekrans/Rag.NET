@@ -772,7 +772,9 @@ services.AddRagNet(rag => rag
 
 ### Class schema and initialisation
 
-`InitializeAsync` creates the class if missing: fixed properties `document_id` (text, `field` tokenization so `Equal` filters match whole ids), `chunk_index` (int), `text` (text — feeds BM25), and `metadata_json` (serialised metadata for lossless round-tripping). `StoreAsync` also initialises lazily on first write, so a forgotten `InitializeAsync` can never let Weaviate's auto-schema create the class with the wrong tokenization.
+`InitializeAsync` creates the class if missing: fixed properties `document_id` (text, `field` tokenization so `Equal` filters match whole ids), `chunk_index` (int), `text` (text — feeds BM25), `metadata_json` (serialised metadata for lossless round-tripping) and `meta_embedding_model` (text, `field` tokenization, the [model that embedded the chunk](ingestion.md#which-model-embedded-a-chunk)). `StoreAsync` also initialises lazily on first write, so a forgotten `InitializeAsync` can never let Weaviate's auto-schema create the class with the wrong tokenization.
+
+A class made by an earlier version gains `meta_embedding_model` before the first chunk that carries the key is written, so the API key must be allowed to change the schema then. If your own metadata already used `embedding_model`, the class has the property with word tokenization, which Weaviate cannot change: a filter on one model can then also match another whose identity shares its words. Recreate the class and re-ingest to correct that.
 
 ```csharp
 var store = provider.GetRequiredService<IVectorStore>() as WeaviateVectorStore;

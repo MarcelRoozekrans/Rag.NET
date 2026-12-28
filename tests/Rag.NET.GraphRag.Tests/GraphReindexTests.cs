@@ -303,7 +303,12 @@ public sealed class GraphReindexTests
             Assert.Equal(chunk.Text, same.Text);
             Assert.Equal(chunk.Metadata.Count, same.Metadata.Count);
             foreach (var (key, value) in chunk.Metadata)
-                Assert.Equal(value, same.Metadata[key]);
+            {
+                // The one key that has to change: it names the model of the new vector (#1104).
+                Assert.Equal(
+                    string.Equals(key, ReservedMetadataKeys.EmbeddingModel, StringComparison.Ordinal) ? ModelB : value,
+                    same.Metadata[key]);
+            }
         }
 
         Assert.Equal(ModelB, fixture.Versions.Rows[DocumentId].ModelId);
@@ -632,6 +637,77 @@ public sealed class GraphReindexTests
         Assert.Equal(reports, (await EmbeddedByBAsync(store, setId)).Count);
     }
 
+    /// <remarks>
+    /// In a shared store the run replaces the graph chunks together with the document's own, so a
+    /// failed write removes neither and the next run has them to read (#1104).
+    /// </remarks>
+    [Fact]
+    public async Task AFailedGraphWriteInASharedStoreThatCanTrim_KeepsTheGraphChunks_AndTheNextRunFinishes()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var inner = new InMemoryVectorStore();
+        var store = new DenseStoreView(inner) { Trims = true };
+        await using var fixture = await IngestAsync(sharedStore: true, chunkStore: store);
+        fixture.Embedder.Model = "b";
+        store.FailGraphWrites = true;
+
+        var first = await fixture.Pipeline.ReindexStaleAsync(fixture.Provider, cancellationToken: ct);
+
+        Assert.Contains(first.Failed, f => string.Equals(f.DocumentId, DocumentId, StringComparison.Ordinal));
+        Assert.Equal(3, (await ReadAsync(store, DocumentId, 3)).Count);
+        store.FailGraphWrites = false;
+
+        var second = await fixture.Pipeline.ReindexStaleAsync(fixture.Provider, cancellationToken: ct);
+
+        Assert.Contains(DocumentId, second.Reindexed, StringComparer.Ordinal);
+        Assert.Equal([-3, -2, -1, 0], (await EmbeddedByBAsync(store, DocumentId)).Order());
+    }
+
+    /// <remarks>Nothing searches graph chunks by sparse vector, and ingestion makes none (#1229).</remarks>
+    [Fact]
+    public async Task InASharedStore_TheReindexMakesNoSparseVectorsForGraphChunks()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var fixture = await IngestAsync(sharedStore: true);
+        fixture.Embedder.Model = "b";
+        var term = new SparseVector { Indices = new[] { 1 }, Values = new[] { 1f } };
+        var sparse = Substitute.For<ISparseEmbeddingGenerator>();
+        sparse.GenerateAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(_ => ValueTask.FromResult(term));
+        var services = fixture.Provider;
+
+        var result = await fixture.Pipeline.ReindexStaleAsync(
+            fixture.Versions, fixture.Embedder, services.GetRequiredService<IVectorStore>(), embeddingPurpose: null,
+            services.GetServices<IReindexParticipant>(), services.GetRequiredService<IRagDataManager>(),
+            options: null, ingestionOptions: null, sparse, logger: null, ct);
+
+        Assert.Contains(DocumentId, result.Reindexed, StringComparer.Ordinal);
+        var hits = await ((ISparseSearchable)fixture.Chunks).SearchSparseAsync(term, new SearchOptions { TopK = 10 }, ct);
+        Assert.Equal(0, Assert.Single(hits).Chunk.ChunkIndex);
+    }
+
+    /// <remarks>
+    /// The run writes to the primary, so a chunk that only a secondary holds must not be read and
+    /// copied into it.
+    /// </remarks>
+    [Fact]
+    public async Task OnAFederation_TheReindexIgnoresAGraphChunkOnlyASecondaryHolds()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var primary = new InMemoryVectorStore();
+        using var secondary = new InMemoryVectorStore();
+        var store = new FederatedVectorStore([primary, secondary], new FederatedStoreOptions());
+        await using var fixture = await IngestAsync(sharedStore: true, chunkStore: store);
+        var foreign = new TextChunk { Text = "secondary", DocumentId = new DocumentId(DocumentId), ChunkIndex = -4 };
+        foreign.Metadata["graph_type"] = "entity";
+        await secondary.StoreAsync([new EmbeddedChunk { Chunk = foreign, Embedding = new float[3] }], ct);
+        fixture.Embedder.Model = "b";
+
+        var result = await fixture.Pipeline.ReindexStaleAsync(fixture.Provider, cancellationToken: ct);
+
+        Assert.Contains(DocumentId, result.Reindexed, StringComparer.Ordinal);
+        Assert.Equal([-3, -2, -1], (await ReadAsync(primary, DocumentId, 10)).Select(c => c.ChunkIndex).Order());
+    }
+
     [Fact]
     public async Task GraphChunksLostToAFailedWriteInASharedStore_FailTheDocumentOnTheNextRun()
     {
@@ -892,6 +968,51 @@ public sealed class GraphReindexTests
         Assert.Contains("doc-a", result.Reindexed, StringComparer.Ordinal);
         Assert.Contains("doc-b", result.Reindexed, StringComparer.Ordinal);
         Assert.Equal([-1], (await EmbeddedByBAsync(fixture.Chunks, "doc-a")).Order());
+    }
+
+    /// <remarks>
+    /// Graph chunks are read back with their metadata and stored again, so the re-index has to
+    /// replace the stamp, in a shared store and in one of the graph's own (#1104).
+    /// </remarks>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task IngestAndReindex_StampEveryGraphChunkWithTheModelThatEmbeddedIt(bool sharedStore)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var fixture = await IngestAsync(sharedStore: sharedStore);
+        var setId = await ReportSetIdAsync(fixture);
+        var reports = await ReportCountAsync(fixture);
+        Assert.True(reports > 0);
+
+        await AssertStampAsync(ModelA);
+
+        fixture.Embedder.Model = "b";
+        _ = await fixture.Pipeline.ReindexStaleAsync(fixture.Provider, cancellationToken: ct);
+
+        await AssertStampAsync(ModelB);
+
+        async Task AssertStampAsync(string model)
+        {
+            var document = await ReadAsync(fixture.Chunks, DocumentId, 10);
+            Assert.Equal(3, document.Count);
+            var set = await ReadAsync(fixture.Chunks, setId, reports);
+            Assert.Equal(reports, set.Count);
+            Assert.All([.. document, .. set], c => Assert.Equal<MetadataValue>(model, c.Metadata["embedding_model"]));
+        }
+    }
+
+    [Fact]
+    public async Task ARebuiltReportSet_CarriesTheModel()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var fixture = await IngestAsync();
+
+        _ = await fixture.Provider.GetRequiredService<GraphProjectionRebuilder>().RebuildAsync(ct);
+
+        var set = await ReadAsync(fixture.Chunks, await ReportSetIdAsync(fixture), await ReportCountAsync(fixture));
+        Assert.NotEmpty(set);
+        Assert.All(set, c => Assert.Equal<MetadataValue>(ModelA, c.Metadata["embedding_model"]));
     }
 
     [Fact]

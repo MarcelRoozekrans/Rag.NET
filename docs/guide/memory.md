@@ -104,6 +104,8 @@ services.AddRagNet(rag => rag
 
 Requires `IVectorStore` and `IEmbeddingGenerator` to be registered in DI.
 
+With [embedding versioning](ingestion.md#which-model-embedded-a-chunk) on, each stored exchange carries the model that embedded it, as a document's chunks do. There is no re-index for exchanges: after a switch of embedding model, earlier ones keep their old vectors, and their scores against a new query mean nothing.
+
 ### `PersistentMemoryOptions`
 
 | Option | Default | Description |

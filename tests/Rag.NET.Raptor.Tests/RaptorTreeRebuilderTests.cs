@@ -879,4 +879,55 @@ public class RaptorTreeRebuilderTests
         var hits = await vectorStore.SearchSparseAsync(SummaryTerm, new SearchOptions { TopK = 100 }, ct);
         Assert.Equal(count, hits.Count);
     }
+
+    /// <remarks>
+    /// The rebuilder writes to the vector store itself, so it stamps the tree itself (#1104). The
+    /// keyword index keeps the summaries without the stamp, as at ingest.
+    /// </remarks>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task UseRaptor_WithVersioning_TheRebuiltTreeCarriesTheModelInTheVectorStoreOnly(bool versioning)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        _helpers.SetupChatClient("a summary");
+        _helpers.SetupEmbedder(dims: 8);
+        var builder = ConfiguredRagBuilder.Create();
+        using var vectorStore = new InMemoryVectorStore();
+        using var bm25 = new InMemoryBm25Index();
+        builder.Services.AddSingleton(_helpers.ChatClient);
+        builder.Services.AddSingleton(_helpers.Embedder);
+        builder.Services.AddSingleton<IVectorStore>(vectorStore);
+        builder.Services.AddSingleton<IBm25Index>(bm25);
+        builder.Services.AddSingleton<ISparseEmbeddingGenerator>(SummaryTermGenerator());
+        if (versioning)
+        {
+            builder.Services.AddSingleton(Substitute.For<IEmbeddingVersionStore>());
+            builder.Services.AddSingleton(new EmbeddingVersioningOptions { ModelId = "model-a" });
+        }
+
+        builder.UseRaptor(o => o.TreeScope = RaptorTreeScope.Corpus, leafStorePath: ":memory:");
+        await using var provider = builder.Services.BuildServiceProvider();
+        var leafStore = provider.GetRequiredService<IRaptorLeafStore>();
+        await leafStore.InitializeAsync(ct);
+        await leafStore.AddLeavesAsync(TwentyLeaves(), ct);
+
+        var count = await provider.GetRequiredService<RaptorTreeRebuilder>().RebuildAsync(ct);
+
+        Assert.True(count > 0);
+        MetadataValue? expected = versioning ? (MetadataValue)"model-a" : (MetadataValue?)null;
+        var stored = await vectorStore.GetChunksAsync(
+            [.. Enumerable.Range(0, count).Select(i => new ChunkKey(RaptorCorpusDocumentId.Value, i))], ct);
+        Assert.Equal(count, stored.Count);
+        Assert.All(stored, c => Assert.Equal(expected, Stamp(c)));
+        var sparse = await vectorStore.SearchSparseAsync(SummaryTerm, new SearchOptions { TopK = 100 }, ct);
+        Assert.Equal(count, sparse.Count);
+        Assert.All(sparse, h => Assert.Equal(expected, Stamp(h.Chunk)));
+        var keyword = provider.GetRequiredService<IBm25Index>().Search("summary", topK: 100);
+        Assert.NotEmpty(keyword);
+        Assert.All(keyword, h => Assert.Null(Stamp(h.chunk)));
+    }
+
+    private static MetadataValue? Stamp(TextChunk chunk) =>
+        chunk.Metadata.TryGetValue("embedding_model", out var value) ? value : (MetadataValue?)null;
 }

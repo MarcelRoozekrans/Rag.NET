@@ -108,6 +108,12 @@ internal static partial class RagPipelineLog
     [LoggerMessage(EventId = 94309004, EventName = "reindex_document_failed", Level = LogLevel.Warning, Message = "Re-indexing failed for document '{DocumentId}'; continuing with the remaining stale documents")]
     internal static partial void ReindexDocumentFailed(ILogger logger, string documentId, Exception exception);
 
+    [LoggerMessage(EventName = "reindex_chunk_stamps_unreadable", Level = LogLevel.Warning, Message = "IncludeUnstamped cannot find chunks without an embedding model in documents whose own stamp is current: {StoreName} cannot read back every chunk by key (IChunkLookup). Those documents are left as they are; re-ingest them to stamp their chunks")]
+    internal static partial void ChunkStampsUnreadable(ILogger logger, string storeName);
+
+    [LoggerMessage(EventName = "unstamped_model_not_used", Level = LogLevel.Warning, Message = "'{ModelId}' was not written on {Count} chunks whose document is not known, because a recorded document was embedded with another model")]
+    internal static partial void UnstampedModelNotUsed(ILogger logger, string modelId, long count);
+
     [LoggerMessage(EventId = 742987774, EventName = "reindex_document_deleted", Level = LogLevel.Information, Message = "Skipped re-indexing document '{DocumentId}': its embedding version stamp was removed during the run, so it was deleted")]
     internal static partial void ReindexDocumentDeleted(ILogger logger, string documentId);
 

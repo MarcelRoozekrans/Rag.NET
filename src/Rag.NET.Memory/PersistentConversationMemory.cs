@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using Rag.NET.Abstractions;
+using Rag.NET.Ingestion;
 using Rag.NET.Models;
 using Rag.NET.Models.Options;
 
@@ -42,6 +43,13 @@ public sealed class PersistentConversationMemory(
     {
         _embeddingPurpose = embeddingPurpose;
     }
+
+    /// <summary>
+    /// The model stamped on each stored exchange, which lives in the vector store beside the
+    /// documents (#1104). <c>UsePersistentMemory</c> sets it; a memory made with a constructor stamps
+    /// nothing.
+    /// </summary>
+    internal ActiveEmbeddingModel? StampModel { get; init; }
 
     // 0 until the opaque-scale warning has been emitted; flipped once via Interlocked so
     // concurrent recalls on the same instance still warn exactly once.
@@ -144,7 +152,7 @@ public sealed class PersistentConversationMemory(
                 },
                 Embedding = embeddings[0].Vector,
             };
-            await vectorStore.StoreAsync([chunk], cancellationToken).ConfigureAwait(false);
+            await vectorStore.StoreAsync(EmbeddingModelStamp.Apply([chunk], StampModel?.Id), cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) { throw; }
         // A deliberate refusal is not a model failure: it fails the query instead of degrading it (#948),

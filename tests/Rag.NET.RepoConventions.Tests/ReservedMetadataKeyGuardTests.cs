@@ -44,6 +44,7 @@ public sealed partial class ReservedMetadataKeyGuardTests
         "trust_level",
         "page",
         "page_end",
+        "embedding_model",
     ];
 
     /// <summary>

@@ -22,6 +22,13 @@ internal interface IWeaviateApi
         string className,
         CancellationToken cancellationToken = default);
 
+    /// <summary>Adds a property to an existing class; 422 when the class has it already.</summary>
+    [Post("/v1/schema/{className}/properties")]
+    Task<Result<WeaviateProperty, ZeroAlloc.Rest.HttpError>> AddPropertyAsync(
+        string className,
+        [Body] WeaviateProperty body,
+        CancellationToken cancellationToken = default);
+
     /// <summary>
     /// Deletes a class (and all its objects). Weaviate answers 200 with an empty body —
     /// hence the plain <see cref="Task"/> return instead of a deserialized

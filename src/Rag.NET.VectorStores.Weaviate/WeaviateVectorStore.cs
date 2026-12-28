@@ -40,6 +40,7 @@ public sealed class WeaviateVectorStore
     private readonly HttpClient? _ownedHttpClient;
     private readonly SemaphoreSlim _initLock = new(1, 1);
     private volatile bool _initialized;
+    private volatile bool _modelPropertyReady;
 
     /// <summary>
     /// Objects per cursor page of <see cref="CountChunksMissingKeyAsync"/>. Internal so the
@@ -87,6 +88,8 @@ public sealed class WeaviateVectorStore
             return;
 
         await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
+        if (chunks.Any(c => c.Chunk.Metadata.ContainsKey(ReservedMetadataKeys.EmbeddingModel)))
+            await EnsureModelPropertyAsync(cancellationToken).ConfigureAwait(false);
 
         var objects = new List<WeaviateObject>(chunks.Count);
         foreach (var chunk in chunks)
@@ -320,7 +323,10 @@ public sealed class WeaviateVectorStore
         // Dropping the bound class makes "already initialised" false again; without this the next
         // write would target a class that no longer exists (#353).
         if (string.Equals(name, _options.ClassName, StringComparison.Ordinal))
+        {
             _initialized = false;
+            _modelPropertyReady = false;
+        }
     }
 
     public async Task<bool> CollectionExistsAsync(
@@ -372,6 +378,7 @@ public sealed class WeaviateVectorStore
             {
                 await CreateCollectionAsync(_options.ClassName, _options.VectorDimensions, cancellationToken)
                     .ConfigureAwait(false);
+                _modelPropertyReady = true;
             }
             else if (_options.Tenant is { } tenant)
             {
@@ -387,6 +394,53 @@ public sealed class WeaviateVectorStore
             _initLock.Release();
         }
     }
+
+    private const string ModelPropertyName = $"meta_{ReservedMetadataKeys.EmbeddingModel}";
+
+    /// <summary>
+    /// Gives a class made by an earlier version the property for the embedding model before the first
+    /// chunk that carries one is written (#1104). Auto-schema would add it tokenized by word, and
+    /// Weaviate cannot change that afterwards, so a filter on one model would also match a model whose
+    /// identity shares its words.
+    /// </summary>
+    private async Task EnsureModelPropertyAsync(CancellationToken cancellationToken)
+    {
+        if (_modelPropertyReady)
+            return;
+
+        await _initLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (_modelPropertyReady)
+                return;
+
+            if (!await HasModelPropertyAsync(cancellationToken).ConfigureAwait(false))
+            {
+                var added = await _api.AddPropertyAsync(_options.ClassName, ModelProperty(), cancellationToken)
+                    .ConfigureAwait(false);
+
+                // Another host can have added it since the check, which Weaviate refuses here.
+                if (added.IsFailure && !await HasModelPropertyAsync(cancellationToken).ConfigureAwait(false))
+                    Unwrap(added, $"add property '{ModelPropertyName}' to class '{_options.ClassName}'");
+            }
+
+            _modelPropertyReady = true;
+        }
+        finally
+        {
+            _initLock.Release();
+        }
+    }
+
+    private async Task<bool> HasModelPropertyAsync(CancellationToken cancellationToken)
+    {
+        var result = await _api.GetClassAsync(_options.ClassName, cancellationToken).ConfigureAwait(false);
+        return Unwrap(result, $"read class '{_options.ClassName}'").Properties?
+            .Any(p => string.Equals(p.Name, ModelPropertyName, StringComparison.Ordinal)) == true;
+    }
+
+    private static WeaviateProperty ModelProperty() =>
+        new() { Name = ModelPropertyName, DataType = ["text"], Tokenization = "field" };
 
     private async Task CreateTenantAsync(string className, string tenant, CancellationToken cancellationToken)
     {
@@ -414,6 +468,7 @@ public sealed class WeaviateVectorStore
             // cannot select unknown auto-schema properties back); the per-key meta_* copies
             // written by StoreAsync exist purely for server-side where filtering.
             new WeaviateProperty { Name = "metadata_json", DataType = ["text"], Tokenization = "field" },
+            ModelProperty(),
         ],
         MultiTenancyConfig = _options.Tenant is null ? null : new WeaviateMultiTenancyConfig { Enabled = true },
     };

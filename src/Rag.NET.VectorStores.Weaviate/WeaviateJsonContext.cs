@@ -9,6 +9,7 @@ namespace Rag.NET.Weaviate;
 /// </summary>
 [JsonSourceGenerationOptions(JsonSerializerDefaults.Web)]
 [JsonSerializable(typeof(WeaviateClass))]
+[JsonSerializable(typeof(WeaviateProperty))]
 [JsonSerializable(typeof(IReadOnlyList<WeaviateTenant>))]
 [JsonSerializable(typeof(WeaviateBatchObjectsRequest))]
 [JsonSerializable(typeof(WeaviateBatchDeleteRequest))]

@@ -107,6 +107,45 @@ public class WeaviateVectorStoreTests
         Assert.Equal("page three chunk", hit.Chunk.Text);
     }
 
+    /// <remarks>
+    /// The identities share every word, so a word-tokenized property would match both. The class
+    /// from an earlier version was made without the property, and gains it on the first stamped
+    /// write (#1104).
+    /// </remarks>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Search_ByEmbeddingModel_MatchesTheWholeIdentity(bool classFromAnEarlierVersion)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var className = UniqueClassName();
+        if (classFromAnEarlierVersion)
+        {
+            using var http = new HttpClient { BaseAddress = _fixture.Endpoint };
+            using var schema = new StringContent(
+                $$"""{"class":"{{className}}","vectorizer":"none","properties":[{"name":"document_id","dataType":["text"],"tokenization":"field"}]}""",
+                System.Text.Encoding.UTF8, "application/json");
+            using var created = await http.PostAsync(new Uri("/v1/schema", UriKind.Relative), schema, ct);
+            created.EnsureSuccessStatusCode();
+        }
+
+        using var store = CreateStore(className);
+        await store.StoreAsync([Chunk("doc-old", 0, "unstamped", [1.0f, 0.0f, 0.0f])], ct);
+        await store.StoreAsync(
+            [
+                Chunk("doc-a", 0, "model a", [1.0f, 0.0f, 0.0f], Meta(("embedding_model", "onnx/bge-small"))),
+                Chunk("doc-b", 0, "model b", [0.8f, 0.6f, 0.0f], Meta(("embedding_model", "onnx/bge-small#purpose=onnx"))),
+            ],
+            ct);
+
+        var hits = await store.SearchAsync(
+            new float[] { 1.0f, 0.0f, 0.0f },
+            new SearchOptions { TopK = 10, MetadataFilter = Meta(("embedding_model", "onnx/bge-small")) },
+            ct);
+
+        Assert.Equal("doc-a", Assert.Single(hits).Chunk.DocumentId.Value);
+    }
+
     [Fact]
     public async Task HybridSearch_FusesKeywordAndVectorArms()
     {

@@ -21,5 +21,11 @@ public sealed class EmbeddingVersioningOptions
     /// <c>ReindexResult.Unstamped</c> when it is not re-indexing them. Needs an
     /// <c>IRagDataManager</c>, the only place that knows which documents exist.
     /// </summary>
+    /// <remarks>
+    /// It also re-indexes a document whose own stamp is current when its first chunk, its first
+    /// RAPTOR summary or its first graph chunk in a shared store has no
+    /// <see cref="ReservedMetadataKeys.EmbeddingModel"/> (#1104). That costs one lookup per document,
+    /// and needs a store that can read back every chunk by key; on any other the run logs a warning.
+    /// </remarks>
     public bool IncludeUnstamped { get; set; }
 }
