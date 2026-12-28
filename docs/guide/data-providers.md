@@ -935,10 +935,10 @@ Responses: `202 Accepted` with `{ "enqueued": n }`; `401` for a missing/invalid 
 
 #### Security and delivery semantics
 
-- **Replay protection**: the HMAC scheme authenticates the sender but carries no timestamp or nonce, so a captured request can be replayed verbatim — the same posture as GitHub's `X-Hub-Signature-256`. HTTPS transport is assumed. A replay re-ingests the same content under the same `documentId`; read [Re-ingest semantics](#re-ingest-semantics) for how much of that is a replace and which part is not. Senders that need genuine replay resistance should include a timestamp (or nonce) in the payload and enforce a freshness window in a custom `IWebhookPayloadParser`.
-- **At-least-once delivery**: a caller that times out mid-enqueue and retries can enqueue the same document twice. The second ingest replaces the first in the BM25 index and the data manager and upserts over it in the vector store — see [Re-ingest semantics](#re-ingest-semantics), including the one case (a shorter replacement) it does not cover.
+- **Replay protection**: the HMAC scheme authenticates the sender but carries no timestamp or nonce, so a captured request can be replayed verbatim — the same posture as GitHub's `X-Hub-Signature-256`. HTTPS transport is assumed. A replay re-ingests the same content under the same `documentId`; read [Re-ingest semantics](#re-ingest-semantics) for what that replaces. Senders that need genuine replay resistance should include a timestamp (or nonce) in the payload and enforce a freshness window in a custom `IWebhookPayloadParser`.
+- **At-least-once delivery**: a caller that times out mid-enqueue and retries can enqueue the same document twice. The second ingest replaces the first — see [Re-ingest semantics](#re-ingest-semantics).
 
-> Earlier revisions of this page claimed a replay "re-ingests the same content under the same `documentId` rather than duplicating it" and that "the second job overwrites rather than duplicates". **That was false when written**: nothing removed the previous ingest's BM25 postings unless the caller passed `IngestionOptions.Overwrite`, and the webhook path never sets options at all, so every replay appended a second complete set of postings. Removal is now unconditional. The corrected guarantee — and its remaining gap — is stated in full below.
+> Earlier revisions of this page claimed a replay "re-ingests the same content under the same `documentId` rather than duplicating it" and that "the second job overwrites rather than duplicates". **That was false when written**: nothing removed the previous ingest's BM25 postings unless the caller passed `IngestionOptions.Overwrite`, and the webhook path never sets options at all, so every replay appended a second complete set of postings. Removal is now unconditional. The corrected guarantee is stated in full below.
 
 ### Background polling trigger
 
@@ -1058,22 +1058,22 @@ Set `SubscriptionName` and the entity name is read as a topic name; the trigger 
 
 ### Re-ingest semantics
 
-Ingesting the same `DocumentId` twice is now a **replace** for the BM25 index and the data manager, on **every** ingestion path — not only when the caller passes `IngestionOptions.Overwrite`. That is what makes an at-least-once transport safe to point at the pipeline, and it is why the BM25 fix shipped before the trigger did.
-
-It is **not** a complete replace, and the gap is worth knowing precisely:
+Ingesting the same `DocumentId` twice is a **replace** for the vector store, the BM25 index and the data manager, on **every** ingestion path, not only when the caller passes `IngestionOptions.Overwrite`. That is what makes an at-least-once transport safe to point at the pipeline.
 
 | Store | What happens on re-ingest | Result |
 |---|---|---|
+| Vector store | New chunks written, then the ones the new version no longer has removed | **Clean replace** |
 | BM25 index | Previous postings removed, then re-added | **Clean replace** |
 | `IRagDataManager` | Previous entries removed, then re-added | **Clean replace** |
-| Vector store | Upserted on `(documentId, chunkIndex)` | **Partial replace** |
 | Parent chunk store | Upserted on `(documentId, parentChunkIndex)` | **Partial replace** |
 
-The vector store upserts per chunk index rather than deleting the document first, so a re-ingested document that is **shorter** than its predecessor strands the tail: a 9-chunk document replaced by a 5-chunk one leaves chunks 5–8 in the store and retrievable. Making delete-before-insert unconditional would change what `Overwrite` means for every existing caller, so it is deliberately out of scope rather than quietly done. `IngestionOptions.Overwrite` remains the way to get the vector-store delete — see [`IngestionOptions` in the ingestion guide](ingestion.md#ingestionoptions). `IIngestor.DeleteAsync` is the way to purge a document outright.
+A new version that yields no chunks replaces nothing: the old one stays searchable and a warning names the document. `IIngestor.DeleteAsync` purges a document outright, parent chunks included. For stores that cannot trim, and for what `Overwrite` adds, see [`IngestionOptions` in the ingestion guide](ingestion.md#ingestionoptions).
+
+Before this release the vector store only upserted, so a shorter version left the old tail searchable: a 9-chunk document replaced by a 5-chunk one kept chunks 5 to 8 (#1368).
 
 **This changed BM25 scores.** Any corpus that had ever been re-ingested carried inflated term statistics from the duplicate postings; those are gone, so keyword and hybrid scores move. It is a correction, but it is not score-neutral — re-baseline any score thresholds tuned against the old behaviour.
 
-The guarantee holds per `PipelineIngestor` instance — see [the caveat above](#sessions-ordering-and-the-single-writer-caveat).
+The guarantee holds within one process — see [the caveat above](#sessions-ordering-and-the-single-writer-caveat). Two hosts that ingest one document at the same time can interleave: one host's cleanup can then remove the last chunks of the longer version the other just wrote, although both ingests succeed. With GraphRAG, a delete on one host during an ingest on another can leave the new graph chunks behind. Ingest or delete the document again once the other host is done.
 
 One on-disk change came with the fix: `SqliteBm25Index` now creates `ix_bm25_docs_document_id` on `bm25_docs(document_id)`, because removal runs on every ingest rather than only under `Overwrite` and would otherwise full-table-scan each time. It is additive and idempotent, and applies on the next open of an existing database — no migration step.
 

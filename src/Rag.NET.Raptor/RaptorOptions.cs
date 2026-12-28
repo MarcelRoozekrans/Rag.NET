@@ -130,7 +130,10 @@ public sealed class RaptorOptions
     /// <returns>Whether <see cref="MaxTreeDepth"/> has a value.</returns>
     internal bool MaxTreeDepthIsSet() => MaxTreeDepth is not null;
 
-    /// <summary>Keep original leaf chunks alongside summaries. Default: true.</summary>
+    /// <summary>
+    /// Keep original leaf chunks alongside summaries. Default: true. A document whose tree has no
+    /// summary keeps its leaves either way, because they are all there is of it.
+    /// </summary>
     public bool StoreLeafChunks { get; set; } = true;
 
     /// <summary>LLM prompt template for cluster summarization. {chunks} is replaced with concatenated text.</summary>

@@ -17,6 +17,20 @@ internal interface IWriteTargetLookup
     /// </summary>
     IChunkLookup? WriteTargetLookup { get; }
 
+    /// <summary>The store that writes reach, through every federation and decorator.</summary>
+    IVectorStore WriteTarget { get; }
+
+    /// <summary>
+    /// Whether writes to both reach one store object. Two objects over one collection cannot be told
+    /// from two stores.
+    /// </summary>
+    static bool SameTarget(IVectorStore first, IVectorStore second) =>
+        ReferenceEquals(TargetOf(first), TargetOf(second));
+
+    /// <summary>The store that writes to <paramref name="store"/> reach, which can be itself.</summary>
+    static IVectorStore TargetOf(IVectorStore store) =>
+        store is IWriteTargetLookup target ? target.WriteTarget : store;
+
     /// <summary>The lookup of the store that writes to <paramref name="store"/> reach.</summary>
     /// <param name="store">The store written to.</param>
     /// <returns>

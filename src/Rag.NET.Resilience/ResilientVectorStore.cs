@@ -111,6 +111,9 @@ public class ResilientVectorStore : IVectorStore, IScoreScaleAware, IChunkLookup
     /// <summary>The lookup of the store the wrapped store's writes reach.</summary>
     IChunkLookup? IWriteTargetLookup.WriteTargetLookup => IWriteTargetLookup.Of(Inner);
 
+    /// <summary>The store writes reach, for telling whether two stores are one; never to call it.</summary>
+    IVectorStore IWriteTargetLookup.WriteTarget => IWriteTargetLookup.TargetOf(Inner);
+
     /// <summary>Forwards the inner store's answer, so a decorated federation is checked like a bare one.</summary>
     public bool SupportsLookupOfEveryChunk => Inner is IChunkLookup { SupportsLookupOfEveryChunk: true };
 

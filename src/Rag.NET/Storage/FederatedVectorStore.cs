@@ -129,6 +129,9 @@ public sealed class FederatedVectorStore : IVectorStore, IScoreScaleAware, IChun
     /// <summary>The primary store's lookup, since every write goes there.</summary>
     IChunkLookup? IWriteTargetLookup.WriteTargetLookup => IWriteTargetLookup.Of(_stores[_options.PrimaryIndex]);
 
+    /// <summary>The store the primary's writes reach.</summary>
+    IVectorStore IWriteTargetLookup.WriteTarget => IWriteTargetLookup.TargetOf(_stores[_options.PrimaryIndex]);
+
     /// <summary>Whether any federated store can serve chunk lookups.</summary>
     /// <remarks>
     /// Any, not all: a federation whose second store cannot do keyed reads still answers from its

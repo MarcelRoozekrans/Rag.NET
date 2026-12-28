@@ -51,9 +51,10 @@ public sealed class IngestionContext
     /// <para>
     /// <b>The vector store is purged too.</b> It upserts on <c>(DocumentId, ChunkIndex)</c>, so
     /// it never doubled, but a rebuilt tree with fewer summaries than the last left the surplus
-    /// searchable (#1103). The name predates that and still says only append-only stores. The
-    /// corpus tree is written first and its surplus trimmed after, where the store allows it
-    /// (#1211); any other id here is deleted before its chunks are written.
+    /// searchable (#1103). The name predates that and still says only append-only stores. The new
+    /// chunks are written first and the surplus trimmed after where the store allows it (#1211,
+    /// #1213); otherwise the document is deleted before its chunks are written. The ingesting
+    /// document is replaced without being listed here (#1368).
     /// </para>
     /// <para>
     /// <b>A behaviour adds an id here only when it is about to overwrite that document's chunks

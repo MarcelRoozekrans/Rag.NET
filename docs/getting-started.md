@@ -114,16 +114,15 @@ The `ContentType` value drives parser selection. Omitting it defaults to `text/p
 
 ### Re-ingesting a document
 
-To replace an existing document without accumulating stale chunks, set `Overwrite = true`:
+Ingest it again under the same `DocumentId`. The new version replaces the old one, and chunks it no
+longer has are removed:
 
 ```csharp
-using Rag.NET.Models.Options;
-
-await pipeline.IngestAsync(stream, metadata,
-    options: new IngestionOptions { Overwrite = true });
+await pipeline.IngestAsync(stream, metadata);
 ```
 
-This deletes all previously stored chunks for `metadata.DocumentId` before storing the new ones.
+Set `IngestionOptions.Overwrite` to delete the old version before the new one is parsed, so that it is
+gone even when the ingest fails. See [`IngestionOptions`](guide/ingestion.md#ingestionoptions).
 
 ## 6. Ask a question
 

@@ -178,14 +178,11 @@ public class StorageAndEmbeddingBehaviorTests
         bm25.Received(1).Remove("raptor://corpus-tree");
         dataManager.Received(1).Remove("raptor://corpus-tree");
 
-        // The ingesting document is still purged from BM25, and not from the vector store.
         bm25.Received(1).Remove(ctx.Metadata.DocumentId);
-        await vectorStore.DidNotReceive().DeleteByDocumentIdAsync("doc-1", Arg.Any<CancellationToken>());
 
-        // The ingesting document is written first, which initialises a store that does not
-        // initialise on delete. The extra id is deleted before its own chunks are written, or the
-        // delete would take the rebuilt tree with it.
-        Assert.Equal(["store doc-1", "delete raptor://corpus-tree", "store raptor://corpus-tree"], calls);
+        // This store can only delete a whole document, so each is deleted before its own chunks are
+        // written, or the delete would take the new version with it (#1368).
+        Assert.Equal(["delete doc-1", "store doc-1", "delete raptor://corpus-tree", "store raptor://corpus-tree"], calls);
     }
 
     private static IVectorStore RecordingTailDeleteStore(List<string> calls, bool sparse = false)
@@ -230,7 +227,7 @@ public class StorageAndEmbeddingBehaviorTests
         _ = await sut.HandleAsync(ctx, TestContext.Current.CancellationToken, NeverCalledNext);
 
         Assert.Equal(
-            ["store doc-1#0,raptor://corpus-tree#1,raptor://corpus-tree#0", "delete raptor://corpus-tree from 2"],
+            ["store doc-1#0,raptor://corpus-tree#1,raptor://corpus-tree#0", "delete doc-1 from 1", "delete raptor://corpus-tree from 2"],
             calls);
     }
 
@@ -248,17 +245,17 @@ public class StorageAndEmbeddingBehaviorTests
 
         _ = await sut.HandleAsync(ctx, TestContext.Current.CancellationToken, NeverCalledNext);
 
-        Assert.Equal(["store doc-1#0", "delete raptor://corpus-tree from 0"], calls);
+        Assert.Equal(["store doc-1#0", "delete doc-1 from 1", "delete raptor://corpus-tree from 0"], calls);
     }
 
     /// <summary>
-    /// Write-then-trim is only sound when the new chunks cover every index below the bound: the
-    /// upsert must have replaced each of them. A gap or a duplicate falls back to delete-then-write.
+    /// With only the tail delete, write-then-trim is sound only when the new chunks cover every index
+    /// below the bound: the upsert must have replaced each of them. A gap falls back to
+    /// delete-then-write.
     /// </summary>
     [Theory]
     [InlineData(new[] { 1, 2 })]
     [InlineData(new[] { 0, 2 })]
-    [InlineData(new[] { 0, 0 })]
     public async Task Storage_FallsBackToDeleteThenWrite_WhenTheNewIndicesDoNotStartAtZeroWithoutGaps(int[] indices)
     {
         var calls = new List<string>();
@@ -274,6 +271,7 @@ public class StorageAndEmbeddingBehaviorTests
         Assert.Equal(
             [
                 "store doc-1#0",
+                "delete doc-1 from 1",
                 "delete raptor://corpus-tree",
                 "store " + string.Join(",", indices.Select(i => $"raptor://corpus-tree#{i}")),
             ],
@@ -297,7 +295,7 @@ public class StorageAndEmbeddingBehaviorTests
 
         _ = await sut.HandleAsync(ctx, TestContext.Current.CancellationToken, NeverCalledNext);
 
-        Assert.Equal(["store doc-1#0", "delete custom://set", "store custom://set#0"], calls);
+        Assert.Equal(["store doc-1#0", "delete doc-1 from 1", "delete custom://set", "store custom://set#0"], calls);
     }
 
     private static IVectorStore RecordingRangeDeleteStore(List<string> calls, bool sparse = false)
@@ -341,7 +339,7 @@ public class StorageAndEmbeddingBehaviorTests
 
         _ = await sut.HandleAsync(ctx, TestContext.Current.CancellationToken, NeverCalledNext);
 
-        Assert.Equal([$"store doc-1#0,{id}#1,{id}#0", $"delete {id} min..-1", $"delete {id} 2..max"], calls);
+        Assert.Equal([$"store doc-1#0,{id}#1,{id}#0", "delete doc-1 1..max", $"delete {id} min..-1", $"delete {id} 2..max"], calls);
     }
 
     /// <summary>Graph chunks run down from -1, and the run is trimmed below and above the same way.</summary>
@@ -359,7 +357,7 @@ public class StorageAndEmbeddingBehaviorTests
         _ = await sut.HandleAsync(ctx, TestContext.Current.CancellationToken, NeverCalledNext);
 
         Assert.Equal(
-            ["store doc-1#0,custom://set#-1,custom://set#-2", "delete custom://set min..-3", "delete custom://set 0..max"],
+            ["store doc-1#0,custom://set#-1,custom://set#-2", "delete doc-1 1..max", "delete custom://set min..-3", "delete custom://set 0..max"],
             calls);
     }
 
@@ -375,14 +373,17 @@ public class StorageAndEmbeddingBehaviorTests
 
         _ = await sut.HandleAsync(ctx, TestContext.Current.CancellationToken, NeverCalledNext);
 
-        Assert.Equal(["store doc-1#0", "delete custom://set"], calls);
+        Assert.Equal(["store doc-1#0", "delete doc-1 1..max", "delete custom://set"], calls);
     }
 
-    /// <summary>A gap or a duplicate inside the run falls back to delete-then-write on a range store too.</summary>
+    /// <summary>
+    /// A gap is trimmed after the write like the rest, and a duplicate index is no gap: neither makes
+    /// a range store delete first (#1368).
+    /// </summary>
     [Theory]
-    [InlineData(new[] { -1, -3 })]
-    [InlineData(new[] { 0, 0 })]
-    public async Task Storage_FallsBackToDeleteThenWrite_OnARangeStore_WhenTheRunHasAGap(int[] indices)
+    [InlineData(new[] { -1, -3 }, new[] { "min..-4", "-2..-2", "0..max" })]
+    [InlineData(new[] { 0, 0 }, new[] { "min..-1", "1..max" })]
+    public async Task Storage_TrimsEachGap_AfterTheWrite_OnARangeStore(int[] indices, string[] trims)
     {
         var calls = new List<string>();
         var sut = new StorageBehavior { VectorStore = RecordingRangeDeleteStore(calls), Bm25Index = Substitute.For<IBm25Index>() };
@@ -396,9 +397,9 @@ public class StorageAndEmbeddingBehaviorTests
 
         Assert.Equal(
             [
-                "store doc-1#0",
-                "delete custom://set",
-                "store " + string.Join(",", indices.Select(i => string.Create(CultureInfo.InvariantCulture, $"custom://set#{i}"))),
+                "store doc-1#0," + string.Join(",", indices.Select(i => string.Create(CultureInfo.InvariantCulture, $"custom://set#{i}"))),
+                "delete doc-1 1..max",
+                .. trims.Select(t => $"delete custom://set {t}"),
             ],
             calls);
     }
@@ -426,8 +427,8 @@ public class StorageAndEmbeddingBehaviorTests
 
         Assert.Equal(
             sparsePrimary
-                ? ["store doc-1#0", "delete custom://set", "store custom://set#0"]
-                : ["store doc-1#0,custom://set#0", "delete custom://set min..-1", "delete custom://set 1..max"],
+                ? ["delete doc-1 0..max", "store doc-1#0", "delete custom://set", "store custom://set#0"]
+                : ["store doc-1#0,custom://set#0", "delete doc-1 1..max", "delete custom://set min..-1", "delete custom://set 1..max"],
             calls);
     }
 
@@ -451,7 +452,8 @@ public class StorageAndEmbeddingBehaviorTests
 
         _ = await sut.HandleAsync(ctx, TestContext.Current.CancellationToken, NeverCalledNext);
 
-        Assert.Equal(["store doc-1#0", "delete raptor://corpus-tree", "store raptor://corpus-tree#0"], calls);
+        Assert.Equal(
+            ["delete doc-1 from 0", "store doc-1#0", "delete raptor://corpus-tree", "store raptor://corpus-tree#0"], calls);
     }
 
     /// <summary>
@@ -483,7 +485,9 @@ public class StorageAndEmbeddingBehaviorTests
         Assert.Equal(
             [
                 "store doc-1#0,raptor://corpus-tree#0,raptor://corpus-tree#1",
+                "clear sparse doc-1 0..0",
                 "clear sparse raptor://corpus-tree 0..1",
+                "delete doc-1 from 1",
                 "delete raptor://corpus-tree from 2",
             ],
             calls);
@@ -517,10 +521,16 @@ public class StorageAndEmbeddingBehaviorTests
                 ?
                 [
                     "store doc-1#0,raptor://corpus-tree#0,raptor://corpus-tree#1",
+                    "delete doc-1 1..max",
                     "delete raptor://corpus-tree min..-1",
                     "delete raptor://corpus-tree 2..max",
                 ]
-                : ["store doc-1#0,raptor://corpus-tree#0,raptor://corpus-tree#1", "delete raptor://corpus-tree from 2"],
+                :
+                [
+                    "store doc-1#0,raptor://corpus-tree#0,raptor://corpus-tree#1",
+                    "delete doc-1 from 1",
+                    "delete raptor://corpus-tree from 2",
+                ],
             calls);
         await sparse.DidNotReceiveWithAnyArgs().DeleteSparseVectorsAsync(default!, default, default, TestContext.Current.CancellationToken);
     }
@@ -678,7 +688,8 @@ public class StorageAndEmbeddingBehaviorTests
 
         var result = await sut.HandleAsync(ctx, ct, NeverCalledNext);
 
-        await vectorStore.Received(1).StoreAsync(ctx.EmbeddedChunks, ct);
+        await vectorStore.Received(1).StoreAsync(
+            Arg.Is<IReadOnlyList<EmbeddedChunk>>(chunks => chunks!.SequenceEqual(ctx.EmbeddedChunks)), ct);
         bm25.Received(1).Add(chunk);
         dataManager.Received(1).Add(ctx.Metadata, ctx.Chunks);
 

@@ -19,11 +19,10 @@ public interface IReindexWrite
     /// <para>
     /// <b>When the run writes in place.</b> It writes first and removes leftovers after, so a failed
     /// write never leaves the store without these chunks, when the store reports
-    /// <see cref="IVectorStore.SupportsDeleteChunkIndexRange"/>; when a store that holds sparse
+    /// <see cref="IVectorStore.SupportsDeleteChunkIndexRange"/>, and when a store that holds sparse
     /// vectors can clear them, <see cref="ISparseSearchable.SupportsDeleteSparseVectors"/>, or
-    /// replaces them on a dense write, <see cref="ISparseSearchable.DenseWriteReplacesSparseVectors"/>;
-    /// and when these chunks and the document's own together use each index of one unbroken range
-    /// once. Otherwise it deletes the document first, and a failed write can lose them.
+    /// replaces them on a dense write, <see cref="ISparseSearchable.DenseWriteReplacesSparseVectors"/>.
+    /// Otherwise it deletes the document first, and a failed write can lose them.
     /// </para>
     /// </remarks>
     IReadOnlyList<EmbeddedChunk> DocumentChunks => [];

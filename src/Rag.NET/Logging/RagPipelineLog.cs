@@ -111,6 +111,9 @@ internal static partial class RagPipelineLog
     [LoggerMessage(EventId = 742987774, EventName = "reindex_document_deleted", Level = LogLevel.Information, Message = "Skipped re-indexing document '{DocumentId}': its embedding version stamp was removed during the run, so it was deleted")]
     internal static partial void ReindexDocumentDeleted(ILogger logger, string documentId);
 
+    [LoggerMessage(EventName = "document_yielded_no_chunks", Level = LogLevel.Warning, Message = "Document '{DocumentId}' yielded no chunks, so nothing was stored; a version stored earlier stays searchable. Ingest it with IngestionOptions.Overwrite, or call DeleteAsync, to remove that version")]
+    internal static partial void DocumentYieldedNoChunks(ILogger logger, string documentId);
+
     [LoggerMessage(EventName = "reindex_corpus_failed", Level = LogLevel.Warning, Message = "The corpus pass of re-index participant '{Participant}' failed; the run's other results stand")]
     internal static partial void ReindexCorpusFailed(ILogger logger, string participant, Exception exception);
 

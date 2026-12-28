@@ -118,7 +118,7 @@ public static class ServiceBusMessageTranslator
 
     /// <remarks>
     /// <see cref="IngestionJob.Options"/> is deliberately left unset. Re-ingest is an
-    /// unconditional replace for BM25 and the data manager regardless of
+    /// unconditional replace for the vector store, BM25 and the data manager regardless of
     /// <c>IngestionOptions.Overwrite</c>, which is precisely what an at-least-once transport
     /// needs: a redelivered message re-ingests rather than duplicates, with no per-message
     /// configuration to get wrong.

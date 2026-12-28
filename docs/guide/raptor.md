@@ -81,7 +81,7 @@ Before v1.0, `TreeScope` defaulted to `PerDocument`. Upgrading without changing 
 
 If you do move to `Corpus` scope, the summary chunks a previous `PerDocument` ingest already wrote are now stale: they are filed per document rather than under the corpus id, they overlap with nothing the corpus tree produces, and at retrieval time they compete for rank against real corpus summaries on an equal footing. **There is no automatic cleanup**, and deliberately so: old summary chunks carry a real `raptor_level` and a real `DocumentId`, so a heuristic guessing which chunks were RAPTOR's from those fields alone would occasionally guess wrong on someone else's data and delete it — worse than leaving stale summaries in place. The migration is manual:
 
-1. `IVectorStore` has no enumeration and no metadata-predicate delete, so "delete every chunk carrying `raptor_level`" is not an operation the API supports. Instead, call `DeleteByDocumentIdAsync` (or your ingestor's document-level delete) for every document that previously produced `PerDocument` summaries — this removes that document's stale summary chunks and its leaf chunks together, since both were filed under the same document id. Note that a shorter re-ingest of the same document strands any tail leaves the earlier, longer version produced (a general limitation of the leaf store's upsert-by-index behaviour, not specific to this migration).
+1. `IVectorStore` has no enumeration and no metadata-predicate delete, so "delete every chunk carrying `raptor_level`" is not an operation the API supports. Instead, call `DeleteByDocumentIdAsync` (or your ingestor's document-level delete) for every document that previously produced `PerDocument` summaries — this removes that document's stale summary chunks and its leaf chunks together, since both were filed under the same document id.
 2. Re-ingest your documents so their leaves land in the leaf store, or — if the leaves are already there — call `RaptorTreeRebuilder.RebuildAsync` once to build the corpus tree fresh.
 
 ## Measured
@@ -479,19 +479,17 @@ options.TargetClusterSize = 100; // Floor on cluster count — must be greater t
 
 [`ReindexStaleAsync`](ingestion.md#embedding-versioning--re-indexing) re-embeds the summaries of a
 per-document tree together with their document, from their stored text and without an LLM call.
-With `StoreLeafChunks` off, the document still holds only its summaries afterwards.
+With `StoreLeafChunks` off, the document still holds only its summaries afterwards. A document whose
+tree has no summary, because one cluster took every leaf, is stored with its leaves either way.
 
 **In releases before this fix, `ReindexStaleAsync` deleted those summaries** and reported the
 document as re-indexed. They were stored nowhere else, so re-ingest the affected documents to build
 their trees again.
 
 The run overwrites the document in place and removes leftovers afterwards, so a run that fails or is
-cancelled leaves the summaries in the store, and the next run finishes the document. That needs:
-
-- a vector store that can delete a range of chunk indices and, if it holds sparse vectors, can clear or
-  replace those, as every bundled store can;
-- all chunks the run stores for the document, summaries and any other participant's included, together
-  numbered without gaps. The bundled chunkers and RAPTOR number them that way.
+cancelled leaves the summaries in the store, and the next run finishes the document. That needs
+a vector store that can delete a range of chunk indices and, if it holds sparse vectors, can clear or
+replace those, as every bundled store can.
 
 Otherwise the document is deleted first, and a write that fails after that loses its summaries:
 re-ingest it.
@@ -506,16 +504,17 @@ text may not go to that provider, do not run `ReindexStaleAsync`. Set
 `SummaryEmbedder` to a permitted provider of the same model and re-ingest the documents: without it,
 ingestion embeds summaries with the pipeline's embedder too.
 
-**Where this section says to re-ingest,** decide whether to set `IngestionOptions.Overwrite`. Without
-it, an ingest replaces chunks by index and leaves any the new version no longer has, still with their
-old vectors. That happens when the document got shorter, and also for an unchanged document whose
-tree has fewer summaries this time, for example after lowering `MaxTreeDepth`, after a tree skipped
-by `OnModelFailure`, or because the clustering came out differently. The
-ingest stamps the document as current, so `ReindexStaleAsync` skips it until the model changes again.
-Even then it removes only leftover summaries it can tell from the current tree: an old top summary
-whose children still exist by index stays (#1368). With `Overwrite` nothing old
-stays, but the document is deleted before it is parsed: if the ingest then fails, the document can
-be missing or partly stored until you ingest it again.
+**A re-ingest replaces the summaries too,** without `IngestionOptions.Overwrite`: the new leaves and
+summaries are written, then everything the new version no longer has is removed. That includes the
+summaries of an unchanged document whose tree is skipped by `OnModelFailure` this time. Every bundled
+store writes first; one of your own may have to delete first, and a new version that yields no chunks
+replaces nothing. [`IngestionOptions`](ingestion.md#ingestionoptions) explains both.
+
+**Before this release** such an ingest left the surplus of the old version searchable: leaves of a
+document that got shorter, and summaries of a tree that came out smaller. The document was stamped as
+current all the same, so `ReindexStaleAsync` skips it until the model changes, and even then keeps an
+old top summary whose children still exist by index (#1368). Ingest the document once more to remove
+them, or delete it when its source is empty now.
 
 The corpus tree and the leaf store are not covered. After a model switch under `Corpus` scope,
 re-ingest the documents, which replaces their leaves, and then call

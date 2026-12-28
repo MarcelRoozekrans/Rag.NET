@@ -25,7 +25,7 @@ public class RaptorPipelineLeafTests
         Enumerable.Range(0, count).Select(i =>
             $"quokka paragraph number {i}. " + string.Join(" ", Enumerable.Repeat("telemetry ingestion pipeline text", 12))));
 
-    private static async Task IngestAsync(IIngestor ingestor, string documentId, int paragraphs, CancellationToken ct)
+    private static async Task<int> IngestAsync(IIngestor ingestor, string documentId, int paragraphs, CancellationToken ct)
     {
         using var stream = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(Paragraphs(paragraphs)));
         var result = await ingestor.IngestAsync(
@@ -38,6 +38,7 @@ public class RaptorPipelineLeafTests
             },
             cancellationToken: ct);
         Assert.True(result.IsSuccess, "ingestion should succeed");
+        return result.Value.ChunksStored;
     }
 
     [Fact]
@@ -81,4 +82,70 @@ public class RaptorPipelineLeafTests
             File.Delete(leafPath);
         }
     }
+
+    /// <summary>
+    /// Per-document summaries follow the leaves under the document's own id, so a shorter version
+    /// with a smaller tree has to leave neither old leaves nor old summaries (#1368).
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AShorterVersion_LeavesNoSummaryOfTheOldTree(bool storeLeafChunks)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        _helpers.SetupChatClient("a summary");
+        _helpers.SetupEmbedder(8);
+        using var vectorStore = new InMemoryVectorStore();
+        await using var sp = new ServiceCollection()
+            .AddSingleton(_helpers.ChatClient)
+            .AddSingleton(_helpers.Embedder)
+            .AddSingleton<IVectorStore>(vectorStore)
+            .AddRagNet(rag => rag.UseRaptor(o =>
+            {
+                o.TreeScope = RaptorTreeScope.PerDocument;
+                o.StoreLeafChunks = storeLeafChunks;
+            }))
+            .BuildServiceProvider();
+        var ingestor = sp.GetRequiredService<IIngestor>();
+
+        var before = await IngestAsync(ingestor, "doc-a", paragraphs: 12, ct);
+        Assert.Equal(before, await CountAsync(vectorStore, ct));
+        var after = await IngestAsync(ingestor, "doc-a", paragraphs: 3, ct);
+
+        Assert.NotEqual(0, after);
+        Assert.Equal(after, await CountAsync(vectorStore, ct));
+    }
+
+    /// <summary>
+    /// One cluster over every leaf ends the tree without a summary. The leaves are then all there is
+    /// of the document, so they are stored although <c>StoreLeafChunks</c> is off (#1368).
+    /// </summary>
+    [Fact]
+    public async Task ATreeWithoutSummaries_StoresTheLeaves_WhenStoreLeafChunksIsOff()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        _helpers.SetupChatClient("a summary");
+        _helpers.SetupEmbedder(8);
+        using var vectorStore = new InMemoryVectorStore();
+        await using var sp = new ServiceCollection()
+            .AddSingleton(_helpers.ChatClient)
+            .AddSingleton(_helpers.Embedder)
+            .AddSingleton<IVectorStore>(vectorStore)
+            .AddRagNet(rag => rag.UseRaptor(o =>
+            {
+                o.TreeScope = RaptorTreeScope.PerDocument;
+                o.StoreLeafChunks = false;
+                o.MinChunksForRaptor = 2;
+                o.MaxClusters = 2;
+            }))
+            .BuildServiceProvider();
+
+        var stored = await IngestAsync(sp.GetRequiredService<IIngestor>(), "doc-a", paragraphs: 2, ct);
+
+        Assert.Equal(2, stored);
+        Assert.Equal(2, await CountAsync(vectorStore, ct));
+    }
+
+    private static async Task<int> CountAsync(InMemoryVectorStore store, CancellationToken ct) =>
+        (await store.GetChunksAsync([.. Enumerable.Range(0, 100).Select(i => new ChunkKey("doc-a", i))], ct)).Count;
 }

@@ -107,7 +107,7 @@ public sealed partial class GraphChunkReembedder : IReindexParticipant
     }
 
     /// <summary>Whether the graph chunk store is the document store.</summary>
-    private bool Shared => ReferenceEquals(_chunkStore.Store, _documentStore);
+    private bool Shared => _documentStore is not null && IWriteTargetLookup.SameTarget(_chunkStore.Store, _documentStore);
 
     /// <summary>
     /// Runs after a report set is read and re-embedded and before it is stored, so a test can
@@ -138,9 +138,12 @@ public sealed partial class GraphChunkReembedder : IReindexParticipant
 
         var embedded = await EmbedAsync(chunks, embedding, stamp: false, cancellationToken).ConfigureAwait(false);
 
-        // The re-index replaced the document in the document store already; deleting again here
-        // would remove the chunks it stored since.
-        return new Write(_chunkStore.Store, Shared ? null : documentId, embedded);
+        // The re-index replaced the document in the document store already, so in a shared store there
+        // is nothing left to replace. Two store objects can reach one collection without looking
+        // shared, and the document's own chunks were just stored there, so otherwise only the chunks
+        // below 0 are replaced (#1368). A store that cannot delete those alone loses the document's
+        // own chunks in that case; the delete stays, because such a store may not replace by key.
+        return new Write(_chunkStore.Store, Shared ? null : ReplacedDocument.GraphChunks(documentId), embedded);
     }
 
     /// <inheritdoc/>
@@ -307,7 +310,7 @@ public sealed partial class GraphChunkReembedder : IReindexParticipant
 
             // The set's id holds only the set, so replacing everything under it replaces the set on
             // any store.
-            await new Write(_chunkStore.Store, setId, embedded).WriteAsync(ct).ConfigureAwait(false);
+            await new Write(_chunkStore.Store, ReplacedDocument.Whole(setId), embedded).WriteAsync(ct).ConfigureAwait(false);
 
             if (!await StillCurrentAsync(generation, ct).ConfigureAwait(false))
             {
@@ -541,19 +544,18 @@ public sealed partial class GraphChunkReembedder : IReindexParticipant
     private const string MindMapNodeType = "mind_map_node";
 
     /// <summary>
-    /// Replaces graph chunks: everything under <paramref name="replaced"/>, when given, then only
-    /// these. On a store that can delete a range of chunk indices and holds no sparse vectors or can
-    /// clear them (#1215), with
-    /// chunks numbered without gaps, they are written first and the rest trimmed after, so a failed
-    /// write leaves no chunk absent, only some still on their old vectors (#1213). Otherwise
-    /// everything under the id is deleted first.
+    /// Replaces graph chunks: what <paramref name="replaced"/> covers, when given, then only these. On
+    /// a store that can delete a range of chunk indices and holds no sparse vectors or can clear them
+    /// (#1215), they are written first and the rest trimmed after, so a failed write leaves no chunk
+    /// absent, only some still on their old vectors (#1213). Otherwise the old ones are deleted
+    /// first.
     /// </summary>
-    private sealed class Write(IVectorStore store, string? replaced, IReadOnlyList<EmbeddedChunk> chunks) : IReindexWrite
+    private sealed class Write(IVectorStore store, ReplacedDocument? replaced, IReadOnlyList<EmbeddedChunk> chunks) : IReindexWrite
     {
         public Task WriteAsync(CancellationToken cancellationToken = default) =>
-            replaced is null
-                ? store.StoreAsync(chunks, cancellationToken)
-                : DocumentReplacement.StoreReplacingAsync(store, chunks, [replaced], cancellationToken);
+            replaced is { } document
+                ? DocumentReplacement.StoreReplacingAsync(store, chunks, [document], cancellationToken)
+                : store.StoreAsync(chunks, cancellationToken);
     }
 
     [LoggerMessage(

@@ -109,12 +109,12 @@ internal sealed class RaptorSummaryReembedder(
     /// The summaries of the tree over <paramref name="leaves"/>, without the tail of an older one.
     /// </summary>
     /// <remarks>
-    /// An ingest without <c>Overwrite</c> whose tree has fewer summaries leaves the older tree's last
-    /// ones behind it, without a gap. Every level summarises each chunk of the level below exactly
+    /// Before #1368 an ingest without <c>Overwrite</c> whose tree had fewer summaries left the older
+    /// tree's last ones behind it, without a gap, and a store filled then still holds them. Every level summarises each chunk of the level below exactly
     /// once, so the tree ends at the last level that covers the one below it. When the first level
     /// does not cover the leaves, the child ids cannot be relied on and every summary is kept:
     /// leaving one out deletes it. An older summary whose children all still exist by index looks
-    /// current and is kept too; only the ingest that left it behind can tell (#1368).
+    /// current and is kept too; only another ingest removes it.
     /// </remarks>
     private static IReadOnlyList<TextChunk> CurrentTree(IReadOnlyList<TextChunk> stored, IReadOnlyList<TextChunk> leaves)
     {
