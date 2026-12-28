@@ -311,8 +311,8 @@ What a document contributed to the graph leaves with it (#1112):
   wrote, with or without `IngestionOptions.Overwrite`, and the document's graph chunks are replaced.
   The new graph chunks are always written right after the document's own. On a store that reports
   `SupportsDeleteChunkIndexRange` and holds no sparse vectors or can clear them, they are written
-  before the old surplus is trimmed. A failed write skips the trim, so no graph chunk goes missing; a
-  store that writes in batches or one chunk at a time may have replaced some of them already, leaving
+  before the old surplus is trimmed. A failed write skips the trim, so the write itself removes no graph
+  chunk; a store that writes in batches or one chunk at a time may have replaced some of them already, leaving
   a mix of old and new. The document's own chunks, numbered from 0, are left alone when both go to one
   store; a behaviour of your own that tags a chunk with `graph_type` has to number it below 0. See
   [Vector stores](vector-stores.md#replacing-a-document-without-a-gap).
@@ -321,7 +321,9 @@ What a document contributed to the graph leaves with it (#1112):
   anything is written: a failed ingest then leaves the document without graph chunks until it is
   ingested again. If you share such a store with the documents, the document's own chunks go with that
   delete, so a failed ingest, or a batch your own behaviour leaves without document chunks, loses the
-  previous version.
+  previous version. The reverse holds too: if both go to one collection and the store your documents are
+  written through has to [delete first](ingestion.md#ingestionoptions), that delete takes the old graph
+  chunks along, and a failed ingest leaves none. `Overwrite` always deletes both before parsing.
 
   A re-ingest used to append: each one added another copy of the description and stored every edge
   again.

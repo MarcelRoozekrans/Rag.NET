@@ -1073,7 +1073,7 @@ Before this release the vector store only upserted, so a shorter version left th
 
 **This changed BM25 scores.** Any corpus that had ever been re-ingested carried inflated term statistics from the duplicate postings; those are gone, so keyword and hybrid scores move. It is a correction, but it is not score-neutral — re-baseline any score thresholds tuned against the old behaviour.
 
-The guarantee holds within one process — see [the caveat above](#sessions-ordering-and-the-single-writer-caveat). Two hosts that ingest one document at the same time can interleave: one host's cleanup can then remove the last chunks of the longer version the other just wrote, until the document is ingested again.
+The guarantee holds within one process — see [the caveat above](#sessions-ordering-and-the-single-writer-caveat). Two hosts that ingest one document at the same time can interleave: one host's cleanup can then remove the last chunks of the longer version the other just wrote, although both ingests succeed. With GraphRAG, a delete on one host during an ingest on another can leave the new graph chunks behind. Ingest or delete the document again once the other host is done.
 
 One on-disk change came with the fix: `SqliteBm25Index` now creates `ix_bm25_docs_document_id` on `bm25_docs(document_id)`, because removal runs on every ingest rather than only under `Overwrite` and would otherwise full-table-scan each time. It is additive and idempotent, and applies on the next open of an existing database — no migration step.
 

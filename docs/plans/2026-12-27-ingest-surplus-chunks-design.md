@@ -57,10 +57,13 @@ These follow from the four:
 10. **Storage always runs the graph write, right after its own** and before it stamps the document.
     Storage may delete the whole document first, by decision 2, and nothing can tell for certain that
     two stores are one collection, or that two clients of it can delete the same things. The operator
-    chose this on 2026-12-28 over a setting and over documenting the case. A graph store with the range
-    delete keeps the old graph chunks until then, so a failed document write keeps both. On one without
-    it the router deletes the old graph chunks before storage runs, so a failed ingest leaves the
-    document without them until it is ingested again.
+    chose this on 2026-12-28 over a setting and over documenting the case. What a failed document write
+    leaves depends on both stores. The router deletes nothing before storage runs when the graph store
+    has the range delete; without it the old graph chunks go first. Storage deletes nothing before it
+    writes when the document store can trim; without that, and when both write to one collection, its
+    delete can take the old graph chunks along. Only when neither deletes first does a failed write
+    keep the old chunks of both kinds. In the other cases the document lacks what was deleted until it
+    is ingested again.
 
 The review of the pull request added these:
 
@@ -72,9 +75,11 @@ The review of the pull request added these:
 
 ## Limits
 
-- Two hosts that ingest one document at the same time can interleave a write and a trim, and lose the
-  tail of the longer version. Before, they left stale chunks. The keyword index has the same limit:
-  the document lock is per process.
+- The document lock is per process, so nothing orders two hosts that work on one document at the same
+  time. Two ingests can interleave a write and a trim and lose the tail of the longer version, where
+  they used to leave stale chunks; both report success. A delete on one host that falls between the
+  document write and the graph write of an ingest on another leaves the new graph chunks behind.
+  Ingesting or deleting the document again, once the other host is done, repairs either.
 - An ingest makes one more delete call, two when its chunks do not start at 0, and one more per gap.
 - Azure AI Search and Pinecone find what to trim with a lookup that lags behind writes, so two ingests
   of one document in quick succession can leave surplus of the first until the next ingest.
@@ -98,6 +103,7 @@ The review of the pull request added these:
 - A failed write keeps the old version; a failed trim fails the ingest.
 - Chunks that start above 0 or have gaps are trimmed around, after the write.
 - A store with only the tail delete, one with neither, and a sparse store that cannot clear.
-- GraphRAG in a shared store: graph chunks survive the ingest, and the document's own chunks survive
-  a failed one. The same on a store with neither delete.
+- GraphRAG in a shared store: both kinds of chunk survive an ingest, whatever each client can delete.
+  With the range delete on both, both also survive a failed write. Without it, a failed ingest loses
+  what was deleted first, by decision 10.
 - A new version without chunks keeps the old one and warns; with `Overwrite` it does not warn.

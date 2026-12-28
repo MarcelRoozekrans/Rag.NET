@@ -32,7 +32,8 @@ namespace Rag.NET.GraphRag;
 /// <para>
 /// <b>Breaking for an existing index.</b> A store filled before this change still holds the synthetic
 /// chunks mixed in with the articles, and nothing here removes them: this routes what is being
-/// ingested now. Re-ingest to get a clean split.
+/// ingested now. Re-ingest with <c>Overwrite</c> to get a clean split: a plain re-ingest replaces
+/// only the document's own chunks, from 0 up.
 /// </para>
 /// <para>
 /// <b>It replaces rather than adds (#1112).</b> The document's earlier graph chunks go, and a batch
@@ -40,9 +41,11 @@ namespace Rag.NET.GraphRag;
 /// <see cref="GraphProjectionRebuilder.ReportDocumentId"/>. Through
 /// <c>DocumentReplacement.StoreReplacingAsync</c>: on a store that can delete a range of chunk
 /// indices and holds no sparse vectors or can clear them (#1215), the new chunks are written first
-/// and the old surplus trimmed after, so a failed write leaves no graph chunk absent, only some not
-/// yet replaced (#1213). Otherwise the old chunks are deleted before the new ones are written. The
-/// new ones always follow storage's own write; see <see cref="StoreDocumentAsync"/>.
+/// and the old surplus trimmed after, so a failed write of them removes none, and leaves at most
+/// some not yet replaced (#1213). Otherwise the old chunks are deleted before the new ones are
+/// written. The new ones always follow storage's own write; see <see cref="StoreDocumentAsync"/>.
+/// When storage writes to the same collection and has to delete the whole document first, the old
+/// graph chunks go with it, and a failed document write leaves none.
 /// </para>
 /// <para>
 /// <b>Of the document's chunks, only those below 0 are replaced (#1368).</b> Extraction numbers
