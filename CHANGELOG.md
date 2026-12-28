@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.14.2](https://github.com/MarcelRoozekrans/Rag.NET/compare/v3.14.1...v3.14.2) (2026-12-28)
+
+
+### Bug Fixes
+
+* remove a document's surplus chunks when it is ingested again ([#1371](https://github.com/MarcelRoozekrans/Rag.NET/issues/1371)) ([8ebce46](https://github.com/MarcelRoozekrans/Rag.NET/commit/8ebce46fac22603fcfd553aed5c96cd00542d4d8))
+
 ## [3.14.1](https://github.com/MarcelRoozekrans/Rag.NET/compare/v3.14.0...v3.14.1) (2026-12-27)
 
 
