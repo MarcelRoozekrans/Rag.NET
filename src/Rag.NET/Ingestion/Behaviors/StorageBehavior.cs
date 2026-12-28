@@ -57,14 +57,18 @@ public sealed class StorageBehavior : IIngestionBehavior
         if (keepsPrevious)
             RagPipelineLog.DocumentYieldedNoChunks((ILogger?)Logger ?? NullLogger.Instance, ctx.Metadata.DocumentId.Value);
 
-        await StoreVectorsAsync(ctx, keepsPrevious, ct).ConfigureAwait(false);
+        // Only the vector store gets the stamped copies: BM25 and the data manager keep the chunks
+        // as they are (#1104).
+        var modelId = ResolveModelId(ctx);
+        var stamped = EmbeddingModelStamp.Apply(ctx.EmbeddedChunks, modelId);
+        await StoreVectorsAsync(ctx, stamped, keepsPrevious, ct).ConfigureAwait(false);
         if (ctx.Extensions.Remove(DocumentReplacement.AfterVectorsStoredKey, out var after)
             && after is Func<CancellationToken, Task> write)
         {
             await write(ct).ConfigureAwait(false);
         }
 
-        await StoreSparseVectorsAsync(ctx, ct).ConfigureAwait(false);
+        await StoreSparseVectorsAsync(ctx, stamped, ct).ConfigureAwait(false);
 
         RagTelemetry.ChunksStored.Add(ctx.EmbeddedChunks.Count);
 
@@ -86,7 +90,7 @@ public sealed class StorageBehavior : IIngestionBehavior
         if (!keepsPrevious)
         {
             DataManager?.Add(ctx.Metadata, ctx.Chunks);
-            await StampEmbeddingVersionAsync(ctx, ct).ConfigureAwait(false);
+            await StampEmbeddingVersionAsync(ctx, modelId, ct).ConfigureAwait(false);
         }
 
         // Terminal — does not call next
@@ -178,7 +182,8 @@ public sealed class StorageBehavior : IIngestionBehavior
     /// which may have been written to this same store moments ago; their router replaces them.
     /// </para>
     /// </remarks>
-    private Task StoreVectorsAsync(IngestionContext ctx, bool keepsPrevious, CancellationToken ct)
+    private Task StoreVectorsAsync(
+        IngestionContext ctx, IReadOnlyList<EmbeddedChunk> chunks, bool keepsPrevious, CancellationToken ct)
     {
         var documentId = ctx.Metadata.DocumentId.Value;
         var replaced = new List<ReplacedDocument>(ctx.AdditionalAppendOnlyPurgeIds.Count + 1);
@@ -186,7 +191,7 @@ public sealed class StorageBehavior : IIngestionBehavior
             replaced.Add(ReplacedDocument.OwnChunks(documentId));
 
         replaced.AddRange(ctx.AdditionalAppendOnlyPurgeIds.Select(ReplacedDocument.Whole));
-        return DocumentReplacement.StoreReplacingAsync(VectorStore, ctx.EmbeddedChunks, replaced, ct);
+        return DocumentReplacement.StoreReplacingAsync(VectorStore, chunks, replaced, ct);
     }
 
     /// <summary>
@@ -195,17 +200,17 @@ public sealed class StorageBehavior : IIngestionBehavior
     /// failure is logged and ingestion completes dense-only (the dense vectors are already
     /// stored at this point).
     /// </summary>
-    private async Task StoreSparseVectorsAsync(IngestionContext ctx, CancellationToken ct)
+    private async Task StoreSparseVectorsAsync(IngestionContext ctx, IReadOnlyList<EmbeddedChunk> chunks, CancellationToken ct)
     {
         if (ctx.SparseVectors is not { Count: > 0 } sparseVectors || VectorStore is not ISparseSearchable sparseStore)
             return;
 
-        if (sparseVectors.Count != ctx.EmbeddedChunks.Count)
+        if (sparseVectors.Count != chunks.Count)
         {
             RagPipelineLog.SparseStorageFailed(
                 (ILogger?)Logger ?? NullLogger.Instance, ctx.Metadata.DocumentId.Value,
                 new InvalidOperationException(
-                    $"Sparse vector count ({sparseVectors.Count}) does not match embedded chunk count ({ctx.EmbeddedChunks.Count})."));
+                    $"Sparse vector count ({sparseVectors.Count}) does not match embedded chunk count ({chunks.Count})."));
             return;
         }
 
@@ -213,7 +218,7 @@ public sealed class StorageBehavior : IIngestionBehavior
         {
             var items = new List<(EmbeddedChunk Chunk, SparseVector Sparse)>(sparseVectors.Count);
             for (var i = 0; i < sparseVectors.Count; i++)
-                items.Add((ctx.EmbeddedChunks[i], sparseVectors[i]));
+                items.Add((chunks[i], sparseVectors[i]));
 
             await sparseStore.StoreSparseAsync(items, ct).ConfigureAwait(false);
         }
@@ -229,24 +234,33 @@ public sealed class StorageBehavior : IIngestionBehavior
     }
 
     /// <summary>
+    /// The model identity to stamp on this batch's chunks and on the document, or
+    /// <see langword="null"/> when there is nothing to stamp: versioning is off, the batch is empty,
+    /// or the identity does not resolve, which is logged once.
+    /// </summary>
+    private string? ResolveModelId(IngestionContext ctx)
+    {
+        if (VersionStore is null || ctx.EmbeddedChunks.Count == 0)
+            return null;
+
+        var modelId = EmbeddingModelIdentity.Resolve(Embedder, VersioningOptions, EmbeddingPurposeOptions);
+        if (modelId is null && Interlocked.Exchange(ref _identityWarningLogged, 1) == 0)
+            RagPipelineLog.EmbeddingVersionIdentityUnresolvable((ILogger?)Logger ?? NullLogger.Instance);
+
+        return modelId;
+    }
+
+    /// <summary>
     /// Stamps the embedding model version after a successful store, when an
     /// <see cref="IEmbeddingVersionStore"/> is registered and the model identity resolves.
     /// Degraded, never broken: a stamp failure is logged and ingestion still succeeds
-    /// (the vectors are already stored). An unresolvable identity disables stamping with
-    /// a one-time warning. Documents with zero chunks are not stamped (no dimension).
+    /// (the vectors are already stored). Without an identity nothing is stamped; see
+    /// <see cref="ResolveModelId"/>.
     /// </summary>
-    private async Task StampEmbeddingVersionAsync(IngestionContext ctx, CancellationToken ct)
+    private async Task StampEmbeddingVersionAsync(IngestionContext ctx, string? modelId, CancellationToken ct)
     {
-        if (VersionStore is null || ctx.EmbeddedChunks.Count == 0)
+        if (VersionStore is null || modelId is null)
             return;
-
-        var modelId = EmbeddingModelIdentity.Resolve(Embedder, VersioningOptions, EmbeddingPurposeOptions);
-        if (modelId is null)
-        {
-            if (Interlocked.Exchange(ref _identityWarningLogged, 1) == 0)
-                RagPipelineLog.EmbeddingVersionIdentityUnresolvable((ILogger?)Logger ?? NullLogger.Instance);
-            return;
-        }
 
         try
         {

@@ -78,6 +78,14 @@ public static class ReservedMetadataKeys
     /// </summary>
     public const string PageEnd = "page_end";
 
+    /// <summary>
+    /// The identity of the embedding model that made a stored chunk's vector, written on every chunk
+    /// the library stores in a vector store with <c>UseEmbeddingVersioning</c> on (#1104). It is the
+    /// identity the document's version stamp holds. Only the vector store's copy of a chunk carries
+    /// it, not the keyword index or the data manager.
+    /// </summary>
+    public const string EmbeddingModel = "embedding_model";
+
     // Held as FrozenSet, not IReadOnlySet: IsReserved runs once per connector tag per document,
     // and calling Contains through the interface would forfeit the specialised, inlineable
     // implementation that is the entire reason for freezing the set.
@@ -93,6 +101,7 @@ public static class ReservedMetadataKeys
         TrustLevel,
         Page,
         PageEnd,
+        EmbeddingModel,
     }.ToFrozenSet(StringComparer.Ordinal);
 
     /// <summary>Every reserved key, ordinal-compared.</summary>

@@ -136,7 +136,7 @@ public sealed partial class GraphChunkReembedder : IReindexParticipant
             return null;
         }
 
-        var embedded = await EmbedAsync(chunks, embedding, stamp: false, cancellationToken).ConfigureAwait(false);
+        var embedded = await EmbedAsync(chunks, embedding, reportStamp: false, cancellationToken).ConfigureAwait(false);
 
         // The re-index replaced the document in the document store already, so in a shared store there
         // is nothing left to replace. Two store objects can reach one collection without looking
@@ -302,7 +302,7 @@ public sealed partial class GraphChunkReembedder : IReindexParticipant
                 }
             }
 
-            var embedded = await EmbedAsync(chunks, embedding, stamp: true, ct).ConfigureAwait(false);
+            var embedded = await EmbedAsync(chunks, embedding, reportStamp: true, ct).ConfigureAwait(false);
             if (ReportSetEmbeddedForTesting is { } hook)
             {
                 await hook(ct).ConfigureAwait(false);
@@ -420,20 +420,24 @@ public sealed partial class GraphChunkReembedder : IReindexParticipant
         return found;
     }
 
-    private static async Task<List<EmbeddedChunk>> EmbedAsync(
-        IReadOnlyList<TextChunk> chunks, ReindexEmbedding embedding, bool stamp, CancellationToken ct)
+    /// <summary>
+    /// Embeds stored chunks and names the new model in <see cref="ReservedMetadataKeys.EmbeddingModel"/>,
+    /// because the metadata read back can name the old one (#1104).
+    /// </summary>
+    private static async Task<IReadOnlyList<EmbeddedChunk>> EmbedAsync(
+        IReadOnlyList<TextChunk> chunks, ReindexEmbedding embedding, bool reportStamp, CancellationToken ct)
     {
         var vectors = await embedding.EmbedDocumentsAsync([.. chunks.Select(c => c.Text)], ct).ConfigureAwait(false);
         var embedded = new List<EmbeddedChunk>(chunks.Count);
         for (var i = 0; i < chunks.Count; i++)
         {
-            var chunk = stamp
+            var chunk = reportStamp
                 ? chunks[i] with { Metadata = GraphEmbeddingStamp.With(chunks[i].Metadata, embedding.ModelId, vectors[i].Length) }
                 : chunks[i];
             embedded.Add(new EmbeddedChunk { Chunk = chunk, Embedding = vectors[i] });
         }
 
-        return embedded;
+        return EmbeddingModelStamp.Apply(embedded, embedding.ModelId);
     }
 
     /// <summary>

@@ -232,6 +232,26 @@ public sealed class RaptorReindexTests : IDisposable
         Assert.Contains(hits, h => IsSummary(h.Chunk));
     }
 
+    /// <remarks>
+    /// The summaries are read back from the store with the stamp of their old model in the metadata,
+    /// so the re-index has to replace it.
+    /// </remarks>
+    [Fact]
+    public async Task IngestAndReindex_StampEveryStoredChunkWithTheModelThatEmbeddedIt()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var sp = Build();
+        await IngestAsync(sp, ct);
+        Assert.NotEmpty(await SummariesAsync(ct));
+        Assert.All(await StoredAsync(ct), c => Assert.Equal<MetadataValue>(OldModel, c.Metadata["embedding_model"]));
+
+        await SwitchModelAndReindexAsync(sp, ct);
+
+        Assert.NotEmpty(await SummariesAsync(ct));
+        Assert.All(await StoredAsync(ct), c => Assert.Equal<MetadataValue>(NewModel, c.Metadata["embedding_model"]));
+        Assert.All(_tracked, c => Assert.False(c.Metadata.ContainsKey("embedding_model")));
+    }
+
     [Fact]
     public async Task UseRaptorTwice_RegistersOneParticipant()
     {

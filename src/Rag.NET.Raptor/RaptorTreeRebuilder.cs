@@ -80,6 +80,12 @@ public sealed partial class RaptorTreeRebuilder
         this.logger = (ILogger?)logger ?? NullLogger.Instance;
     }
 
+    /// <summary>
+    /// The model stamped on the tree's copy in the vector store (#1104). <c>UseRaptor</c> sets it; a
+    /// rebuilder made with a constructor stamps nothing.
+    /// </summary>
+    internal ActiveEmbeddingModel? StampModel { get; init; }
+
     /// <summary>Rebuilds the tree over every stored leaf and replaces the stored summaries.</summary>
     /// <param name="cancellationToken">Cancellation.</param>
     /// <returns>
@@ -136,8 +142,10 @@ public sealed partial class RaptorTreeRebuilder
             return false;
         }
 
+        // BM25 below keeps the summaries without the stamp, as ingestion does.
+        var stamped = EmbeddingModelStamp.Apply(summaries, StampModel?.Id);
         await DocumentReplacement
-            .StoreReplacingAsync(vectorStore, summaries, [RaptorCorpusDocumentId.Value], cancellationToken)
+            .StoreReplacingAsync(vectorStore, stamped, [RaptorCorpusDocumentId.Value], cancellationToken)
             .ConfigureAwait(false);
 
         // The baseline moves only now that the tree is stored, so a rebuild that failed or was
@@ -160,7 +168,7 @@ public sealed partial class RaptorTreeRebuilder
         // After the dense write, which cleared or dropped the previous tree's sparse vectors.
         if (sparseVectors is not null)
         {
-            await StoreSparseAsync(summaries, sparseVectors, cancellationToken).ConfigureAwait(false);
+            await StoreSparseAsync(stamped, sparseVectors, cancellationToken).ConfigureAwait(false);
         }
 
         return true;
@@ -205,7 +213,7 @@ public sealed partial class RaptorTreeRebuilder
 
     /// <summary>Writes the summaries' sparse vectors; a failure is logged and the dense tree stands.</summary>
     private async Task StoreSparseAsync(
-        List<EmbeddedChunk> chunks, List<SparseVector> sparseVectors, CancellationToken cancellationToken)
+        IReadOnlyList<EmbeddedChunk> chunks, List<SparseVector> sparseVectors, CancellationToken cancellationToken)
     {
         try
         {

@@ -38,6 +38,11 @@ public interface IReindexWrite
     bool ReplacesDocumentsOwnChunks => false;
 
     /// <summary>Stores the re-embedded vectors that are not in <see cref="DocumentChunks"/>. Runs after the document's own chunks are stored.</summary>
+    /// <remarks>
+    /// The run writes <see cref="ReservedMetadataKeys.EmbeddingModel"/> on <see cref="DocumentChunks"/>.
+    /// A chunk written here keeps the metadata it is given, so a participant that read it back from a
+    /// store sets that key to <see cref="ReindexEmbedding.ModelId"/>, or the old model's name stays.
+    /// </remarks>
     /// <param name="cancellationToken">Cancels the write.</param>
     /// <returns>A task that completes when written.</returns>
     Task WriteAsync(CancellationToken cancellationToken = default);

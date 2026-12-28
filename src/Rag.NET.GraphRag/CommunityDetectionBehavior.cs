@@ -116,6 +116,13 @@ public sealed class CommunityDetectionBehavior(
     internal EmbeddingVersioningOptions? VersioningOptions { get; init; }
 
     /// <summary>
+    /// The model stamped on the report chunks this behaviour stores itself, for a rebuild (#1104).
+    /// Chunks handed to the ingest are stamped by whichever behaviour stores them. <c>UseGraphRag</c>
+    /// sets it.
+    /// </summary>
+    internal ActiveEmbeddingModel? StampModel { get; init; }
+
+    /// <summary>
     /// Characters held back from the content budget for the truncation notices, so the finished
     /// prompt stays inside <see cref="GraphRagOptions.MaxCommunityReportPromptLength"/> rather than
     /// overshooting it by whatever the notices happen to cost.
@@ -534,7 +541,8 @@ public sealed class CommunityDetectionBehavior(
                 {
                     // Refused when a newer run committed meanwhile; its set is the one left stored.
                     return await ReportPublication
-                        .PublishAsync(graphStore, publishTo.Store, commit.Generation, stamped, ct)
+                        .PublishAsync(
+                            graphStore, publishTo.Store, commit.Generation, EmbeddingModelStamp.Apply(stamped, StampModel?.Id), ct)
                         .ConfigureAwait(false)
                         ? stamped
                         : null;
@@ -567,7 +575,7 @@ public sealed class CommunityDetectionBehavior(
             await publishTo.Store.DeleteByDocumentIdAsync(ReportDocumentId.Value, ct).ConfigureAwait(false);
             if (reportChunks.Count > 0)
             {
-                await publishTo.Store.StoreAsync(reportChunks, ct).ConfigureAwait(false);
+                await publishTo.Store.StoreAsync(EmbeddingModelStamp.Apply(reportChunks, StampModel?.Id), ct).ConfigureAwait(false);
             }
         }
         catch

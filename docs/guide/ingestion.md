@@ -961,6 +961,8 @@ services.AddSingleton<IRagDataManager>(new SqliteDocumentStore("ragnet-data.db")
 
 After every successful store, the pipeline stamps the document with the resolved model identity and the vector dimension. The identity comes from the generator's `EmbeddingGeneratorMetadata` (`"{ProviderName}/{DefaultModelId}"`); for adapters that expose no metadata, set `o.ModelId` explicitly — without either source, stamping is disabled with a one-time warning (the identity is never guessed). `DeleteAsync` removes the stamp along with the document.
 
+Every chunk written to the vector store then also carries that identity, as the reserved metadata key `embedding_model` (see [Which model embedded a chunk](#which-model-embedded-a-chunk)).
+
 **2. Switch the embedding model** (new registration, new deployment — nothing else changes). Newly ingested documents are stamped with the new identity; existing documents keep their old stamp.
 
 **3. Re-index the stale documents:**
@@ -979,9 +981,31 @@ A document is stale when its stamped model identity differs from the current one
 
 An overload taking explicit dependencies (`versionStore`, `embedder`, `vectorStore`, `dataManager`, options) is available for non-DI composition, mirroring `IngestFromProviderAsync`. It covers the vector store only; to re-embed the stores described below as well, use the overload that also takes `participants`.
 
+### Which model embedded a chunk
+
+With `UseEmbeddingVersioning` on, each chunk in the vector store names the model that made its vector in `embedding_model`. The value is the identity in the document's stamp, `#purpose=<profile>` included. Ingestion, `ReindexStaleAsync`, the RAPTOR tree rebuilder, GraphRAG's chunk store and persistent conversation memory all write it, as the container builds them. A `RaptorTreeRebuilder`, `GraphChunkRoutingBehavior` or `PersistentConversationMemory` that you construct yourself does not. No search filters on it by default; you can, with `SearchOptions.MetadataFilter`, on a store that can filter on the key.
+
+Only the vector store's copy of a chunk has the key. The keyword index and the data manager keep the chunk without it, so a keyword hit does not carry it and a dense hit does. The key is reserved: a data provider that sets `embedding_model` itself now fails at ingest, as for every key in `ReservedMetadataKeys`, whether or not versioning is on.
+
+**Chunks stored before this release have no `embedding_model`.** Stamp them once after upgrading, before you switch models. This embeds nothing:
+
+```csharp
+ChunkStampResult stamps = await pipeline.StampStoredChunksAsync(serviceProvider, cancellationToken: cancellationToken);
+// stamps.Stamped   — chunks that got the model recorded for their document
+// stamps.Unstamped — chunks that still have none
+```
+
+- It finds a document's chunks by the `document_id` in their metadata and never replaces a stamp, so you can run it again.
+- RAPTOR summaries, graph chunks in a shared store and remembered conversations have no `document_id`. Pass `unstampedModelId`, the full identity as the version store records it, to stamp those too. It is used only when every recorded document names that same model, or none is recorded. With two models in the store nothing says which one embedded such a chunk, so they are left alone and counted in `Unstamped`.
+- It trusts the recorded stamps. If the last run listed documents in `Failed`, let a run finish them first, because such a document can hold vectors of both models.
+- The store must support `IChunkMetadataWritable`: the in-memory, pgvector and Qdrant stores do. On any other the call throws `NotSupportedException` and changes nothing.
+- Of a federated store it stamps the primary, the member that ingestion writes to. A graph chunk store of its own is not covered.
+
+**Where the call cannot stamp a chunk, re-embed it.** With `o.IncludeUnstamped = true` and a data manager, `ReindexStaleAsync` also looks at documents whose own stamp is current. It reads the document's first chunk, its first RAPTOR summary and its first graph chunk in a shared store, and re-indexes the document when one of them has no `embedding_model`. That costs one lookup per document. The store must be able to read back every chunk by key, as every bundled store can; on another the run logs a warning and leaves those documents alone. The corpus RAPTOR tree gets the stamp when it is next built, and conversation memory has no re-index: an exchange keeps the vector it was stored with.
+
 ### Stores beside the vector store
 
-A package can keep vectors derived from your documents in a store of its own. It registers an `IReindexParticipant`, and `ReindexStaleAsync(serviceProvider)` re-embeds that store with the documents. For each stale document, under its lock, the run reads the chunks and checks the stamp, then asks every participant to read and re-embed what it holds for the document. Only then does it replace the document in the vector store and regenerate sparse vectors. A participant that keeps chunks in the document store, under the document's own id, returns them as `IReindexWrite.DocumentChunks`, and they are stored in that same replacement; anything else under the id is removed. With `ReplacesDocumentsOwnChunks` they are stored in place of the document's own chunks. Such a participant names its store as `DocumentStore`, and a run on another store fails each stale document instead of copying chunks between the two. Each participant then writes its other vectors, and the run stamps the document. A failure in any of these steps fails the document: it keeps its old stamp, and the next run retries it with every participant. Participants embed through the run's `ReindexEmbedding`, so their vectors are embedded as `Document`, through the purpose hook, in the same batch size as the chunks.
+A package can keep vectors derived from your documents in a store of its own. It registers an `IReindexParticipant`, and `ReindexStaleAsync(serviceProvider)` re-embeds that store with the documents. For each stale document, under its lock, the run reads the chunks and checks the stamp, then asks every participant to read and re-embed what it holds for the document. Only then does it replace the document in the vector store and regenerate sparse vectors. A participant that keeps chunks in the document store, under the document's own id, returns them as `IReindexWrite.DocumentChunks`, and they are stored in that same replacement; anything else under the id is removed. With `ReplacesDocumentsOwnChunks` they are stored in place of the document's own chunks. Such a participant names its store as `DocumentStore`, and a run on another store fails each stale document instead of copying chunks between the two. Each participant then writes its other vectors, and the run stamps the document. The run writes `embedding_model` on the chunks it stores, `DocumentChunks` included; a participant of your own writes it on what it stores itself, from `ReindexEmbedding.ModelId`. A failure in any of these steps fails the document: it keeps its old stamp, and the next run retries it with every participant. Participants embed through the run's `ReindexEmbedding`, so their vectors are embedded as `Document`, through the purpose hook, in the same batch size as the chunks.
 
 After the documents, each participant re-embeds data that belongs to no single document, once per run. Its ids land in the same `ReindexResult` lists as document ids. Without a data manager these are only reported, as documents are. Data without a stamp is listed in `Unstamped`; it is re-embedded only when `IncludeUnstamped` is set and a data manager is registered.
 

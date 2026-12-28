@@ -129,6 +129,10 @@ public sealed class FederatedVectorStore : IVectorStore, IScoreScaleAware, IChun
     /// <summary>The primary store's lookup, since every write goes there.</summary>
     IChunkLookup? IWriteTargetLookup.WriteTargetLookup => IWriteTargetLookup.Of(_stores[_options.PrimaryIndex]);
 
+    /// <summary>The primary's metadata write, because that is where writes go.</summary>
+    IChunkMetadataWritable? IWriteTargetLookup.WriteTargetMetadata =>
+        IWriteTargetLookup.MetadataOf(_stores[_options.PrimaryIndex]);
+
     /// <summary>The store the primary's writes reach.</summary>
     IVectorStore IWriteTargetLookup.WriteTarget => IWriteTargetLookup.TargetOf(_stores[_options.PrimaryIndex]);
 

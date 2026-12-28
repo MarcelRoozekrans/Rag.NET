@@ -6,6 +6,7 @@ using Rag.NET.Abstractions;
 using Rag.NET.Models.Options;
 using Rag.NET.DependencyInjection;
 using Rag.NET.Ingestion.Behaviors;
+using Rag.NET.Ingestion;
 using Rag.NET.Raptor.Store;
 using Rag.NET.Retrieval.Behaviors;
 
@@ -91,13 +92,7 @@ public static class RagBuilderExtensions
             // RaptorIngestionBehavior singleton: that instance holds the debounce baseline, and a
             // rebuild resets it so ingestion continuing afterwards debounces from the rebuilt
             // state rather than a stale count.
-            builder.Services.AddSingleton<RaptorTreeRebuilder>(sp =>
-                new RaptorTreeRebuilder(
-                    sp.GetRequiredService<RaptorIngestionBehavior>(),
-                    sp.GetRequiredService<IVectorStore>(),
-                    sp.GetRequiredService<IBm25Index>(),
-                    sp.GetService<ISparseEmbeddingGenerator>(),
-                    sp.GetService<ILogger<RaptorTreeRebuilder>>()));
+            builder.Services.AddSingleton<RaptorTreeRebuilder>(CreateTreeRebuilder);
         }
 
         builder.Services.AddSingleton<RaptorRetrievalBehavior>(sp =>
@@ -124,6 +119,20 @@ public static class RagBuilderExtensions
                 sp.GetRequiredService<RaptorOptions>(),
                 sp.GetRequiredService<IVectorStore>(),
                 sp.GetService<IRagDataManager>())));
+
+    /// <summary>Builds the on-demand rebuilder from the container.</summary>
+    /// <param name="sp">The container.</param>
+    /// <returns>The rebuilder, which stamps the active embedding model on the tree (#1104).</returns>
+    private static RaptorTreeRebuilder CreateTreeRebuilder(IServiceProvider sp) =>
+        new(
+            sp.GetRequiredService<RaptorIngestionBehavior>(),
+            sp.GetRequiredService<IVectorStore>(),
+            sp.GetRequiredService<IBm25Index>(),
+            sp.GetService<ISparseEmbeddingGenerator>(),
+            sp.GetService<ILogger<RaptorTreeRebuilder>>())
+        {
+            StampModel = ActiveEmbeddingModel.From(sp),
+        };
 
     /// <summary>Builds the ingestion behaviour from the container and the configured options.</summary>
     /// <param name="sp">The container.</param>

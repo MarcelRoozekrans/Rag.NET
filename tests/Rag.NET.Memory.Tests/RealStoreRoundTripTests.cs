@@ -1,5 +1,7 @@
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.DependencyInjection;
 using Rag.NET.Abstractions;
+using Rag.NET.DependencyInjection;
 using Rag.NET.Memory;
 using Rag.NET.Models;
 using Rag.NET.Models.Options;
@@ -112,6 +114,34 @@ public sealed class RealStoreRoundTripTests
         Assert.Contains("Tokyo.", text, StringComparison.Ordinal);
     }
 
+    /// <remarks>
+    /// Exchanges go to the registered vector store, beside the documents, so they carry the model
+    /// that embedded them as every other chunk there does (#1104).
+    /// </remarks>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task WithVersioning_AnExchangeCarriesTheModelThatEmbeddedIt(bool versioning)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var store = new InMemoryVectorStore();
+        var services = new ServiceCollection()
+            .AddSingleton<IVectorStore>(store)
+            .AddSingleton<IEmbeddingGenerator<string, Embedding<float>>>(new StubEmbedder())
+            .AddSingleton(new EmbeddingVersioningOptions { ModelId = "model-a" });
+        if (versioning)
+            services.AddSingleton<IEmbeddingVersionStore>(new NoStamps());
+        await using var provider = services
+            .AddRagNet(rag => rag.UseConversationMemory(configure: memory => memory.UsePersistentMemory()))
+            .BuildServiceProvider();
+
+        await provider.GetRequiredService<IConversationMemory>().StoreAsync("question", "answer", Session, ct);
+
+        var exchange = Assert.Single(await store.GetChunksAsync([new ChunkKey(Session.Value, 0)], ct));
+        Assert.Equal(versioning, exchange.Metadata.TryGetValue("embedding_model", out var model));
+        Assert.Equal(versioning ? "model-a" : default(MetadataValue), model);
+    }
+
     private static PersistentConversationMemory BuildMemory(IVectorStore store) =>
         new(
             inner: new PassThroughMemory(),
@@ -169,5 +199,18 @@ public sealed class RealStoreRoundTripTests
         public object? GetService(Type serviceType, object? serviceKey = null) => null;
 
         public void Dispose() { }
+    }
+
+    private sealed class NoStamps : IEmbeddingVersionStore
+    {
+        public Task InitializeAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+        public Task SetAsync(string documentId, string modelId, int dimension, CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+
+        public Task<IReadOnlyList<EmbeddingVersionStamp>> GetAllAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<EmbeddingVersionStamp>>([]);
+
+        public Task RemoveAsync(string documentId, CancellationToken cancellationToken = default) => Task.CompletedTask;
     }
 }

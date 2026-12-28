@@ -199,6 +199,7 @@ public static class RagPipelineReindexExtensions
         private readonly List<string> _reportedStale = [];
         private readonly List<(string DocumentId, string Error)> _failed = [];
         private readonly List<string> _unstamped = [];
+        private bool _lookupWarningLogged;
 
         public async Task<ReindexResult> ExecuteAsync(CancellationToken ct)
         {
@@ -231,6 +232,8 @@ public static class RagPipelineReindexExtensions
                 if (string.Equals(entry.ModelId, embedding.ModelId, StringComparison.Ordinal)
                     && entry.Dimension == await embedding.GetDimensionAsync(ct).ConfigureAwait(false))
                 {
+                    if (includeUnstamped && dataManager is not null)
+                        await ReindexIfChunksLackStampAsync(dataManager, entry.DocumentId, ct).ConfigureAwait(false);
                     continue; // fresh
                 }
 
@@ -242,6 +245,62 @@ public static class RagPipelineReindexExtensions
 
                 await TryReindexAsync(dataManager, entry.DocumentId, requireStamp: true, ct).ConfigureAwait(false);
             }
+        }
+
+        /// <summary>
+        /// Re-indexes a document whose own stamp is current when a stored chunk of it names no model
+        /// (#1104), which is the way out for a store that cannot set metadata.
+        /// </summary>
+        private async Task ReindexIfChunksLackStampAsync(IRagDataManager manager, string documentId, CancellationToken ct)
+        {
+            if (IWriteTargetLookup.Of(vectorStore) is not { } lookup)
+            {
+                if (!_lookupWarningLogged)
+                    RagPipelineLog.ChunkStampsUnreadable(log, vectorStore.GetType().Name);
+                _lookupWarningLogged = true;
+                return;
+            }
+
+            bool unstamped;
+            try
+            {
+                unstamped = await HoldsUnstampedChunkAsync(manager, lookup, documentId, ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                RagPipelineLog.ReindexDocumentFailed(log, documentId, ex);
+                _failed.Add((documentId, ex.Message));
+                return;
+            }
+
+            if (unstamped)
+                await TryReindexAsync(manager, documentId, requireStamp: true, ct).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Whether the document's first chunk, its first RAPTOR summary or its first graph chunk in a
+        /// shared store is stored without a stamp. One lookup: each kind is written as a whole, the
+        /// summaries from one past the last chunk up and the graph chunks from -1 down.
+        /// </summary>
+        private static async Task<bool> HoldsUnstampedChunkAsync(
+            IRagDataManager manager, IChunkLookup lookup, string documentId, CancellationToken ct)
+        {
+            var chunks = await manager.GetChunksAsync(documentId, ct).ConfigureAwait(false);
+            if (chunks.Count == 0)
+                return false;
+
+            var stored = await lookup.GetChunksAsync(
+                [
+                    new ChunkKey(documentId, chunks.Min(c => c.ChunkIndex)),
+                    new ChunkKey(documentId, chunks.Max(c => c.ChunkIndex) + 1),
+                    new ChunkKey(documentId, -1),
+                ],
+                ct).ConfigureAwait(false);
+            return stored.Any(c => !EmbeddingModelStamp.IsStamped(c));
         }
 
         private async Task ReindexUnstampedAsync(
@@ -510,8 +569,11 @@ public static class RagPipelineReindexExtensions
         // trims after where it can, and deletes first otherwise; its remarks give the conditions.
         // Sparse vectors are covered too: it clears those a dense write leaves behind.
         embedded.AddRange(participantChunks);
-        await DocumentReplacement.StoreReplacingAsync(vectorStore, embedded, [documentId], ct).ConfigureAwait(false);
-        await RegenerateSparseAsync(vectorStore, sparseGenerator, embedded, documentId, logger, ct).ConfigureAwait(false);
+
+        // A participant's chunk was read back from the store with the stamp of its old model.
+        var stamped = EmbeddingModelStamp.Apply(embedded, embedding.ModelId);
+        await DocumentReplacement.StoreReplacingAsync(vectorStore, stamped, [documentId], ct).ConfigureAwait(false);
+        await RegenerateSparseAsync(vectorStore, sparseGenerator, stamped, documentId, logger, ct).ConfigureAwait(false);
 
         return embedded[0].Embedding.Length;
     }

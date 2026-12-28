@@ -1,4 +1,4 @@
-**Last updated:** 2026-12-28. **Next:** step 2 of #1104, on `feat/1104-embedding-model-stamp`. Finished work
+**Last updated:** 2026-12-28. **Next:** merge step 2 of #1104, `feat/1104-embedding-model-stamp`, then step 3. Finished work
 is in [STATE-archive.md](STATE-archive.md).
 
 **#1368 merged** as #1371, `8ebce46f`, on 2026-12-28, a `fix`, by [its design](../plans/2026-12-27-ingest-surplus-chunks-design.md);
@@ -17,9 +17,11 @@ document in place through `DocumentReplacement`: write first, remove leftovers a
 are the seam. `IWriteTargetLookup` reads chunks from the store the write reaches, a federation's
 primary. A copy of the summaries in memory for a retry was tried and dropped: it went stale.
 
-**Steps left in #1104:** 2, the `embedding_model` stamp on every write and `StampStoredChunksAsync`; 3, the
-corpus RAPTOR tree and the leaf store; 4, `SearchActiveModelOnly`, the startup check and progress.
-Amendments 2 to 6 of the design correct steps 2 and 4. #1367 waits for a decision: a half-written
+**Step 2 of #1104** is built on `feat/1104-embedding-model-stamp`: every library writer of the vector
+store puts `embedding_model` on a copy of the chunk, GraphRAG's chunks and conversation memory included,
+by the operator's choice in amendments 7 and 8 of the design. `StampStoredChunksAsync` stamps older chunks,
+and `IncludeUnstamped` finds the ones it cannot. **Steps left:** 3, the corpus RAPTOR tree and the leaf
+store; 4, `SearchActiveModelOnly`, the startup check and progress, corrected by amendments 5 and 6. #1367 waits for a decision: a half-written
 document counts as fresh after a switch back to the old model.
 
 **#1352 merged** as #1365, `b20aa79d`, on 2026-12-26, tests only; #1352 is closed. In record mode `WireMockServerFixture`

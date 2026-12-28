@@ -303,7 +303,12 @@ public sealed class GraphReindexTests
             Assert.Equal(chunk.Text, same.Text);
             Assert.Equal(chunk.Metadata.Count, same.Metadata.Count);
             foreach (var (key, value) in chunk.Metadata)
-                Assert.Equal(value, same.Metadata[key]);
+            {
+                // The one key that has to change: it names the model of the new vector (#1104).
+                Assert.Equal(
+                    string.Equals(key, ReservedMetadataKeys.EmbeddingModel, StringComparison.Ordinal) ? ModelB : value,
+                    same.Metadata[key]);
+            }
         }
 
         Assert.Equal(ModelB, fixture.Versions.Rows[DocumentId].ModelId);
@@ -892,6 +897,51 @@ public sealed class GraphReindexTests
         Assert.Contains("doc-a", result.Reindexed, StringComparer.Ordinal);
         Assert.Contains("doc-b", result.Reindexed, StringComparer.Ordinal);
         Assert.Equal([-1], (await EmbeddedByBAsync(fixture.Chunks, "doc-a")).Order());
+    }
+
+    /// <remarks>
+    /// Graph chunks are read back with their metadata and stored again, so the re-index has to
+    /// replace the stamp, in a shared store and in one of the graph's own (#1104).
+    /// </remarks>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task IngestAndReindex_StampEveryGraphChunkWithTheModelThatEmbeddedIt(bool sharedStore)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var fixture = await IngestAsync(sharedStore: sharedStore);
+        var setId = await ReportSetIdAsync(fixture);
+        var reports = await ReportCountAsync(fixture);
+        Assert.True(reports > 0);
+
+        await AssertStampAsync(ModelA);
+
+        fixture.Embedder.Model = "b";
+        _ = await fixture.Pipeline.ReindexStaleAsync(fixture.Provider, cancellationToken: ct);
+
+        await AssertStampAsync(ModelB);
+
+        async Task AssertStampAsync(string model)
+        {
+            var document = await ReadAsync(fixture.Chunks, DocumentId, 10);
+            Assert.Equal(3, document.Count);
+            var set = await ReadAsync(fixture.Chunks, setId, reports);
+            Assert.Equal(reports, set.Count);
+            Assert.All([.. document, .. set], c => Assert.Equal<MetadataValue>(model, c.Metadata["embedding_model"]));
+        }
+    }
+
+    [Fact]
+    public async Task ARebuiltReportSet_CarriesTheModel()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var fixture = await IngestAsync();
+
+        _ = await fixture.Provider.GetRequiredService<GraphProjectionRebuilder>().RebuildAsync(ct);
+
+        var set = await ReadAsync(fixture.Chunks, await ReportSetIdAsync(fixture), await ReportCountAsync(fixture));
+        Assert.NotEmpty(set);
+        Assert.All(set, c => Assert.Equal<MetadataValue>(ModelA, c.Metadata["embedding_model"]));
     }
 
     [Fact]

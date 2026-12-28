@@ -17,6 +17,12 @@ internal interface IWriteTargetLookup
     /// </summary>
     IChunkLookup? WriteTargetLookup { get; }
 
+    /// <summary>
+    /// Sets metadata in the store that writes reach, or <see langword="null"/> when that store cannot.
+    /// </summary>
+    /// <remarks>Through <see cref="IChunkMetadataWritable"/> a federation writes to every member.</remarks>
+    IChunkMetadataWritable? WriteTargetMetadata { get; }
+
     /// <summary>The store that writes reach, through every federation and decorator.</summary>
     IVectorStore WriteTarget { get; }
 
@@ -42,6 +48,17 @@ internal interface IWriteTargetLookup
         store is IWriteTargetLookup target ? target.WriteTargetLookup
         : store is IVectorStoreDecorator { InnerStoreType: var inner } && HidesTarget(inner) ? null
         : store as IChunkLookup is { SupportsLookupOfEveryChunk: true } lookup ? lookup : null;
+
+    /// <summary>Sets metadata in the store that writes to <paramref name="store"/> reach.</summary>
+    /// <param name="store">The store written to.</param>
+    /// <returns>
+    /// The capability, or <see langword="null"/> when that store lacks it, or when the store is a
+    /// decorator that cannot say where its writes go, as for <see cref="Of"/>.
+    /// </returns>
+    static IChunkMetadataWritable? MetadataOf(IVectorStore store) =>
+        store is IWriteTargetLookup target ? target.WriteTargetMetadata
+        : store is IVectorStoreDecorator { InnerStoreType: var inner } && HidesTarget(inner) ? null
+        : store as IChunkMetadataWritable is { SupportsMetadataWrite: true } writable ? writable : null;
 
     private static bool HidesTarget(Type inner) =>
         typeof(IWriteTargetLookup).IsAssignableFrom(inner) || typeof(IVectorStoreDecorator).IsAssignableFrom(inner);

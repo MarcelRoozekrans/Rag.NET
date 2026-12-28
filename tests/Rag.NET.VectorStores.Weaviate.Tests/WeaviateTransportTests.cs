@@ -60,6 +60,118 @@ public sealed class WeaviateTransportTests
         Assert.Equal(3, properties.GetProperty("chunk_index").GetInt32());
     }
 
+    /// <remarks>
+    /// Auto-schema would tokenize the property by word, and two model identities that share words
+    /// would then match each other's filter (#1104).
+    /// </remarks>
+    [Fact]
+    public async Task ANewClass_DeclaresTheEmbeddingModelAsOneToken()
+    {
+        var requests = new List<string>();
+        using var http = Schema(requests, exists: false);
+        using var sut = CreateStore(http);
+
+        await sut.StoreAsync([Stamped()], TestContext.Current.CancellationToken);
+
+        Assert.Contains(requests, r => r.StartsWith("POST /v1/schema ", StringComparison.Ordinal) && r.Contains(ModelProperty, StringComparison.Ordinal));
+        Assert.DoesNotContain(requests, r => r.StartsWith("POST /v1/schema/Docs/properties", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task AnExistingClass_GainsTheEmbeddingModelBeforeTheFirstStampedWrite_Once()
+    {
+        var requests = new List<string>();
+        using var http = Schema(requests, exists: true);
+        using var sut = CreateStore(http);
+
+        await sut.StoreAsync([Chunk()], TestContext.Current.CancellationToken);
+        Assert.DoesNotContain(requests, IsAddProperty);
+
+        await sut.StoreAsync([Stamped()], TestContext.Current.CancellationToken);
+        await sut.StoreAsync([Stamped()], TestContext.Current.CancellationToken);
+
+        var added = Assert.Single(requests, IsAddProperty);
+        Assert.Contains(ModelProperty, added, StringComparison.Ordinal);
+        Assert.Equal(1, requests.Take(requests.IndexOf(added)).Count(IsBatch));
+    }
+
+    /// <remarks>Another host can add the property between this store's read and its own request.</remarks>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ARefusedProperty_IsFineOnlyWhenTheClassHasItByThen(bool addedByAnother)
+    {
+        var requests = new List<string>();
+        using var http = Schema(requests, exists: true, refuseProperty: true, presentAfterRefusal: addedByAnother);
+        using var sut = CreateStore(http);
+
+        var write = sut.StoreAsync([Stamped()], TestContext.Current.CancellationToken);
+
+        if (addedByAnother)
+        {
+            await write;
+            Assert.Contains(requests, IsBatch);
+        }
+        else
+        {
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => write);
+            Assert.Contains("meta_embedding_model", error.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain(requests, IsBatch);
+        }
+    }
+
+    [Fact]
+    public async Task AClassThatAlreadyHasTheProperty_IsNotChanged()
+    {
+        var requests = new List<string>();
+        using var http = Schema(requests, exists: true, present: true);
+        using var sut = CreateStore(http);
+
+        await sut.StoreAsync([Stamped()], TestContext.Current.CancellationToken);
+
+        Assert.DoesNotContain(requests, IsAddProperty);
+        Assert.Contains(requests, IsBatch);
+    }
+
+    private const string ModelProperty = """{"name":"meta_embedding_model","dataType":["text"],"tokenization":"field"}""";
+
+    private static bool IsAddProperty(string request) =>
+        request.StartsWith("POST /v1/schema/Docs/properties ", StringComparison.Ordinal);
+
+    private static bool IsBatch(string request) => request.StartsWith("POST /v1/batch/objects ", StringComparison.Ordinal);
+
+    private static EmbeddedChunk Stamped()
+    {
+        var chunk = Chunk();
+        chunk.Chunk.Metadata["embedding_model"] = "provider/model-a";
+        return chunk;
+    }
+
+    /// <summary>A server that keeps "METHOD path body" per request and knows one class.</summary>
+    private static HttpClient Schema(
+        List<string> requests, bool exists, bool present = false, bool refuseProperty = false, bool presentAfterRefusal = false)
+    {
+        return RestStubHandler.Client(async (request, ct) =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            var body = request.Content is null ? "" : await request.Content.ReadAsStringAsync(ct);
+            requests.Add($"{request.Method} {path} {body}");
+            if (path.EndsWith("/batch/objects", StringComparison.Ordinal))
+                return RestStubHandler.Json("[]");
+            if (path.EndsWith("/properties", StringComparison.Ordinal))
+            {
+                present = refuseProperty ? presentAfterRefusal : true;
+                return refuseProperty
+                    ? new HttpResponseMessage(System.Net.HttpStatusCode.UnprocessableEntity)
+                    : RestStubHandler.Json(ModelProperty);
+            }
+
+            if (request.Method == HttpMethod.Get && !exists)
+                return new HttpResponseMessage(System.Net.HttpStatusCode.NotFound);
+            return RestStubHandler.Json(present ? $$"""{"class":"Docs","properties":[{{ModelProperty}}]}""" : """{"class":"Docs"}""");
+        });
+    }
+
     private static EmbeddedChunk Chunk() => new()
     {
         Chunk = new TextChunk

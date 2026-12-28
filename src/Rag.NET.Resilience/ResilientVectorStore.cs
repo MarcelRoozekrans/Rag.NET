@@ -111,6 +111,13 @@ public class ResilientVectorStore : IVectorStore, IScoreScaleAware, IChunkLookup
     /// <summary>The lookup of the store the wrapped store's writes reach.</summary>
     IChunkLookup? IWriteTargetLookup.WriteTargetLookup => IWriteTargetLookup.Of(Inner);
 
+    /// <summary>
+    /// This decorator, so the write stays resilient, unless a federation or another decorator below
+    /// it decides where writes go.
+    /// </summary>
+    IChunkMetadataWritable? IWriteTargetLookup.WriteTargetMetadata =>
+        IWriteTargetLookup.MetadataOf(Inner) is { } target ? ReferenceEquals(target, Inner) ? this : target : null;
+
     /// <summary>The store writes reach, for telling whether two stores are one; never to call it.</summary>
     IVectorStore IWriteTargetLookup.WriteTarget => IWriteTargetLookup.TargetOf(Inner);
 

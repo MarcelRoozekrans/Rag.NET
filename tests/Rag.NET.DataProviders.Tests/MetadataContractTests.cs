@@ -102,12 +102,13 @@ public sealed class MetadataContractTests
     /// connectors that used to write it as a plain tag were migrated to
     /// <c>FileHandle.UpdatedAt</c> in the same commit. The typed-metadata change (#91/#82) grew
     /// it to ten, reserving <c>page</c>/<c>page_end</c> for the chunking strategies' source-page
-    /// attribution.
+    /// attribution. Embedding model stamps on stored chunks (#1104) grew it to eleven with
+    /// <c>embedding_model</c>.
     /// </summary>
     [Fact]
-    public void ReservedKeys_AreExactlyTheTenFromTheDesign()
+    public void ReservedKeys_AreExactlyTheElevenFromTheDesign()
         => Assert.Equal(
-            ["_parentKey", "allowed_roles", "created_at", "document_id", "file_name", "page", "page_end", "provider_id", "trust_level", "updated_at"],
+            ["_parentKey", "allowed_roles", "created_at", "document_id", "embedding_model", "file_name", "page", "page_end", "provider_id", "trust_level", "updated_at"],
             ReservedMetadataKeys.All.Order(StringComparer.Ordinal), StringComparer.Ordinal);
 
     // --- rule: no null or empty values ---

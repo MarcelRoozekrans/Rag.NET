@@ -8,6 +8,7 @@ using Rag.NET.DependencyInjection;
 using Rag.NET.Graph;
 using Rag.NET.GraphRag.LocalSearch;
 using Rag.NET.Ingestion.Behaviors;
+using Rag.NET.Ingestion;
 using Rag.NET.Retrieval.Behaviors;
 
 namespace Rag.NET.GraphRag;
@@ -224,6 +225,7 @@ public static class RagBuilderExtensions
                 sp.GetRequiredService<GraphChunkStore>())
             {
                 VersioningOptions = sp.GetService<EmbeddingVersioningOptions>(),
+                StampModel = ActiveEmbeddingModel.From(sp),
             });
     }
 
@@ -252,7 +254,10 @@ public static class RagBuilderExtensions
 
         services.AddSingleton<GraphChunkRoutingBehavior>(sp =>
             new GraphChunkRoutingBehavior(
-                sp.GetRequiredService<GraphChunkStore>(), sp.GetRequiredService<IGraphStore>()));
+                sp.GetRequiredService<GraphChunkStore>(), sp.GetRequiredService<IGraphStore>())
+            {
+                StampModel = ActiveEmbeddingModel.From(sp),
+            });
     }
 
     /// <summary>
