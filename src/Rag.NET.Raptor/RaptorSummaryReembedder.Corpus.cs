@@ -200,8 +200,9 @@ internal sealed partial class RaptorSummaryReembedder
     /// <para>
     /// <b>In place, never deleted first.</b> The summaries exist nowhere else, and the same keys get the
     /// same text, so the write replaces each summary and nothing has to go before it. The old sparse
-    /// vectors belong to that text too, so they stay until the new ones replace them. The delete after
-    /// removes only what an older tree left above this one.
+    /// vectors belong to that text too, so they are not cleared either; a store whose dense write replaces
+    /// the whole record drops them itself. The delete after removes only what an older tree left above
+    /// this one.
     /// </para>
     /// <para>
     /// Everything that can take long or be refused runs before the first write. The writes then ignore

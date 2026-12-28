@@ -1,4 +1,5 @@
 using System.Globalization;
+using Microsoft.Extensions.Logging;
 using NSubstitute;
 using Rag.NET.Abstractions;
 using Rag.NET.Models;
@@ -196,20 +197,28 @@ public sealed class RaptorCorpusReembedderTests : IAsyncDisposable
 
     /// <remarks>
     /// The text is the same, so the standing sparse vectors stay right. Clearing them first would lose
-    /// them for good when the clear or the new write fails: the tree already names the new model.
+    /// them for good when the clear or the new write fails: the tree already names the new model. A store
+    /// whose dense write replaces the whole record drops them itself; the loss is logged.
     /// </remarks>
-    [Fact]
-    public async Task TheStandingSparseVectors_StayWhenTheNewOnesCannotBeStored()
+    [Theory]
+    [InlineData(false, 3)]
+    [InlineData(true, 0)]
+    public async Task WhenTheNewSparseVectorsCannotBeStored_TheOldOnesStay_UnlessTheDenseWriteReplacesThem(
+        bool denseWriteReplaces, int kept)
     {
         var ct = TestContext.Current.CancellationToken;
         await SeedTreeAsync(OldModel);
         await _store.Inner.StoreSparseAsync(
             [.. (await TreeAsync()).Select(c => (new EmbeddedChunk { Chunk = c, Embedding = new float[Width] }, SummaryTerm))], ct);
         _store.SparseWriteTimesOut = true;
+        _store.DenseWriteReplacesSparseVectors = denseWriteReplaces;
+        var logger = new WarningCounter();
 
-        await Participant(sparse: SparseGenerator()).ReindexCorpusAsync(Embedding(), Write, ct);
+        var outcomes = await Participant(sparse: SparseGenerator(), logger: logger).ReindexCorpusAsync(Embedding(), Write, ct);
 
-        Assert.Equal(3, (await _store.Inner.SearchSparseAsync(SummaryTerm, new SearchOptions { TopK = 10 }, ct)).Count);
+        Assert.Equal(ReindexOutcomeKind.Reindexed, Assert.Single(outcomes).Kind);
+        Assert.Equal(1, logger.Warnings);
+        Assert.Equal(kept, (await _store.Inner.SearchSparseAsync(SummaryTerm, new SearchOptions { TopK = 10 }, ct)).Count);
     }
 
     /// <remarks>
@@ -327,8 +336,8 @@ public sealed class RaptorCorpusReembedderTests : IAsyncDisposable
 
     private RaptorSummaryReembedder Participant(
         IRaptorLeafStore? leaves = null, IVectorStore? store = null, ISparseEmbeddingGenerator? sparse = null,
-        RaptorTreeScope scope = RaptorTreeScope.Corpus) =>
-        new(new RaptorOptions { TreeScope = scope }, store ?? _store, dataManager: null, leaves ?? _leaves, sparse);
+        RaptorTreeScope scope = RaptorTreeScope.Corpus, ILogger<RaptorSummaryReembedder>? logger = null) =>
+        new(new RaptorOptions { TreeScope = scope }, store ?? _store, dataManager: null, leaves ?? _leaves, sparse, logger);
 
     private ReindexEmbedding Embedding() => new(_embedder, NewModel, purposes: null, batchSize: 100);
 
@@ -372,6 +381,23 @@ public sealed class RaptorCorpusReembedderTests : IAsyncDisposable
         return tree;
     }
 
+    private sealed class WarningCounter : ILogger<RaptorSummaryReembedder>
+    {
+        public int Warnings { get; private set; }
+
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (logLevel == LogLevel.Warning)
+                Warnings++;
+        }
+    }
+
     /// <summary>An in-memory store whose capabilities and writes a test can change; it honours cancellation.</summary>
     private sealed class TestStore : IVectorStore, IChunkLookup, ISparseSearchable, IDisposable
     {
@@ -397,6 +423,8 @@ public sealed class RaptorCorpusReembedderTests : IAsyncDisposable
 
         public bool SupportsDeleteSparseVectors => true;
 
+        public bool DenseWriteReplacesSparseVectors { get; set; }
+
         public async Task StoreAsync(IReadOnlyList<EmbeddedChunk> chunks, CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -404,6 +432,12 @@ public sealed class RaptorCorpusReembedderTests : IAsyncDisposable
                 throw new InvalidOperationException("the store is down");
             Writes++;
             await Inner.StoreAsync(chunks, cancellationToken);
+            if (DenseWriteReplacesSparseVectors)
+            {
+                foreach (var chunk in chunks)
+                    await Inner.DeleteSparseVectorsAsync(chunk.Chunk.DocumentId.Value, chunk.Chunk.ChunkIndex, chunk.Chunk.ChunkIndex, cancellationToken);
+            }
+
             OnWrite?.Invoke();
         }
 

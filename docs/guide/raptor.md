@@ -548,9 +548,12 @@ stays in `Unstamped`, also when the run re-embedded the stale leaves beside it.
 
 **What it needs:**
 
-- The vector store must read back every chunk by key and support `SupportsDeleteChunkIndexRange` or
-  `SupportsDeleteFromChunkIndex`, as every bundled store does. On another store the tree stays as it is and
-  is listed in `Failed`: call `RebuildAsync` instead.
+- The vector store must read back every chunk by key, as every bundled store does. On another store the
+  tree stays as it is. Under `Corpus` scope it is then listed in `Failed`: call `RebuildAsync` instead.
+  Under `PerDocument` scope an old corpus tree is not listed at all.
+- The vector store must also support `SupportsDeleteChunkIndexRange` or `SupportsDeleteFromChunkIndex`, as
+  every bundled store does. On another store a stale tree stays as it is and is listed in `Failed`, under
+  either scope.
 - A leaf store of your own must implement `IRaptorLeafStore.UpdateEmbeddingsAsync` and keep
   `RaptorLeaf.EmbeddingModel`. Without that the run cannot re-embed its leaves and lists them in
   `Unstamped` or `Failed`.
@@ -558,7 +561,9 @@ stays in `Unstamped`, also when the run re-embedded the stale leaves beside it.
 
 **When it fails or is cancelled.** Leaves are written in groups of 256, and the next run continues with
 the rest. The tree is written over the old one and never deleted first, so a failed write does not lose
-it. Once that write starts, a cancellation waits for it.
+it. Once that write starts, a cancellation waits for it. When the new sparse vectors cannot be made or
+stored, a warning is logged and the tree still counts as re-embedded. It then keeps its old sparse
+vectors, or has none on a store whose dense write replaces the whole record, such as Qdrant and Pinecone.
 
 **On several hosts,** a leaf that another host deletes, or replaces with other text, during the run is
 left alone. If another host stores the same text again with another model meanwhile, this run's vector
