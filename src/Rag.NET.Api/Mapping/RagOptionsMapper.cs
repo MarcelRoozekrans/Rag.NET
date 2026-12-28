@@ -116,6 +116,7 @@ internal static class RagOptionsMapper
             UseMmr = options.UseMmr ?? d.UseMmr,
             MmrLambda = options.MmrLambda ?? d.MmrLambda,
             MmrCandidateCount = options.MmrCandidateCount ?? d.MmrCandidateCount,
+            MaxResultsPerDocument = options.MaxResultsPerDocument ?? d.MaxResultsPerDocument,
             UseMultiQuery = options.UseMultiQuery ?? d.UseMultiQuery,
             UseReranking = options.UseReranking ?? d.UseReranking,
             CandidateCount = options.CandidateCount ?? d.CandidateCount,

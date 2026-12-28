@@ -107,6 +107,7 @@ internal static class ProtoOptionsWire
         if (options.UseSparseSearch is { } useSparse) proto.UseSparseSearch = useSparse;
         if (options.MaxContextTokens is { } maxTokens) proto.MaxContextTokens = maxTokens;
         if (options.MmrCandidateCount is { } mmrCandidates) proto.MmrCandidateCount = mmrCandidates;
+        if (options.MaxResultsPerDocument is { } maxPerDocument) proto.MaxResultsPerDocument = maxPerDocument;
         if (options.CandidateCount is { } candidates) proto.CandidateCount = candidates;
         if (options.MaxLlmCalls is { } maxLlmCalls) proto.MaxLlmCalls = maxLlmCalls;
         if (options.MaxLlmTokens is { } maxLlmTokens) proto.MaxLlmTokens = maxLlmTokens;

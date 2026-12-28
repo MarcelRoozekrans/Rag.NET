@@ -50,6 +50,9 @@ public sealed record RetrievalOptionsDto
     /// <summary>Mirrors <c>RetrievalOptions.MmrCandidateCount</c>.</summary>
     public int? MmrCandidateCount { get; init; }
 
+    /// <summary>Mirrors <c>RetrievalOptions.MaxResultsPerDocument</c>.</summary>
+    public int? MaxResultsPerDocument { get; init; }
+
     /// <summary>Mirrors <c>RetrievalOptions.UseMultiQuery</c>.</summary>
     public bool? UseMultiQuery { get; init; }
 

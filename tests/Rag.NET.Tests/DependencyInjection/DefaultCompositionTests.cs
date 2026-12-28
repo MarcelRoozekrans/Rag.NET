@@ -26,6 +26,7 @@ public sealed class DefaultCompositionTests
         "ResultCacheBehavior",
         "LostInTheMiddleBehavior",
         "ContextBudgetBehavior",
+        "DocumentCapBehavior",
         "MmrBehavior",
         "RedundancyFilterBehavior",
         "ParentDocumentRetrievalBehavior",

@@ -44,6 +44,10 @@ internal static class CacheKeyGenerator
         sb.Append('|').Append(options.UseLostInTheMiddleReordering);
         sb.Append('|').Append(options.UseParentDocument);
 
+        // Only when set, so that entries cached before the option existed stay valid.
+        if (options.MaxResultsPerDocument is { } maxPerDocument)
+            sb.Append("|maxPerDocument=").Append(maxPerDocument);
+
         if (options.MetadataFilter is { Count: > 0 })
         {
             var sortedKeys = options.MetadataFilter.Keys.OrderBy(k => k, StringComparer.Ordinal).ToArray();

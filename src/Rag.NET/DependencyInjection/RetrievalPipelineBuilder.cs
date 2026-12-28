@@ -20,6 +20,8 @@ public sealed class RetrievalPipelineBuilder
             // way round drops whichever chunk ended up last, which after lost-in-the-middle is
             // a mid-ranked one.
             typeof(ContextBudgetBehavior),
+            // Outside everything that re-selects, or one of them overrules the cap.
+            typeof(DocumentCapBehavior),
             typeof(MmrBehavior),
             typeof(RedundancyFilterBehavior),
             typeof(ParentDocumentRetrievalBehavior),

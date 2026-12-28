@@ -170,6 +170,33 @@ public sealed record RetrievalOptions
     internal bool MmrCandidateCountIsSet() => MmrCandidateCount is not null;
 
     /// <summary>
+    /// The most results one document contributes while other documents still have results to offer.
+    /// <see langword="null"/>, the default, sets no limit.
+    /// <para>
+    /// The answer still has <see cref="TopK"/> results where it can. When the documents found cannot
+    /// fill it within the limit, the best results that were left out take the open places, so a
+    /// search that finds one document is not cut short. The results stay in rank order.
+    /// </para>
+    /// <para>
+    /// The choice is made after reranking and MMR, from as many candidates as the outer one of the
+    /// two fetches: <see cref="MmrCandidateCount"/> with <see cref="UseMmr"/>, and
+    /// <see cref="CandidateCount"/> otherwise, each <see cref="TopK"/> * 3 by default. Raise that
+    /// count when one document fills the pool. It needs no embeddings and no model calls.
+    /// </para>
+    /// <para>
+    /// Documents are told apart by <c>TextChunk.DocumentId</c>. RAPTOR's corpus summaries share one
+    /// id, so together they count as one document. When set, must be greater than 0, enforced by the
+    /// validation attribute.
+    /// </para>
+    /// </summary>
+    [GreaterThan(0, When = nameof(MaxResultsPerDocumentIsSet))]
+    public int? MaxResultsPerDocument { get; init; }
+
+    /// <summary>Reports whether <see cref="MaxResultsPerDocument"/> is set, so the bound only applies then.</summary>
+    /// <returns>Whether <see cref="MaxResultsPerDocument"/> has a value.</returns>
+    internal bool MaxResultsPerDocumentIsSet() => MaxResultsPerDocument is not null;
+
+    /// <summary>
     /// Set to <see langword="false"/> to skip multi-query expansion for this call,
     /// even when <see cref="Rag.NET.Abstractions.IQueryExpander"/> is registered in DI.
     /// Has no effect when no expander is registered.

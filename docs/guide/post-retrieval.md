@@ -242,6 +242,25 @@ public static class MmrSelector
 
 `SelectAsync` is called internally by `MmrRetriever`. You can call it directly if you are composing your own retrieval pipeline outside of `IRagPipeline`.
 
+## Maximum results per document
+
+Retrieval ranks chunks, so one long document can fill the whole answer. `MaxResultsPerDocument` limits how many results each document contributes. It needs no embeddings and no model calls, and it works with or without MMR and a reranker.
+
+```csharp
+var results = await pipeline.RetrieveAsync("query", new RetrievalOptions
+{
+    TopK                  = 5,
+    MaxResultsPerDocument = 2,    // default: null, no limit
+    CandidateCount        = 30,   // the pool to choose from, default: TopK * 3
+});
+```
+
+- **The limit gives way when there are too few documents.** If the documents found cannot fill `TopK` within the limit, the best results that were left out take the open places. A search that finds one document still returns `TopK` results.
+- **The order stays the ranking's order**, best first.
+- **The pool** is `MmrCandidateCount` when `UseMmr` is on and `CandidateCount` otherwise, each `TopK × 3` by default. A reranker or MMR handles as many candidates as it does without the limit. When one document fills the whole pool there is nothing else to choose, so raise the count for a corpus with very long documents.
+- **The redundancy filter** compares the whole pool instead of `TopK` results, because it runs before the cut.
+- Documents are told apart by `DocumentId`. RAPTOR's corpus summaries share one id and count together as one document.
+
 ## Execution order
 
 When multiple post-retrieval options are enabled on the same call, the order is:
@@ -252,20 +271,23 @@ flowchart TD
     REDUN["RedundancyFilter.FilterAsync()<br>removes near-duplicate chunks"]
     MMR["MmrSelector.SelectAsync()<br>diverse + relevant selection<br>over-fetches then trims to TopK"]
     RERANK["IReranker.RerankAsync()<br>cross-encoder rescoring<br>takes TopK best"]
+    CAP["MaxResultsPerDocument<br>limits each document's share<br>takes TopK"]
     LITM["LostInTheMiddleReorderer.Reorder()<br>outside-in placement"]
     OUT["Final IReadOnlyList&lt;SearchResult&gt;"]
 
-    VS --> REDUN --> MMR --> RERANK --> LITM --> OUT
+    VS --> REDUN --> MMR --> RERANK --> CAP --> LITM --> OUT
 
     style REDUN fill:#e8f4fd,stroke:#4a90d9
     style MMR fill:#e8f4fd,stroke:#4a90d9
     style RERANK fill:#e8f4fd,stroke:#4a90d9
+    style CAP fill:#e8f4fd,stroke:#4a90d9
     style LITM fill:#e8f4fd,stroke:#4a90d9
 ```
 
 1. **Redundancy filter** — removes near-duplicate chunks (cheap, cosine similarity on existing embeddings)
 2. **MMR** — selects `TopK` diverse, query-relevant results from the de-duplicated candidate pool. Opt-in (`UseMmr = true` required).
 3. **Cross-encoder reranking** — rescores each (query, passage) pair with a cross-encoder model (expensive, per-pair inference). Trims to `TopK` after scoring. Only active when an `IReranker` is registered via `UseReranking<T>()` or `UseOnnxReranking()`.
-4. **Lost-in-the-Middle reordering** — places highest-scoring chunks at context extremes for better LLM attention (presentation concern, zero cost)
+4. **Maximum results per document** — picks `TopK` results from what the steps above selected. Only active when `MaxResultsPerDocument` is set.
+5. **Lost-in-the-Middle reordering** — places highest-scoring chunks at context extremes for better LLM attention (presentation concern, zero cost)
 
 The redundancy filter runs first to reduce the candidate pool before MMR's embedding calls. MMR runs before reranking so the cross-encoder operates on the already-diversified set.

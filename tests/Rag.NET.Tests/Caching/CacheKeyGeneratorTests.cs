@@ -92,6 +92,18 @@ public class CacheKeyGeneratorTests
     }
 
     [Fact]
+    public void ForResult_DifferentMaxResultsPerDocument_ReturnsDifferentKey()
+    {
+        string[] keys =
+        [
+            CacheKeyGenerator.ForResult("q", new RetrievalOptions()),
+            CacheKeyGenerator.ForResult("q", new RetrievalOptions { MaxResultsPerDocument = 1 }),
+            CacheKeyGenerator.ForResult("q", new RetrievalOptions { MaxResultsPerDocument = 2 }),
+        ];
+        Assert.Equal(3, keys.Distinct(StringComparer.Ordinal).Count());
+    }
+
+    [Fact]
     public void ForResult_DifferentUseRedundancyFilter_ReturnsDifferentKey()
     {
         var key1 = CacheKeyGenerator.ForResult("q", new RetrievalOptions { UseRedundancyFilter = false });
