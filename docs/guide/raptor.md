@@ -578,10 +578,12 @@ protected within one process, so do not run a rebuild or an ingest on another ho
 
 **Before you go back to an older release and the old model,** first switch the model back on this release
 and run the re-index again. Older releases do not re-embed the tree or the leaves, so they would keep the
-new model's vectors.
+new model's vectors. If the old model has another vector width, follow the next paragraph too, before
+you install the older release.
 
-**If you recreate the collection,** the tree goes with it, but the leaves do not: run the re-index, then
-call `RebuildAsync`.
+**If the vector width changes on Qdrant or pgvector,** the collection has to be
+[recreated for the new width](ingestion.md#limitations) first. The tree goes with it, but the leaves do
+not: recreate the collection, run the re-index, then call `RebuildAsync`.
 
 ## Known Limitations
 
