@@ -1,4 +1,4 @@
-**Last updated:** 2026-12-28. **Next:** step 3 of #1104, on `feat/1104-raptor-corpus-reindex`. Finished work
+**Last updated:** 2026-12-28. **Next:** merge step 3 of #1104, `feat/1104-raptor-corpus-reindex`, then step 4. Finished work
 is in [STATE-archive.md](STATE-archive.md).
 
 **Step 2 of #1104 merged** as #1375, `c7b3c809`, on 2026-12-28, a `feat`. Every library writer of the vector
@@ -9,10 +9,14 @@ older chunks, and `IncludeUnstamped` finds those it cannot; it removes a current
 before the first write. In a shared store GraphRAG hands its chunks to the run as `DocumentChunks`,
 and it reads from the write target. CodeRabbit took four reviews.
 
-**Steps left in #1104:** 3, `feat`: `RaptorSummaryReembedder.ReindexCorpusAsync` re-embeds the corpus tree
-and the leaves when their stamp is not the active model, by decision 11; the leaf store records the model
-in a new nullable column, and no LLM is called. 4, `SearchActiveModelOnly`, the startup check and
-progress, corrected by amendments 5 and 6; a comment on #1104 adds a Weaviate property check. #1367
+**Step 3 of #1104** is built on `feat/1104-raptor-corpus-reindex`, a `feat`, by decision 11 and amendments
+10 to 12 of the design. `RaptorSummaryReembedder.ReindexCorpusAsync` re-embeds the corpus tree and the
+leaves of another model or width, without an LLM call, and lists them as `raptor://corpus-tree` and
+`raptor://corpus-leaves`. `RaptorLeaf.EmbeddingModel` is the leaf store's new nullable column, and
+`IRaptorLeafStore.UpdateEmbeddingsAsync` writes a vector only while the leaf still has the same text.
+
+**Step left in #1104:** 4, `SearchActiveModelOnly`, the startup check and progress, corrected by
+amendments 5 and 6; a comment on #1104 adds a Weaviate property check. #1367
 waits for a decision: a half-written document counts as fresh after a switch back to the old model.
 Step 2 removes the document's stamp before the write for current documents only, which would also
 solve #1367 for stale ones.

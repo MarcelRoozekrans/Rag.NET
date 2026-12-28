@@ -49,6 +49,10 @@ await leafStore.InitializeAsync();
 `:memory:` for a transient, in-process store). `InitializeAsync` creates the schema if it
 does not already exist.
 
+With embedding versioning on, `RaptorLeaf.EmbeddingModel` names the model that made the leaf's
+vector, and `ReindexStaleAsync` re-embeds the leaves of another model. A store of your own supports
+that by implementing `UpdateEmbeddingsAsync` and returning `true` from `SupportsUpdateEmbeddings`.
+
 ## Full guide
 
 - [Ingestion](https://github.com/MarcelRoozekrans/Rag.NET/blob/main/docs/guide/ingestion.md)

@@ -16,4 +16,10 @@ public static class RaptorCorpusDocumentId
 {
     /// <summary>The reserved id value.</summary>
     public const string Value = Rag.NET.Abstractions.DocumentReplacement.RaptorCorpusTreeId;
+
+    /// <summary>
+    /// The id under which <c>ReindexStaleAsync</c> lists the leaf store in <c>ReindexResult</c>
+    /// (#1104). Nothing is stored under it: each leaf keeps its own document's id.
+    /// </summary>
+    public const string Leaves = "raptor://corpus-leaves";
 }

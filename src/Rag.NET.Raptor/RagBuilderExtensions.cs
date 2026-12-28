@@ -106,7 +106,10 @@ public static class RagBuilderExtensions
         return builder;
     }
 
-    /// <summary>Registers the participant that re-embeds summaries with their document.</summary>
+    /// <summary>
+    /// Registers the participant that re-embeds summaries with their document, and the corpus tree and
+    /// the leaves once per run.
+    /// </summary>
     /// <remarks>
     /// Per-document summaries live only in the vector store, under the document's own id, so a
     /// re-index has to read them before it replaces the document. <c>TryAddEnumerable</c> keeps a
@@ -118,7 +121,10 @@ public static class RagBuilderExtensions
             static sp => new RaptorSummaryReembedder(
                 sp.GetRequiredService<RaptorOptions>(),
                 sp.GetRequiredService<IVectorStore>(),
-                sp.GetService<IRagDataManager>())));
+                sp.GetService<IRagDataManager>(),
+                sp.GetService<IRaptorLeafStore>(),
+                sp.GetService<ISparseEmbeddingGenerator>(),
+                sp.GetService<ILogger<RaptorSummaryReembedder>>())));
 
     /// <summary>Builds the on-demand rebuilder from the container.</summary>
     /// <param name="sp">The container.</param>
@@ -146,7 +152,10 @@ public static class RagBuilderExtensions
             options,
             sp.GetService<IRaptorLeafStore>(),
             sp.GetServices<IChunkSanitiser>(),
-            sp.GetService<ILogger<RaptorIngestionBehavior>>());
+            sp.GetService<ILogger<RaptorIngestionBehavior>>())
+        {
+            StampModel = ActiveEmbeddingModel.From(sp),
+        };
 
     /// <summary>
     /// Rejects two <see cref="RaptorTreeScope.Corpus"/> misconfigurations that would otherwise fail

@@ -1,11 +1,14 @@
 using System.Globalization;
+using Microsoft.Extensions.Logging;
 using Rag.NET.Abstractions;
 using Rag.NET.Models;
+using Rag.NET.Raptor.Store;
 
 namespace Rag.NET.Raptor;
 
 /// <summary>
-/// Re-embeds a document's RAPTOR summaries when <c>ReindexStaleAsync</c> re-embeds the document.
+/// Re-embeds a document's RAPTOR summaries when <c>ReindexStaleAsync</c> re-embeds the document, and
+/// the corpus tree and the leaf store once per run.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -25,15 +28,23 @@ namespace Rag.NET.Raptor;
 /// place. When it cannot, it deletes the document first, and a failed write then loses them.
 /// </para>
 /// <para>
-/// The corpus tree of <see cref="RaptorTreeScope.Corpus"/> belongs to no document and is not
-/// covered; <see cref="RaptorTreeRebuilder"/> rebuilds it.
+/// <b>The corpus tree of <see cref="RaptorTreeScope.Corpus"/> and the leaves</b> belong to no document
+/// the run knows. <see cref="ReindexCorpusAsync"/> re-embeds each when it names another model.
 /// </para>
 /// </remarks>
 /// <param name="options">The RAPTOR ingestion options.</param>
 /// <param name="store">The document vector store, which holds the summaries.</param>
 /// <param name="dataManager">Holds the leaves, whose indices the summaries follow.</param>
-internal sealed class RaptorSummaryReembedder(
-    RaptorOptions options, IVectorStore store, IRagDataManager? dataManager) : IReindexParticipant
+/// <param name="leafStore">Holds the leaves the corpus tree is clustered from, if any.</param>
+/// <param name="sparseGenerator">Regenerates the corpus tree's sparse vectors, if any.</param>
+/// <param name="logger">Logs each corpus-level failure, if any.</param>
+internal sealed partial class RaptorSummaryReembedder(
+    RaptorOptions options,
+    IVectorStore store,
+    IRagDataManager? dataManager,
+    IRaptorLeafStore? leafStore = null,
+    ISparseEmbeddingGenerator? sparseGenerator = null,
+    ILogger<RaptorSummaryReembedder>? logger = null) : IReindexParticipant
 {
     /// <summary>The metadata key every summary carries.</summary>
     private const string LevelKey = "raptor_level";
@@ -90,11 +101,6 @@ internal sealed class RaptorSummaryReembedder(
 
         return new Write(embedded, summariesOnly: !options.StoreLeafChunks);
     }
-
-    /// <inheritdoc/>
-    public Task<IReadOnlyList<ReindexOutcome>> ReindexCorpusAsync(
-        ReindexEmbedding embedding, ReindexCorpusMode mode, CancellationToken cancellationToken = default) =>
-        Task.FromResult<IReadOnlyList<ReindexOutcome>>([]);
 
     private string CannotReadMessage() =>
         dataManager is null

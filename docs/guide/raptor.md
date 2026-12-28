@@ -33,6 +33,7 @@ Each summary chunk carries metadata:
 - `raptor_level` — tree depth (1 = first summary, 2 = summary of summaries, etc.)
 - `raptor_cluster_id` — which cluster within the level
 - `raptor_child_ids` — comma-separated chunk indices of children
+- `raptor_embedding_dimension` — the width of the summary's vector, on corpus-tree summaries only
 
 ### Retrieval
 
@@ -494,7 +495,7 @@ replace those, as every bundled store can.
 Otherwise the document is deleted first, and a write that fails after that loses its summaries:
 re-ingest it.
 
-**If you recreate the collection, re-ingest instead.** A switch to a model with another vector width
+**If you recreate the collection, re-ingest instead.** This holds for per-document trees. A switch to a model with another vector width
 needs a new collection on Qdrant and pgvector, and the summaries go with the old one. The re-index
 then stores the leaves alone and reports the document as re-indexed.
 
@@ -516,9 +517,52 @@ current all the same, so `ReindexStaleAsync` skips it until the model changes, a
 old top summary whose children still exist by index (#1368). Ingest the document once more to remove
 them, or delete it when its source is empty now.
 
-The corpus tree and the leaf store are not covered. After a model switch under `Corpus` scope,
-re-ingest the documents, which replaces their leaves, and then call
-`RaptorTreeRebuilder.RebuildAsync`.
+### The corpus tree and its leaves
+
+After the documents, `ReindexStaleAsync` re-embeds the leaves in the leaf store and the corpus tree in
+the vector store from their stored text, without an LLM call. The result lists them under two ids:
+
+| Id | What it is | Stale when |
+|---|---|---|
+| `raptor://corpus-leaves` | The leaves in the leaf store | A leaf names another model, or its vector has another width |
+| `raptor://corpus-tree` | The summaries in the vector store | A summary names another model, or `raptor_embedding_dimension` differs |
+
+**The tree keeps its shape.** The run embeds the summaries' text again and does not cluster the leaves
+again. Call `RaptorTreeRebuilder.RebuildAsync` after the run if you want a tree clustered on the new
+vectors; that makes the usual LLM calls.
+
+**Leaves are embedded twice** in such a run, once as a document chunk and once in the leaf store, unless
+an embedding cache answers the second call.
+
+**Run it before you ingest with the new model.** A corpus build in between clusters leaves of both
+models together, and it can fail when their widths differ.
+
+**Leaves stored before this release name no model.** So do leaves and trees stored without
+`UseEmbeddingVersioning`. The run lists them in `Unstamped` and leaves them alone. After a model
+switch, set `IncludeUnstamped` to re-embed them, with a data manager registered. `StampStoredChunksAsync`
+can stamp the tree but does not reach the leaf store. While one leaf has no model, `raptor://corpus-leaves`
+stays in `Unstamped`, also when the run re-embedded the stale leaves beside it.
+
+**What it needs:**
+
+- The vector store must read back every chunk by key, as every bundled store can. On another store the
+  tree is listed in `Failed` under `Corpus` scope: call `RebuildAsync` instead.
+- A leaf store of your own must implement `IRaptorLeafStore.UpdateEmbeddingsAsync` and keep
+  `RaptorLeaf.EmbeddingModel`. Without that the run cannot re-embed its leaves and lists them in
+  `Unstamped` or `Failed`.
+  `SqliteRaptorLeafStore` does both, and adds the column to an existing file when it opens it.
+
+**When it fails or is cancelled.** Leaves are written in groups of 256, and the next run continues with
+the rest. The tree is written over the old one where the store can remove surplus chunks and clear or
+replace sparse vectors, as every bundled store can; on any other it is deleted first. Once that write starts, a cancellation waits for it. If a
+write fails after a delete, call `RebuildAsync` to build the tree again.
+
+**On several hosts,** a leaf that another host deletes or replaces during the run is not overwritten.
+The tree is only protected within one process, so do not run a rebuild or an ingest on another host at
+the same time.
+
+**If you recreate the collection,** the tree goes with it, but the leaves do not: run the re-index, then
+call `RebuildAsync`.
 
 ## Known Limitations
 

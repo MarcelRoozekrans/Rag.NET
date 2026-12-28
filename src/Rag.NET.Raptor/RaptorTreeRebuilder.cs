@@ -116,7 +116,8 @@ public sealed partial class RaptorTreeRebuilder
         }
 
         // Generated before anything is written, so a refusal leaves the standing tree as it is.
-        var sparseVectors = await GenerateSparseAsync(ctx.EmbeddedChunks, cancellationToken).ConfigureAwait(false);
+        var sparseVectors = await RaptorTreeSparseVectors
+            .GenerateAsync(vectorStore, sparseGenerator, ctx.EmbeddedChunks, logger, cancellationToken).ConfigureAwait(false);
 
         return await StoreAsync(ctx.EmbeddedChunks, build, sparseVectors, cancellationToken).ConfigureAwait(false)
             ? count
@@ -168,71 +169,11 @@ public sealed partial class RaptorTreeRebuilder
         // After the dense write, which cleared or dropped the previous tree's sparse vectors.
         if (sparseVectors is not null)
         {
-            await StoreSparseAsync(stamped, sparseVectors, cancellationToken).ConfigureAwait(false);
+            await RaptorTreeSparseVectors.StoreAsync(vectorStore, stamped, sparseVectors, logger, cancellationToken)
+                .ConfigureAwait(false);
         }
 
         return true;
-    }
-
-    /// <summary>
-    /// Generates the summaries' sparse vectors, or returns <see langword="null"/> when there is no
-    /// generator, the store holds no sparse vectors, or generation failed.
-    /// </summary>
-    private async Task<List<SparseVector>?> GenerateSparseAsync(
-        List<EmbeddedChunk> chunks, CancellationToken cancellationToken)
-    {
-        if (sparseGenerator is null || vectorStore is not ISparseSearchable)
-        {
-            return null;
-        }
-
-        try
-        {
-            var vectors = new List<SparseVector>(chunks.Count);
-            foreach (var chunk in chunks)
-            {
-                vectors.Add(await sparseGenerator.GenerateAsync(chunk.Chunk.Text, cancellationToken).ConfigureAwait(false));
-            }
-
-            return vectors;
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (CallRefusedException)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            LogSparseGenerationFailed(logger, ex);
-            return null;
-        }
-    }
-
-    /// <summary>Writes the summaries' sparse vectors; a failure is logged and the dense tree stands.</summary>
-    private async Task StoreSparseAsync(
-        IReadOnlyList<EmbeddedChunk> chunks, List<SparseVector> sparseVectors, CancellationToken cancellationToken)
-    {
-        try
-        {
-            var items = new List<(EmbeddedChunk Chunk, SparseVector Sparse)>(chunks.Count);
-            for (var i = 0; i < chunks.Count; i++)
-            {
-                items.Add((chunks[i], sparseVectors[i]));
-            }
-
-            await ((ISparseSearchable)vectorStore).StoreSparseAsync(items, cancellationToken).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            LogSparseStorageFailed(logger, ex);
-        }
     }
 
     [LoggerMessage(
@@ -240,16 +181,4 @@ public sealed partial class RaptorTreeRebuilder
         Level = LogLevel.Information,
         Message = "A newer RAPTOR corpus tree was stored while the rebuild ran; the rebuild's older tree is not written")]
     private static partial void LogRebuildSuperseded(ILogger logger);
-
-    [LoggerMessage(
-        EventName = "raptor_rebuild_sparse_generation_failed",
-        Level = LogLevel.Warning,
-        Message = "Generating the rebuilt RAPTOR tree's sparse vectors failed; the tree is stored dense-only")]
-    private static partial void LogSparseGenerationFailed(ILogger logger, Exception exception);
-
-    [LoggerMessage(
-        EventName = "raptor_rebuild_sparse_storage_failed",
-        Level = LogLevel.Warning,
-        Message = "Storing the rebuilt RAPTOR tree's sparse vectors failed; the tree stays searchable dense-only")]
-    private static partial void LogSparseStorageFailed(ILogger logger, Exception exception);
 }
