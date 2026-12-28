@@ -394,10 +394,11 @@ public sealed partial class GraphChunkReembedder : IReindexParticipant
 
     /// <summary>
     /// The chunk store's lookup, which must read back every chunk it holds: a write deletes by id
-    /// before it stores what was read, so a chunk the lookup cannot return would be lost.
+    /// before it stores what was read, so a chunk the lookup cannot return would be lost. Of a
+    /// federation that is the primary's, or a chunk only a secondary holds would be copied into it.
     /// </summary>
     private IChunkLookup Lookup() =>
-        _chunkStore.Store is IChunkLookup { SupportsLookupOfEveryChunk: true } lookup
+        IWriteTargetLookup.Of(_chunkStore.Store) is { } lookup
             ? lookup
             : throw new InvalidOperationException(
                 $"GraphRAG's chunk store, {_chunkStore.Store.GetType().Name}, cannot read back every chunk it holds by key: "
@@ -580,7 +581,7 @@ public sealed partial class GraphChunkReembedder : IReindexParticipant
     }
 
     /// <summary>Hands a shared store's graph chunks to the run; there is nothing else to write.</summary>
-    private sealed class WrittenByTheRun(IReadOnlyList<EmbeddedChunk> chunks) : IReindexWrite
+    private sealed class WrittenByTheRun(IReadOnlyList<EmbeddedChunk> chunks) : IDenseOnlyReindexWrite
     {
         public IReadOnlyList<EmbeddedChunk> DocumentChunks => chunks;
 

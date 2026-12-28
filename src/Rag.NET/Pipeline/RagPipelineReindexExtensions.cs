@@ -400,7 +400,7 @@ public static class RagPipelineReindexExtensions
             }
 
             var dimension = await ReindexChunksAsync(
-                embedding, vectorStore, sparseGenerator, OwnChunks(chunks, writes), [.. writes.SelectMany(w => w.DocumentChunks)],
+                embedding, vectorStore, sparseGenerator, OwnChunks(chunks, writes), writes,
                 documentId, log, looksCurrent ? token => versionStore.RemoveAsync(documentId, token) : null, ct).ConfigureAwait(false);
 
             foreach (var write in writes)
@@ -574,7 +574,7 @@ public static class RagPipelineReindexExtensions
         IVectorStore vectorStore,
         ISparseEmbeddingGenerator? sparseGenerator,
         IReadOnlyList<TextChunk> chunks,
-        IReadOnlyList<EmbeddedChunk> participantChunks,
+        IReadOnlyList<IReindexWrite> writes,
         string documentId,
         ILogger logger,
         Func<CancellationToken, Task>? beforeWrite,
@@ -591,7 +591,10 @@ public static class RagPipelineReindexExtensions
         // current count, is in the wrong embedding space and goes. The replacement writes first and
         // trims after where it can, and deletes first otherwise; its remarks give the conditions.
         // Sparse vectors are covered too: it clears those a dense write leaves behind.
-        embedded.AddRange(participantChunks);
+        // Those that get no sparse vector go last, so the others are the first ones in the list.
+        embedded.AddRange(writes.Where(w => w is not IDenseOnlyReindexWrite).SelectMany(w => w.DocumentChunks));
+        var withSparse = embedded.Count;
+        embedded.AddRange(writes.Where(w => w is IDenseOnlyReindexWrite).SelectMany(w => w.DocumentChunks));
 
         // A participant's chunk was read back from the store with the stamp of its old model.
         var stamped = EmbeddingModelStamp.Apply(embedded, embedding.ModelId);
@@ -599,7 +602,7 @@ public static class RagPipelineReindexExtensions
             await beforeWrite(ct).ConfigureAwait(false);
 
         await DocumentReplacement.StoreReplacingAsync(vectorStore, stamped, [documentId], ct).ConfigureAwait(false);
-        await RegenerateSparseAsync(vectorStore, sparseGenerator, stamped, documentId, logger, ct).ConfigureAwait(false);
+        await RegenerateSparseAsync(vectorStore, sparseGenerator, [.. stamped.Take(withSparse)], documentId, logger, ct).ConfigureAwait(false);
 
         return embedded[0].Embedding.Length;
     }
@@ -622,9 +625,8 @@ public static class RagPipelineReindexExtensions
 
         try
         {
-            // Chunks below 0 are GraphRAG's, which are searched by dense vector only (#1229).
             var items = new List<(EmbeddedChunk Chunk, SparseVector Sparse)>(embedded.Count);
-            foreach (var ec in embedded.Where(e => e.Chunk.ChunkIndex >= 0))
+            foreach (var ec in embedded)
                 items.Add((ec, await sparseGenerator.GenerateAsync(ec.Chunk.Text, ct).ConfigureAwait(false)));
 
             await sparseStore.StoreSparseAsync(items, ct).ConfigureAwait(false);

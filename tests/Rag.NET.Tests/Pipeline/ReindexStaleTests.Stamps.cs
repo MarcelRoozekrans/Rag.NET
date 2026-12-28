@@ -41,6 +41,23 @@ public partial class ReindexStaleTests
         Assert.All(await dataManager.GetChunksAsync("doc-1", ct), c => Assert.False(c.Metadata.ContainsKey(StampKey)));
     }
 
+    /// <remarks>Only GraphRAG's own chunks go without; the index alone does not say whose a chunk is.</remarks>
+    [Fact]
+    public async Task AParticipantsChunkBelowZero_GetsItsSparseVector()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var store = new InMemoryVectorStore();
+        var versions = new FakeVersionStore();
+        versions.Rows["doc-1"] = ("legacy-model", 3);
+
+        _ = await Pipeline().ReindexStaleAsync(
+            versions, CurrentEmbedder(), store, embeddingPurpose: null, [new SummaryParticipant(index: -5)],
+            MakeDataManager(("doc-1", ["a"])), options: null, ingestionOptions: null, SparseOne(), logger: null, ct);
+
+        var hits = await store.SearchSparseAsync(OneTerm, new SearchOptions { TopK = 10 }, ct);
+        Assert.Equal([-5, 0], hits.Select(h => h.Chunk.ChunkIndex).Order());
+    }
+
     /// <remarks>
     /// Index 0 is the document's first chunk, 2 the first RAPTOR summary after its two chunks, and
     /// -1 the first graph chunk in a shared store.
@@ -224,14 +241,14 @@ public partial class ReindexStaleTests
     }
 
     /// <summary>Hands the run a summary read from the store, with the stamp of the model it had there.</summary>
-    private sealed class SummaryParticipant : IReindexParticipant, IReindexWrite
+    private sealed class SummaryParticipant(int index = 2) : IReindexParticipant, IReindexWrite
     {
         public IReadOnlyList<EmbeddedChunk> DocumentChunks { get; private set; } = [];
 
         public Task<IReindexWrite?> PrepareDocumentAsync(
             string documentId, ReindexEmbedding embedding, CancellationToken cancellationToken = default)
         {
-            var summary = new TextChunk { Text = "summary", DocumentId = new DocumentId(documentId), ChunkIndex = 2 };
+            var summary = new TextChunk { Text = "summary", DocumentId = new DocumentId(documentId), ChunkIndex = index };
             summary.Metadata[StampKey] = "legacy-model";
             DocumentChunks = [new EmbeddedChunk { Chunk = summary, Embedding = new float[3] }];
             return Task.FromResult<IReindexWrite?>(this);

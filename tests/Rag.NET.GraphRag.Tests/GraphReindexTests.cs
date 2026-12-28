@@ -685,6 +685,29 @@ public sealed class GraphReindexTests
         Assert.Equal(0, Assert.Single(hits).Chunk.ChunkIndex);
     }
 
+    /// <remarks>
+    /// The run writes to the primary, so a chunk that only a secondary holds must not be read and
+    /// copied into it.
+    /// </remarks>
+    [Fact]
+    public async Task OnAFederation_TheReindexIgnoresAGraphChunkOnlyASecondaryHolds()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var primary = new InMemoryVectorStore();
+        using var secondary = new InMemoryVectorStore();
+        var store = new FederatedVectorStore([primary, secondary], new FederatedStoreOptions());
+        await using var fixture = await IngestAsync(sharedStore: true, chunkStore: store);
+        var foreign = new TextChunk { Text = "secondary", DocumentId = new DocumentId(DocumentId), ChunkIndex = -4 };
+        foreign.Metadata["graph_type"] = "entity";
+        await secondary.StoreAsync([new EmbeddedChunk { Chunk = foreign, Embedding = new float[3] }], ct);
+        fixture.Embedder.Model = "b";
+
+        var result = await fixture.Pipeline.ReindexStaleAsync(fixture.Provider, cancellationToken: ct);
+
+        Assert.Contains(DocumentId, result.Reindexed, StringComparer.Ordinal);
+        Assert.Equal([-3, -2, -1], (await ReadAsync(primary, DocumentId, 10)).Select(c => c.ChunkIndex).Order());
+    }
+
     [Fact]
     public async Task GraphChunksLostToAFailedWriteInASharedStore_FailTheDocumentOnTheNextRun()
     {

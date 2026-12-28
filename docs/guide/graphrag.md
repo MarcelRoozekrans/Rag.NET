@@ -395,7 +395,7 @@ itself, or a decorator or federation from this library around it: a separate cli
 collection is not recognised, and the re-embed then removes the document's own chunks. Either way, a lookup that missed some chunks would let the delete or the trim lose
 them. The exception is `ReembedAllAsync` on a graph
 chunk store shared with the documents, described below. With a store that cannot read back every chunk,
-such as a federation with a member that cannot, each stale document fails and its graph chunks are
+such as a federation whose primary cannot, each stale document fails and its graph chunks are
 left as they are. A document that contributed an extracted entity, but whose graph chunks cannot
 be read, fails with a message to re-ingest it, instead of being stamped current without them; that
 is the state a write that failed after its delete leaves behind. Whether a document contributed one

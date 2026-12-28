@@ -12,7 +12,7 @@ public interface IReindexWrite
     /// <remarks>
     /// <para>
     /// The run stores them together with the document's chunks and regenerates their sparse vectors
-    /// with them, except for chunks below index 0, which are GraphRAG's and have none, so <see cref="WriteAsync"/> does not store them again. Empty by default: a
+    /// with them, except for GraphRAG's own, which have none, so <see cref="WriteAsync"/> does not store them again. Empty by default: a
     /// participant that keeps its chunks elsewhere has none. A chunk of another document fails the
     /// document before anything is written.
     /// </para>
