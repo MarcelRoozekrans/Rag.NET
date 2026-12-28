@@ -29,7 +29,8 @@ public static class RagPipelineStampExtensions
     /// metadata. RAPTOR summaries, graph chunks in a shared store and remembered conversations do not
     /// have it. They get <paramref name="unstampedModelId"/>, but only when every recorded document
     /// names that same model, or none is recorded: with two models in the store, nothing says which
-    /// of them embedded such a chunk. Otherwise they are left alone and counted in
+    /// of them embedded such a chunk. It then also goes to the chunks of documents that have no record,
+    /// because they were ingested before versioning was on, so be sure of their model. Otherwise they are left alone and counted in
     /// <see cref="ChunkStampResult.Unstamped"/>.
     /// </para>
     /// <para>
@@ -40,8 +41,9 @@ public static class RagPipelineStampExtensions
     /// <param name="pipeline">The pipeline whose store is stamped.</param>
     /// <param name="services">The container with the vector store and the version store.</param>
     /// <param name="unstampedModelId">
-    /// The full identity, as the version store records it with any <c>#purpose=</c> part, for chunks
-    /// whose document is not known; <see langword="null"/> leaves them alone.
+    /// The full identity, as the version store records it with any <c>#purpose=</c> part, for every
+    /// chunk whose document has no recorded model or is not known; <see langword="null"/> leaves them
+    /// alone.
     /// </param>
     /// <param name="cancellationToken">Cancels the run; chunks stamped by then keep their stamp.</param>
     /// <returns>How many chunks were stamped, and how many still have no stamp.</returns>

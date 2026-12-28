@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging;
 using NSubstitute;
 using Rag.NET.Abstractions;
+using Rag.NET.Ingestion;
 using Rag.NET.Models;
 using Rag.NET.Models.Options;
 using Rag.NET.Pipeline;
@@ -117,6 +118,31 @@ public partial class ReindexStaleTests
         Task<ReindexResult> RunAsync() => Pipeline().ReindexStaleAsync(
             versions, CurrentEmbedder(), store, embeddingPurpose: null, [participant], dataManager,
             new EmbeddingVersioningOptions { IncludeUnstamped = true }, ingestionOptions: null, sparseGenerator: null, logger: null, ct);
+    }
+
+    /// <remarks>
+    /// The run looks for unstamped chunks under the document's lock. Looking before it, the run would
+    /// take a version ingested meanwhile for the one it saw, and re-embed it.
+    /// </remarks>
+    [Fact]
+    public async Task ADocumentReplacedBeforeTheRunTakesItsLock_IsLeftAlone()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        const string id = "doc-replaced-under-lock";
+        using var store = new InMemoryVectorStore();
+        await store.StoreAsync([StoredChunk(id, 0, stamped: false)], ct);
+        var versions = new FakeVersionStore();
+        versions.Rows[id] = (CurrentModel, 3);
+        var ingest = await DocumentLocks.Shared.AcquireAsync(id, ct);
+
+        var run = Pipeline().ReindexStaleAsync(
+            versions, CurrentEmbedder(), store, MakeDataManager((id, ["a"])),
+            new EmbeddingVersioningOptions { IncludeUnstamped = true }, cancellationToken: ct);
+        await store.StoreAsync([StoredChunk(id, 0, stamped: true)], ct);
+        ingest.Dispose();
+
+        Assert.Empty((await run).Reindexed);
+        Assert.Equal((CurrentModel, 3), versions.Rows[id]);
     }
 
     /// <remarks>Nothing was written, so the recorded model is still right.</remarks>

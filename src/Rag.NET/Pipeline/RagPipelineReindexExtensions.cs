@@ -261,10 +261,22 @@ public static class RagPipelineReindexExtensions
                 return;
             }
 
-            bool unstamped;
             try
             {
-                unstamped = await HoldsUnstampedChunkAsync(manager, lookup, documentId, ct).ConfigureAwait(false);
+                // Looked at under the lock, so a version ingested meanwhile is not taken for this one.
+                using var held = await DocumentLocks.Shared.AcquireAsync(documentId, ct).ConfigureAwait(false);
+                var chunks = await manager.GetChunksAsync(documentId, ct).ConfigureAwait(false);
+                if (chunks.Count == 0 || !await HoldsUnstampedChunkAsync(lookup, documentId, chunks, ct).ConfigureAwait(false))
+                    return;
+
+                if (!await IsStampedAsync(documentId, ct).ConfigureAwait(false))
+                {
+                    RagPipelineLog.ReindexDocumentDeleted(log, documentId);
+                    return;
+                }
+
+                await ReplaceAndStampAsync(documentId, chunks, looksCurrent: true, ct).ConfigureAwait(false);
+                _reindexed.Add(documentId);
             }
             catch (OperationCanceledException)
             {
@@ -274,11 +286,7 @@ public static class RagPipelineReindexExtensions
             {
                 RagPipelineLog.ReindexDocumentFailed(log, documentId, ex);
                 _failed.Add((documentId, ex.Message));
-                return;
             }
-
-            if (unstamped)
-                await TryReindexAsync(manager, documentId, requireStamp: true, ct, looksCurrent: true).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -287,12 +295,8 @@ public static class RagPipelineReindexExtensions
         /// summaries from one past the last chunk up and the graph chunks from -1 down.
         /// </summary>
         private static async Task<bool> HoldsUnstampedChunkAsync(
-            IRagDataManager manager, IChunkLookup lookup, string documentId, CancellationToken ct)
+            IChunkLookup lookup, string documentId, IReadOnlyList<TextChunk> chunks, CancellationToken ct)
         {
-            var chunks = await manager.GetChunksAsync(documentId, ct).ConfigureAwait(false);
-            if (chunks.Count == 0)
-                return false;
-
             var stored = await lookup.GetChunksAsync(
                 [
                     new ChunkKey(documentId, chunks.Min(c => c.ChunkIndex)),
@@ -324,11 +328,11 @@ public static class RagPipelineReindexExtensions
         }
 
         private async Task TryReindexAsync(
-            IRagDataManager manager, string documentId, bool requireStamp, CancellationToken ct, bool looksCurrent = false)
+            IRagDataManager manager, string documentId, bool requireStamp, CancellationToken ct)
         {
             try
             {
-                if (await ReindexAndStampAsync(manager, documentId, requireStamp, looksCurrent, ct).ConfigureAwait(false))
+                if (await ReindexAndStampAsync(manager, documentId, requireStamp, ct).ConfigureAwait(false))
                     _reindexed.Add(documentId);
                 else
                     RagPipelineLog.ReindexDocumentDeleted(log, documentId);
@@ -352,15 +356,8 @@ public static class RagPipelineReindexExtensions
         /// <paramref name="requireStamp"/> is set, such a document is skipped and this returns
         /// <see langword="false"/> (#1138).
         /// </summary>
-        /// <remarks>
-        /// With <paramref name="looksCurrent"/> the document's stamp already names this model, so it
-        /// would not send a later run back to a document this one left half-written, and the write
-        /// stamps the very chunks that brought the run here. Its stamp is therefore removed just
-        /// before the first write: a failure after that leaves an unstamped document, which the next
-        /// run with <c>IncludeUnstamped</c> retries and any other run lists (#1104).
-        /// </remarks>
         private async Task<bool> ReindexAndStampAsync(
-            IRagDataManager manager, string documentId, bool requireStamp, bool looksCurrent, CancellationToken ct)
+            IRagDataManager manager, string documentId, bool requireStamp, CancellationToken ct)
         {
             using var held = await DocumentLocks.Shared.AcquireAsync(documentId, ct).ConfigureAwait(false);
             var chunks = await ReadChunksAsync(manager, documentId, ct).ConfigureAwait(false);
@@ -370,6 +367,24 @@ public static class RagPipelineReindexExtensions
             if (requireStamp && !await IsStampedAsync(documentId, ct).ConfigureAwait(false))
                 return false;
 
+            await ReplaceAndStampAsync(documentId, chunks, looksCurrent: false, ct).ConfigureAwait(false);
+            return true;
+        }
+
+        /// <summary>
+        /// Re-embeds and replaces one document and what the participants hold of it, then stamps it. The
+        /// caller holds the document's lock.
+        /// </summary>
+        /// <remarks>
+        /// With <paramref name="looksCurrent"/> the document's stamp already names this model, so it
+        /// would not send a later run back to a document this one left half-written, and the write
+        /// stamps the very chunks that brought the run here. Its stamp is therefore removed just
+        /// before the first write: a failure after that leaves an unstamped document, which the next
+        /// run with <c>IncludeUnstamped</c> retries and any other run lists (#1104).
+        /// </remarks>
+        private async Task ReplaceAndStampAsync(
+            string documentId, IReadOnlyList<TextChunk> chunks, bool looksCurrent, CancellationToken ct)
+        {
             // Before the replacement: a participant whose store is the document store reads what the
             // replacement below removes, and hands it over in DocumentChunks or writes it back
             // after the store (#1189).
@@ -392,7 +407,6 @@ public static class RagPipelineReindexExtensions
                 await write.WriteAsync(ct).ConfigureAwait(false);
 
             await versionStore.SetAsync(documentId, embedding.ModelId, dimension, ct).ConfigureAwait(false);
-            return true;
         }
 
         /// <summary>
@@ -608,8 +622,9 @@ public static class RagPipelineReindexExtensions
 
         try
         {
+            // Chunks below 0 are GraphRAG's, which are searched by dense vector only (#1229).
             var items = new List<(EmbeddedChunk Chunk, SparseVector Sparse)>(embedded.Count);
-            foreach (var ec in embedded)
+            foreach (var ec in embedded.Where(e => e.Chunk.ChunkIndex >= 0))
                 items.Add((ec, await sparseGenerator.GenerateAsync(ec.Chunk.Text, ct).ConfigureAwait(false)));
 
             await sparseStore.StoreSparseAsync(items, ct).ConfigureAwait(false);

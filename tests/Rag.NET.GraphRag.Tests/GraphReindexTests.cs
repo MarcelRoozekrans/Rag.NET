@@ -637,6 +637,54 @@ public sealed class GraphReindexTests
         Assert.Equal(reports, (await EmbeddedByBAsync(store, setId)).Count);
     }
 
+    /// <remarks>
+    /// In a shared store the run replaces the graph chunks together with the document's own, so a
+    /// failed write removes neither and the next run has them to read (#1104).
+    /// </remarks>
+    [Fact]
+    public async Task AFailedGraphWriteInASharedStoreThatCanTrim_KeepsTheGraphChunks_AndTheNextRunFinishes()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var inner = new InMemoryVectorStore();
+        var store = new DenseStoreView(inner) { Trims = true };
+        await using var fixture = await IngestAsync(sharedStore: true, chunkStore: store);
+        fixture.Embedder.Model = "b";
+        store.FailGraphWrites = true;
+
+        var first = await fixture.Pipeline.ReindexStaleAsync(fixture.Provider, cancellationToken: ct);
+
+        Assert.Contains(first.Failed, f => string.Equals(f.DocumentId, DocumentId, StringComparison.Ordinal));
+        Assert.Equal(3, (await ReadAsync(store, DocumentId, 3)).Count);
+        store.FailGraphWrites = false;
+
+        var second = await fixture.Pipeline.ReindexStaleAsync(fixture.Provider, cancellationToken: ct);
+
+        Assert.Contains(DocumentId, second.Reindexed, StringComparer.Ordinal);
+        Assert.Equal([-3, -2, -1, 0], (await EmbeddedByBAsync(store, DocumentId)).Order());
+    }
+
+    /// <remarks>Nothing searches graph chunks by sparse vector, and ingestion makes none (#1229).</remarks>
+    [Fact]
+    public async Task InASharedStore_TheReindexMakesNoSparseVectorsForGraphChunks()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var fixture = await IngestAsync(sharedStore: true);
+        fixture.Embedder.Model = "b";
+        var term = new SparseVector { Indices = new[] { 1 }, Values = new[] { 1f } };
+        var sparse = Substitute.For<ISparseEmbeddingGenerator>();
+        sparse.GenerateAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(_ => ValueTask.FromResult(term));
+        var services = fixture.Provider;
+
+        var result = await fixture.Pipeline.ReindexStaleAsync(
+            fixture.Versions, fixture.Embedder, services.GetRequiredService<IVectorStore>(), embeddingPurpose: null,
+            services.GetServices<IReindexParticipant>(), services.GetRequiredService<IRagDataManager>(),
+            options: null, ingestionOptions: null, sparse, logger: null, ct);
+
+        Assert.Contains(DocumentId, result.Reindexed, StringComparer.Ordinal);
+        var hits = await ((ISparseSearchable)fixture.Chunks).SearchSparseAsync(term, new SearchOptions { TopK = 10 }, ct);
+        Assert.Equal(0, Assert.Single(hits).Chunk.ChunkIndex);
+    }
+
     [Fact]
     public async Task GraphChunksLostToAFailedWriteInASharedStore_FailTheDocumentOnTheNextRun()
     {
