@@ -561,14 +561,24 @@ stays in `Unstamped`, also when the run re-embedded the stale leaves beside it.
 
 **When it fails or is cancelled.** Leaves are written in groups of 256, and the next run continues with
 the rest. The tree is written over the old one and never deleted first, so a failed write does not lose
-it. Once that write starts, a cancellation waits for it. When the new sparse vectors cannot be made or
-stored, a warning is logged and the tree still counts as re-embedded. It then keeps its old sparse
-vectors, or has none on a store whose dense write replaces the whole record, such as Qdrant and Pinecone.
+it. Once that write starts, a cancellation waits for it.
+
+**Sparse vectors.** When the sparse model fails or its vectors cannot be stored, a warning is logged and
+the tree still counts as re-embedded. It then keeps its old sparse vectors, or has none on a store whose
+dense write replaces the whole record, such as Qdrant and Pinecone. Two cases stop before the tree is
+written and leave it as it was: a refused call, `CallRefusedException`, lists the tree in `Failed`, and a
+cancellation ends the run. Run the re-index on a host that registers the same `ISparseEmbeddingGenerator`
+as the others. Without one, nothing is logged, and on Qdrant and Pinecone the tree loses its sparse
+vectors. `RebuildAsync` on a host with the generator restores them.
 
 **On several hosts,** a leaf that another host deletes, or replaces with other text, during the run is
 left alone. If another host stores the same text again with another model meanwhile, this run's vector
 and model can replace the newer ones; the next run on the newer model corrects that. The tree is only
 protected within one process, so do not run a rebuild or an ingest on another host at the same time.
+
+**Before you go back to an older release and the old model,** first switch the model back on this release
+and run the re-index again. Older releases do not re-embed the tree or the leaves, so they would keep the
+new model's vectors.
 
 **If you recreate the collection,** the tree goes with it, but the leaves do not: run the re-index, then
 call `RebuildAsync`.
