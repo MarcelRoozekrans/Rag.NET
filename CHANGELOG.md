@@ -1,5 +1,13 @@
 # Changelog
 
+## [3.14.1](https://github.com/MarcelRoozekrans/Rag.NET/compare/v3.14.0...v3.14.1) (2026-12-27)
+
+
+### Bug Fixes
+
+* **deps:** update dependency tokenizers to v1.0.1 ([#1370](https://github.com/MarcelRoozekrans/Rag.NET/issues/1370)) ([433096e](https://github.com/MarcelRoozekrans/Rag.NET/commit/433096e1834df9da55aa3cdd976ec9271a430ffc))
+* keep RAPTOR's per-document summaries in ReindexStaleAsync ([#1366](https://github.com/MarcelRoozekrans/Rag.NET/issues/1366)) ([733d87a](https://github.com/MarcelRoozekrans/Rag.NET/commit/733d87a339a9705a18ac9e1133b516926250af0a)), refs [#1104](https://github.com/MarcelRoozekrans/Rag.NET/issues/1104)
+
 ## [3.14.0](https://github.com/MarcelRoozekrans/Rag.NET/compare/v3.13.2...v3.14.0) (2026-12-26)
 
 
