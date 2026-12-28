@@ -55,8 +55,11 @@ These follow from the four:
    one collection.
 
 10. **A shared store with neither delete** loses the document's graph chunks to decision 2's delete, so
-    there they are written after storage's own chunks and before the document is stamped. The store
-    counts as shared when writes to both reach the same object, through a federation or decorator too.
+    there they are written after storage's own chunks and before the document is stamped. Nothing can
+    tell for certain that two stores are one collection, so on a graph store that can only delete
+    whole documents the router always deletes the old graph chunks first and has the new ones written
+    last. The operator chose this on 2026-12-28 over a setting and over documenting the case. The cost:
+    a failed document write leaves the document without graph chunks until it is ingested again.
 
 The review of the pull request added these:
 
@@ -75,7 +78,16 @@ The review of the pull request added these:
 - Azure AI Search and Pinecone find what to trim with a lookup that lags behind writes, so two ingests
   of one document in quick succession can leave surplus of the first until the next ingest.
 - Graph chunks an old version mixed into the document store sit below 0, so a plain re-ingest leaves
-  them. `Overwrite` and `DeleteAsync` remove them.
+  them. `Overwrite` and `DeleteAsync` remove them. Azure AI Search and Qdrant also remove, on any trim,
+  the document's records under a random key from an earlier version, those graph chunks included.
+- `GraphChunkReembedder` still deletes a document's graph chunks before it writes them on a store
+  without the range delete, because such a store may append instead of replacing by key. It skips the
+  delete on a store it recognises as shared, through a federation or decorator too. A separate client
+  of the same collection is not recognised, and the document's own chunks go. This was so before
+  #1368, and the guide says to pass the same store.
+- On a shared store that can only delete whole documents, decision 11 does not hold: the router's
+  delete of the old graph chunks takes the document's own along when the batch has none to replace
+  them.
 - A custom behaviour that tags a chunk with `graph_type` has to number it below 0, or its surplus is
   not removed from the graph chunk store.
 

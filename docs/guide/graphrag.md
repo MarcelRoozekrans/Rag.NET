@@ -312,7 +312,11 @@ What a document contributed to the graph leaves with it (#1112):
   On a store that reports `SupportsDeleteChunkIndexRange` and holds no sparse vectors or can clear
   them, the new graph chunks, numbered down from -1, are written before the old surplus is
   trimmed. The document's own chunks, numbered from 0, are left alone when both go to one store; a
-  behaviour of your own that tags a chunk with `graph_type` has to number it below 0 too. A failed
+  behaviour of your own that tags a chunk with `graph_type` has to number it below 0 too. On a store
+  that can only delete whole documents, the old graph chunks are deleted first and the new ones are
+  written after the document's own, so a failed ingest leaves the document without graph chunks until
+  it is ingested again. If you share such a store with the documents, a batch your own behaviour
+  leaves without document chunks removes the document's previous ones too. A failed
   write skips the trim, so no graph chunk goes missing; a store that writes in batches or one chunk
   at a time may have replaced some of them already, leaving a mix of old and new. Any other store
   deletes them first. See
@@ -380,8 +384,11 @@ The chunks are read back by key, so the graph chunk store must implement `IChunk
 to read back every chunk it holds: its `SupportsLookupOfEveryChunk` must be true, as it is for every
 bundled vector store. Each write replaces the document's chunks below index 0, or everything under
 the set's id: on a store that can delete a range of chunk indices and holds no sparse vectors or can
-clear them, it writes first and trims the rest; otherwise it deletes first, so a store that does not replace a chunk stored again under its key
-keeps one copy. Either way, a lookup that missed some chunks would let the delete or the trim lose
+clear them, it writes first and trims the rest; otherwise it deletes first, so a store that does not
+replace a chunk stored again under its key keeps one copy. A store without that range delete can only
+delete the whole document, so when it holds your documents too, pass the registered document store
+itself, or a decorator or federation from this library around it: a separate client of the same
+collection is not recognised, and the re-embed then removes the document's own chunks. Either way, a lookup that missed some chunks would let the delete or the trim lose
 them. The exception is `ReembedAllAsync` on a graph
 chunk store shared with the documents, described below. With a store that cannot read back every chunk,
 such as a federation with a member that cannot, each stale document fails and its graph chunks are

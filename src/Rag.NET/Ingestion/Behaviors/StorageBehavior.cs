@@ -58,7 +58,7 @@ public sealed class StorageBehavior : IIngestionBehavior
             RagPipelineLog.DocumentYieldedNoChunks((ILogger?)Logger ?? NullLogger.Instance, ctx.Metadata.DocumentId.Value);
 
         await StoreVectorsAsync(ctx, keepsPrevious, ct).ConfigureAwait(false);
-        if (ctx.Extensions.TryGetValue(DocumentReplacement.AfterVectorsStoredKey, out var after)
+        if (ctx.Extensions.Remove(DocumentReplacement.AfterVectorsStoredKey, out var after)
             && after is Func<CancellationToken, Task> write)
         {
             await write(ct).ConfigureAwait(false);

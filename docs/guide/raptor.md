@@ -506,13 +506,15 @@ ingestion embeds summaries with the pipeline's embedder too.
 
 **A re-ingest replaces the summaries too,** without `IngestionOptions.Overwrite`: the new leaves and
 summaries are written, then everything the new version no longer has is removed. That includes the
-summaries of an unchanged document whose tree is skipped by `OnModelFailure` this time.
+summaries of an unchanged document whose tree is skipped by `OnModelFailure` this time. Every bundled
+store writes first; one of your own may have to delete first, and a new version that yields no chunks
+replaces nothing. [`IngestionOptions`](ingestion.md#ingestionoptions) explains both.
 
 **Before this release** such an ingest left the surplus of the old version searchable: leaves of a
 document that got shorter, and summaries of a tree that came out smaller. The document was stamped as
 current all the same, so `ReindexStaleAsync` skips it until the model changes, and even then keeps an
 old top summary whose children still exist by index (#1368). Ingest the document once more to remove
-them.
+them, or delete it when its source is empty now.
 
 The corpus tree and the leaf store are not covered. After a model switch under `Corpus` scope,
 re-ingest the documents, which replaces their leaves, and then call

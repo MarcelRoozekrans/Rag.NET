@@ -83,20 +83,24 @@ public sealed class GraphSharedStoreIngestTests
 
     /// <remarks>
     /// The document store is often wrapped, by the resilience decorator or a federation, while the
-    /// graph chunk store was given the store itself. Writes to both still reach one store.
+    /// graph chunk store was given the store itself, or a client of its own.
     /// </remarks>
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task AWrappedDocumentStoreOverTheSharedStore_KeepsTheGraphChunks(bool wrapGraphToo)
+    [InlineData("the store itself")]
+    [InlineData("wrapped too")]
+    [InlineData("another client")]
+    public async Task AWrappedDocumentStoreOverTheSharedStore_KeepsTheGraphChunks(string graphStore)
     {
         using var inner = new InMemoryVectorStore();
         using var secondary = new InMemoryVectorStore();
         var store = new DenseStoreView(inner);
         var documents = new FederatedVectorStore([store, secondary], new FederatedStoreOptions());
-        IVectorStore graph = wrapGraphToo
-            ? new FederatedVectorStore([store, secondary], new FederatedStoreOptions())
-            : store;
+        IVectorStore graph = graphStore switch
+        {
+            "wrapped too" => new FederatedVectorStore([store, secondary], new FederatedStoreOptions()),
+            "another client" => new DenseStoreView(inner),
+            _ => store,
+        };
 
         await IngestAsync(documents, graph, "old", 0, 1, -1, -2);
         await IngestAsync(documents, graph, "new", 0, -1);
@@ -124,6 +128,44 @@ public sealed class GraphSharedStoreIngestTests
         await versions.Received(1).SetAsync("doc1", "b", 1, Arg.Any<CancellationToken>());
     }
 
+    /// <remarks>
+    /// A batch without chunks of the document itself: storage deletes nothing then, so the router has
+    /// to have removed the old graph chunks.
+    /// </remarks>
+    [Fact]
+    public async Task OnAStoreThatCanOnlyDeleteADocument_ABatchOfGraphChunksAlone_LeavesNoSurplus()
+    {
+        using var documents = new InMemoryVectorStore();
+        using var inner = new InMemoryVectorStore();
+        await IngestAsync(documents, new DenseStoreView(inner), "old", 0, -1, -2);
+
+        await IngestAsync(documents, new DenseStoreView(inner), "new", -1);
+
+        Assert.Equal(["new -1"], await TextsAsync(inner));
+        Assert.Equal(["old 0"], await TextsAsync(documents));
+    }
+
+    /// <remarks>A pipeline whose own terminal behaviour replaces storage still stores the graph chunks.</remarks>
+    [Fact]
+    public async Task OnAStoreThatCanOnlyDeleteADocument_TheGraphChunksAreWritten_WhenStorageDoesNotRun()
+    {
+        using var inner = new InMemoryVectorStore();
+        var router = new GraphChunkRoutingBehavior(new GraphChunkStore(new DenseStoreView(inner)), Substitute.For<IGraphStore>());
+        var ctx = new IngestionContext
+        {
+            Stream = Stream.Null,
+            Metadata = new DocumentMetadata { DocumentId = new DocumentId("doc1"), FileName = "doc1.txt" },
+        };
+        ctx.EmbeddedChunks.Add(Chunk("new", -1));
+
+        _ = await router.HandleAsync(
+            ctx,
+            TestContext.Current.CancellationToken,
+            (c, _) => ValueTask.FromResult(new IngestionResult { DocumentId = c.Metadata.DocumentId, ChunksStored = 0 }));
+
+        Assert.Equal(["new -1"], await TextsAsync(inner));
+    }
+
     [Fact]
     public async Task OnASharedStoreThatCanOnlyDeleteADocument_AReportSetIsReplacedToo()
     {
@@ -137,7 +179,7 @@ public sealed class GraphSharedStoreIngestTests
     }
 
     [Fact]
-    public async Task ASeparateStoreThatCanOnlyDeleteADocument_IsReplacedBeforeStorage()
+    public async Task ASeparateStoreThatCanOnlyDeleteADocument_IsReplacedToo()
     {
         using var documents = new InMemoryVectorStore();
         using var inner = new InMemoryVectorStore();
@@ -186,7 +228,7 @@ public sealed class GraphSharedStoreIngestTests
             Metadata = new DocumentMetadata { DocumentId = new DocumentId("doc1"), FileName = "doc1.txt" },
         };
         ctx.EmbeddedChunks.AddRange(chunks);
-        var router = new GraphChunkRoutingBehavior(new GraphChunkStore(graph), Substitute.For<IGraphStore>(), documents);
+        var router = new GraphChunkRoutingBehavior(new GraphChunkStore(graph), Substitute.For<IGraphStore>());
         var storage = new StorageBehavior
         {
             VectorStore = documents,

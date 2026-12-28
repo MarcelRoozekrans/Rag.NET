@@ -139,8 +139,10 @@ public sealed partial class GraphChunkReembedder : IReindexParticipant
         var embedded = await EmbedAsync(chunks, embedding, stamp: false, cancellationToken).ConfigureAwait(false);
 
         // The re-index replaced the document in the document store already, so in a shared store there
-        // is nothing left to replace. Otherwise only the chunks below 0 are: two store objects can
-        // reach one collection, and the document's own chunks were just stored there (#1368).
+        // is nothing left to replace. Two store objects can reach one collection without looking
+        // shared, and the document's own chunks were just stored there, so otherwise only the chunks
+        // below 0 are replaced (#1368). A store that cannot delete those alone loses the document's
+        // own chunks in that case; the delete stays, because such a store may not replace by key.
         return new Write(_chunkStore.Store, Shared ? null : ReplacedDocument.GraphChunks(documentId), embedded);
     }
 
