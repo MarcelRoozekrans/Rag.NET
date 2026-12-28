@@ -87,6 +87,57 @@ public partial class ReindexStaleTests
         Assert.Empty(result.Failed);
     }
 
+    /// <remarks>
+    /// The write stamps the chunks the next run looks at, so without another trace that run would
+    /// take the half-finished document for a current one. The trace is the document's own stamp,
+    /// which goes before the first write.
+    /// </remarks>
+    [Fact]
+    public async Task ACurrentDocumentWhoseReindexFailsHalfway_IsRetriedByTheNextRun()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var store = new InMemoryVectorStore();
+        await store.StoreAsync([StoredChunk("doc-1", 0, stamped: false)], ct);
+        var versions = new FakeVersionStore();
+        versions.Rows["doc-1"] = (CurrentModel, 3);
+        var dataManager = MakeDataManager(("doc-1", ["a"]));
+        dataManager.GetDocumentsAsync(Arg.Any<CancellationToken>()).Returns(
+            [new DocumentSummary { DocumentId = new DocumentId("doc-1"), FileName = "doc-1.txt", ChunkCount = 1, IngestedAt = DateTimeOffset.UnixEpoch }]);
+        var participant = new FakeParticipant([]) { FailWrite = new IOException("write failed") };
+
+        var failed = await RunAsync();
+        Assert.Equal("doc-1", Assert.Single(failed.Failed).DocumentId);
+        Assert.Empty(versions.Rows);
+
+        participant.FailWrite = null;
+        var retried = await RunAsync();
+        Assert.Equal(["doc-1"], retried.Reindexed);
+        Assert.Equal((CurrentModel, 3), versions.Rows["doc-1"]);
+
+        Task<ReindexResult> RunAsync() => Pipeline().ReindexStaleAsync(
+            versions, CurrentEmbedder(), store, embeddingPurpose: null, [participant], dataManager,
+            new EmbeddingVersioningOptions { IncludeUnstamped = true }, ingestionOptions: null, sparseGenerator: null, logger: null, ct);
+    }
+
+    /// <remarks>Nothing was written, so the recorded model is still right.</remarks>
+    [Fact]
+    public async Task ACurrentDocumentWhoseReindexFailsBeforeTheWrite_KeepsItsStamp()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var store = new InMemoryVectorStore();
+        await store.StoreAsync([StoredChunk("doc-1", 0, stamped: false)], ct);
+        var versions = new FakeVersionStore();
+        versions.Rows["doc-1"] = (CurrentModel, 3);
+        var participant = new FakeParticipant([]) { FailPrepare = new IOException("read failed") };
+
+        var result = await Pipeline().ReindexStaleAsync(
+            versions, CurrentEmbedder(), store, embeddingPurpose: null, [participant], MakeDataManager(("doc-1", ["a"])),
+            new EmbeddingVersioningOptions { IncludeUnstamped = true }, ingestionOptions: null, sparseGenerator: null, logger: null, ct);
+
+        Assert.Single(result.Failed);
+        Assert.Equal((CurrentModel, 3), versions.Rows["doc-1"]);
+    }
+
     /// <remarks>A re-index cannot tell there, and re-embedding on every run would never end.</remarks>
     [Fact]
     public async Task OnAStoreThatCannotReadChunksBack_ACurrentDocumentIsLeftAlone_WithOneWarning()

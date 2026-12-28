@@ -112,11 +112,10 @@ public class ResilientVectorStore : IVectorStore, IScoreScaleAware, IChunkLookup
     IChunkLookup? IWriteTargetLookup.WriteTargetLookup => IWriteTargetLookup.Of(Inner);
 
     /// <summary>
-    /// This decorator, so the write stays resilient, unless a federation or another decorator below
-    /// it decides where writes go.
+    /// The metadata write of the store the wrapped store's writes reach, through this pipeline.
     /// </summary>
     IChunkMetadataWritable? IWriteTargetLookup.WriteTargetMetadata =>
-        IWriteTargetLookup.MetadataOf(Inner) is { } target ? ReferenceEquals(target, Inner) ? this : target : null;
+        IWriteTargetLookup.MetadataOf(Inner) is { } target ? new WriteTargetWriter(target, Pipeline) : null;
 
     /// <summary>The store writes reach, for telling whether two stores are one; never to call it.</summary>
     IVectorStore IWriteTargetLookup.WriteTarget => IWriteTargetLookup.TargetOf(Inner);
@@ -187,15 +186,27 @@ public class ResilientVectorStore : IVectorStore, IScoreScaleAware, IChunkLookup
         MetadataValue value,
         IDictionary<string, MetadataValue>? filter,
         bool overwrite,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        new WriteTargetWriter(RequireWritable(), Pipeline)
+            .SetChunkMetadataAsync(key, value, filter, overwrite, cancellationToken);
+
+    /// <summary>Runs one store's metadata write through a pipeline; its count is not retried.</summary>
+    private sealed class WriteTargetWriter(IChunkMetadataWritable target, ResiliencePipeline pipeline) : IChunkMetadataWritable
     {
-        var writable = RequireWritable();
-        return Pipeline.ExecuteAsync(
-            static async (state, ct) => await state.writable
-                .SetChunkMetadataAsync(state.key, state.value, state.filter, state.overwrite, ct)
-                .ConfigureAwait(false),
-            (writable, key, value, filter, overwrite),
-            cancellationToken).AsTask();
+        public Task<long> CountChunksToSetAsync(
+            string key, MetadataValue value, IDictionary<string, MetadataValue>? filter, bool overwrite,
+            CancellationToken cancellationToken = default) =>
+            target.CountChunksToSetAsync(key, value, filter, overwrite, cancellationToken);
+
+        public Task<long> SetChunkMetadataAsync(
+            string key, MetadataValue value, IDictionary<string, MetadataValue>? filter, bool overwrite,
+            CancellationToken cancellationToken = default) =>
+            pipeline.ExecuteAsync(
+                static async (state, ct) => await state.target
+                    .SetChunkMetadataAsync(state.key, state.value, state.filter, state.overwrite, ct)
+                    .ConfigureAwait(false),
+                (target, key, value, filter, overwrite),
+                cancellationToken).AsTask();
     }
 
     private IChunkMetadataWritable RequireWritable() =>

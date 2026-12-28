@@ -202,3 +202,5 @@ The amendments below come from step 2, 2026-12-28. The operator chose 7 and 8 fr
    primary only, because the version store records what was written there. `IncludeUnstamped` also
    reads the first graph chunk, index -1, which follows from amendment 7. On a store that cannot read
    every chunk back the run cannot tell, so it logs one warning and leaves current documents alone.
+   A document re-indexed this way has a current stamp already, so the run removes it before the first
+   write. Otherwise a failure halfway would leave a document that looks finished.

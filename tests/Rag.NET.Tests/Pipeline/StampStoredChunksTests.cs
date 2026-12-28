@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 using Polly;
+using Polly.Retry;
 using Rag.NET.Abstractions;
 using Rag.NET.Models;
 using Rag.NET.Models.Options;
@@ -125,6 +126,27 @@ public sealed class StampStoredChunksTests : IDisposable
         var result = await StampAsync(ResilientVectorStore.Create(_store, ResiliencePipeline.Empty));
 
         Assert.Equal(1, result.Stamped);
+    }
+
+    /// <remarks>The write skips the federation, to leave its other members alone, but not the pipeline.</remarks>
+    [Fact]
+    public async Task ADecoratedFederation_RetriesTheWriteToItsPrimary()
+    {
+        Record("doc-a", "model-a");
+        var primary = Substitute.For<IVectorStore, IChunkMetadataWritable>();
+        var writable = (IChunkMetadataWritable)primary;
+        writable.SupportsMetadataWrite.Returns(true);
+        writable.SetChunkMetadataAsync(
+                Key, "model-a", Arg.Any<IDictionary<string, MetadataValue>?>(), false, Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<long>(new IOException("transient")), Task.FromResult(2L));
+        var retry = new ResiliencePipelineBuilder()
+            .AddRetry(new RetryStrategyOptions { MaxRetryAttempts = 1, Delay = TimeSpan.Zero, UseJitter = false })
+            .Build();
+
+        var result = await StampAsync(ResilientVectorStore.Create(
+            new FederatedVectorStore([primary, _secondary], new FederatedStoreOptions()), retry));
+
+        Assert.Equal(2, result.Stamped);
     }
 
     [Fact]
