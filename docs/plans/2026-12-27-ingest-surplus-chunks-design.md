@@ -54,12 +54,13 @@ These follow from the four:
    document's id, which removed the document's own re-indexed chunks when two store objects reached
    one collection.
 
-10. **A shared store with neither delete** loses the document's graph chunks to decision 2's delete, so
-    there they are written after storage's own chunks and before the document is stamped. Nothing can
-    tell for certain that two stores are one collection, so on a graph store that can only delete
-    whole documents the router always deletes the old graph chunks first and has the new ones written
-    last. The operator chose this on 2026-12-28 over a setting and over documenting the case. The cost:
-    a failed document write leaves the document without graph chunks until it is ingested again.
+10. **Storage always runs the graph write, right after its own** and before it stamps the document.
+    Storage may delete the whole document first, by decision 2, and nothing can tell for certain that
+    two stores are one collection, or that two clients of it can delete the same things. The operator
+    chose this on 2026-12-28 over a setting and over documenting the case. A graph store with the range
+    delete keeps the old graph chunks until then, so a failed document write keeps both. On one without
+    it the router deletes the old graph chunks before storage runs, so a failed ingest leaves the
+    document without them until it is ingested again.
 
 The review of the pull request added these:
 
@@ -85,9 +86,9 @@ The review of the pull request added these:
   delete on a store it recognises as shared, through a federation or decorator too. A separate client
   of the same collection is not recognised, and the document's own chunks go. This was so before
   #1368, and the guide says to pass the same store.
-- On a shared store that can only delete whole documents, decision 11 does not hold: the router's
-  delete of the old graph chunks takes the document's own along when the batch has none to replace
-  them.
+- On a shared store without the range delete, one with only the tail delete included, the router can
+  remove the old graph chunks only with the whole document. So a failed ingest loses the previous
+  version there, and decision 11 does not hold: a batch without chunks of its own has none to put back.
 - A custom behaviour that tags a chunk with `graph_type` has to number it below 0, or its surplus is
   not removed from the graph chunk store.
 

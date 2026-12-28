@@ -41,8 +41,8 @@ namespace Rag.NET.GraphRag;
 /// <c>DocumentReplacement.StoreReplacingAsync</c>: on a store that can delete a range of chunk
 /// indices and holds no sparse vectors or can clear them (#1215), the new chunks are written first
 /// and the old surplus trimmed after, so a failed write leaves no graph chunk absent, only some not
-/// yet replaced (#1213). Otherwise the old chunks are deleted before the new ones are written, and
-/// on a store that can only delete whole documents the new ones follow storage's own write.
+/// yet replaced (#1213). Otherwise the old chunks are deleted before the new ones are written. The
+/// new ones always follow storage's own write; see <see cref="StoreDocumentAsync"/>.
 /// </para>
 /// <para>
 /// <b>Of the document's chunks, only those below 0 are replaced (#1368).</b> Extraction numbers
@@ -86,14 +86,6 @@ public sealed class GraphChunkRoutingBehavior : IIngestionBehavior
         this.chunkStore = chunkStore;
         this.graphStore = graphStore;
     }
-
-    /// <summary>
-    /// Whether the graph chunks are written after storage's own. If storage writes to this store too
-    /// and it can only delete whole documents, storage deletes the document's graph chunks. Nothing
-    /// can tell for certain that two stores are one collection, so on such a store they always follow
-    /// (#1368).
-    /// </summary>
-    private bool WritesAfterStorage => !DocumentReplacement.CanSpareChunksBelowZero(chunkStore.Store);
 
     public async ValueTask<IngestionResult> HandleAsync(
         IngestionContext ctx,
@@ -139,69 +131,76 @@ public sealed class GraphChunkRoutingBehavior : IIngestionBehavior
         activity?.SetRagNetTag("ragnet.graphrag.route.graph_chunks", graphChunks.Count);
         activity?.SetRagNetTag("ragnet.graphrag.route.document_chunks", keep.Count);
 
-        var afterStorage = await StoreGraphChunksAsync(documentId, graphChunks, reports, generation, ct).ConfigureAwait(false);
+        if (reports.Count > 0)
+            await StoreReportsAsync(reports, generation, ct).ConfigureAwait(false);
+
+        // After the reports, so a failed publication leaves the document's earlier graph chunks.
+        var write = await PrepareGraphChunksAsync(
+            documentId, graphChunks.FindAll(c => !ReservedDocumentId.IsReserved(c.Chunk.DocumentId.Value)), ct).ConfigureAwait(false);
 
         // Rewritten in place: IngestionContext exposes EmbeddedChunks as a List the pipeline shares,
         // so the downstream StorageBehavior must see the reduced batch rather than a copy of it.
         ctx.EmbeddedChunks.Clear();
         ctx.EmbeddedChunks.AddRange(keep);
 
-        return await StoreDocumentAsync(ctx, afterStorage, next, ct).ConfigureAwait(false);
+        return await StoreDocumentAsync(ctx, write, next, ct).ConfigureAwait(false);
     }
 
-    /// <summary>Runs the rest of the pipeline, with <paramref name="afterStorage"/> written after storage's own chunks.</summary>
-    private async Task<IngestionResult> StoreDocumentAsync(
+    /// <summary>
+    /// Runs the rest of the pipeline, which runs <paramref name="write"/> right after storage has
+    /// written the document's own chunks.
+    /// </summary>
+    /// <remarks>
+    /// Storage may delete the whole document from its store first, and nothing can tell for certain
+    /// that the graph chunk store is another one, so the graph chunks always follow (#1368). They are
+    /// written before storage stamps the document, so a failure does not leave the document looking
+    /// current without them.
+    /// </remarks>
+    private static async Task<IngestionResult> StoreDocumentAsync(
         IngestionContext ctx,
-        List<EmbeddedChunk> afterStorage,
+        Func<CancellationToken, Task>? write,
         Func<IngestionContext, CancellationToken, ValueTask<IngestionResult>> next,
         CancellationToken ct)
     {
-        // Storage runs it before it stamps the document, so a failure does not leave the document
-        // looking current without its graph chunks.
-        if (afterStorage.Count > 0)
-        {
-            Func<CancellationToken, Task> write = token => chunkStore.Store.StoreAsync(afterStorage, token);
-            ctx.Extensions[DocumentReplacement.AfterVectorsStoredKey] = write;
-        }
+        if (write is null)
+            return await next(ctx, ct).ConfigureAwait(false);
 
+        ctx.Extensions[DocumentReplacement.AfterVectorsStoredKey] = write;
         var result = await next(ctx, ct).ConfigureAwait(false);
 
         // Still there when a pipeline without StorageBehavior ran.
         if (ctx.Extensions.Remove(DocumentReplacement.AfterVectorsStoredKey))
-            await chunkStore.Store.StoreAsync(afterStorage, ct).ConfigureAwait(false);
+            await write(ct).ConfigureAwait(false);
 
         return result;
     }
 
     /// <summary>
-    /// Stores the batch's graph chunks, or deletes the old ones and returns the new ones, for storage
-    /// to write after its own.
+    /// The write that replaces the document's graph chunks, or <see langword="null"/> when the batch
+    /// has none and the earlier ones have been deleted.
     /// </summary>
-    private async Task<List<EmbeddedChunk>> StoreGraphChunksAsync(
-        string documentId, List<EmbeddedChunk> graphChunks, List<EmbeddedChunk> reports, long generation, CancellationToken ct)
+    /// <remarks>
+    /// A store without the range delete can remove the earlier ones only with the whole document, so
+    /// there they go now, before storage writes the document's own chunks.
+    /// </remarks>
+    private async Task<Func<CancellationToken, Task>?> PrepareGraphChunksAsync(
+        string documentId, List<EmbeddedChunk> chunks, CancellationToken ct)
     {
-        var afterStorage = WritesAfterStorage
-            ? graphChunks.FindAll(c => !ReservedDocumentId.IsReserved(c.Chunk.DocumentId.Value))
-            : [];
-        if (reports.Count > 0)
+        var store = chunkStore.Store;
+        if (chunks.Count > 0 && store.SupportsDeleteChunkIndexRange)
         {
-            await StoreWithReportsAsync(documentId, afterStorage.Count > 0 ? reports : graphChunks, reports, generation, ct)
-                .ConfigureAwait(false);
-        }
-        else if (afterStorage.Count > 0)
-        {
-            await DeleteGraphChunksAsync(documentId, ct).ConfigureAwait(false);
-        }
-        else
-        {
-            await DocumentReplacement.StoreReplacingAsync(
-                chunkStore.Store, graphChunks, [ReplacedDocument.GraphChunks(documentId)], ct).ConfigureAwait(false);
+            return token => DocumentReplacement.StoreReplacingAsync(
+                store, chunks, [ReplacedDocument.GraphChunks(documentId)], token);
         }
 
-        return afterStorage;
+        await DeleteGraphChunksAsync(documentId, ct).ConfigureAwait(false);
+        return chunks.Count > 0 ? token => store.StoreAsync(chunks, token) : null;
     }
 
-    /// <summary>Removes the document's earlier graph chunks, and not its own chunks in a shared store.</summary>
+    /// <summary>
+    /// Removes the document's earlier graph chunks: those below 0 where the store can delete a range,
+    /// and everything under the id elsewhere.
+    /// </summary>
     private Task DeleteGraphChunksAsync(string documentId, CancellationToken ct) =>
         DocumentReplacement.DeleteAsync(chunkStore.Store, ReplacedDocument.GraphChunks(documentId), ct);
 
@@ -224,37 +223,19 @@ public sealed class GraphChunkRoutingBehavior : IIngestionBehavior
         }
     }
 
-    /// <summary>Stores a batch that holds a detection run's report set.</summary>
+    /// <summary>Stores a detection run's report set.</summary>
     /// <remarks>
     /// A set stamped with a generation is published through the graph store's record when the
     /// router has the store. Otherwise the set replaces the one under the shared id, as before #1129.
     /// </remarks>
-    /// <param name="documentId">The document being ingested, whose previous graph chunks are replaced.</param>
-    /// <param name="graphChunks">Every graph chunk of the batch.</param>
-    /// <param name="reports">The report chunks among them.</param>
+    /// <param name="reports">The report chunks.</param>
     /// <param name="generation">Their generation; 0 for chunks written without one.</param>
     /// <param name="ct">Cancels the writes.</param>
-    private async Task StoreWithReportsAsync(
-        string documentId, List<EmbeddedChunk> graphChunks, List<EmbeddedChunk> reports, long generation, CancellationToken ct)
+    private async Task StoreReportsAsync(List<EmbeddedChunk> reports, long generation, CancellationToken ct)
     {
         if (generation > 0 && graphStore is not null)
         {
-            var others = graphChunks.FindAll(c => !ReservedDocumentId.IsReserved(c.Chunk.DocumentId.Value));
-            if (others.Count > 0)
-            {
-                await DocumentReplacement.StoreReplacingAsync(
-                    chunkStore.Store, others, [ReplacedDocument.GraphChunks(documentId)], ct).ConfigureAwait(false);
-            }
-
             _ = await ReportPublication.PublishAsync(graphStore, chunkStore.Store, generation, reports, ct).ConfigureAwait(false);
-
-            // A batch with reports but no graph chunks of its own document: the earlier ones go
-            // only once the reports are published, so a failed publication leaves them.
-            if (others.Count == 0)
-            {
-                await DeleteGraphChunksAsync(documentId, ct).ConfigureAwait(false);
-            }
-
             return;
         }
 
@@ -263,9 +244,6 @@ public sealed class GraphChunkRoutingBehavior : IIngestionBehavior
         using var held = await DocumentLocks.Shared
             .AcquireAsync(GraphProjectionRebuilder.ReportDocumentId, ct).ConfigureAwait(false);
         await DocumentReplacement.StoreReplacingAsync(
-            chunkStore.Store,
-            graphChunks,
-            [ReplacedDocument.GraphChunks(documentId), ReplacedDocument.Whole(GraphProjectionRebuilder.ReportDocumentId)],
-            ct).ConfigureAwait(false);
+            chunkStore.Store, reports, [GraphProjectionRebuilder.ReportDocumentId], ct).ConfigureAwait(false);
     }
 }

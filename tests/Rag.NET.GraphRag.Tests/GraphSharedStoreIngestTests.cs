@@ -37,6 +37,26 @@ public sealed class GraphSharedStoreIngestTests
         Assert.Equal(["new -1", "new 0", "new 1"], await TextsAsync(inner));
     }
 
+    /// <remarks>
+    /// Two clients of one collection need not have the same capabilities: whichever of them can only
+    /// delete whole documents, both kinds of chunk survive.
+    /// </remarks>
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    public async Task AReingest_ReplacesBothSides_WhateverEachClientCanDelete(bool documentsTrim, bool graphTrims)
+    {
+        using var inner = new InMemoryVectorStore();
+        var documents = new DenseStoreView(inner) { Trims = documentsTrim };
+        var graph = new DenseStoreView(inner) { Trims = graphTrims };
+
+        await IngestAsync(documents, graph, "old", 0, 1, 2, -1, -2, -3);
+        await IngestAsync(documents, graph, "new", 0, 1, -1);
+
+        Assert.Equal(["new -1", "new 0", "new 1"], await TextsAsync(inner));
+    }
+
     [Fact]
     public async Task ADocumentThatNoLongerYieldsGraphChunks_KeepsItsOwnWhenStorageFails()
     {
@@ -52,7 +72,7 @@ public sealed class GraphSharedStoreIngestTests
 
     /// <remarks>The router used to delete the document's own chunks before storage wrote the new ones.</remarks>
     [Fact]
-    public async Task AFailedStorageWrite_KeepsTheDocumentsOwnChunks()
+    public async Task AFailedStorageWrite_KeepsThePreviousVersionOfBothSides()
     {
         using var inner = new InMemoryVectorStore();
         var store = new DenseStoreView(inner) { Trims = true };
@@ -61,7 +81,7 @@ public sealed class GraphSharedStoreIngestTests
         store.FailOwnWrites = true;
         await Assert.ThrowsAsync<IOException>(() => IngestAsync(store, store, "new", 0, -1));
 
-        Assert.Equal(["new -1", "old 0", "old 1"], await TextsAsync(inner));
+        Assert.Equal(["old -1", "old 0", "old 1"], await TextsAsync(inner));
     }
 
     /// <remarks>

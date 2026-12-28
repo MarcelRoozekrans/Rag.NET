@@ -148,13 +148,6 @@ internal static class DocumentReplacement
     }
 
     /// <summary>
-    /// Whether <paramref name="store"/> can delete part of a document, so that replacing the chunks
-    /// from 0 leaves those below 0 in place.
-    /// </summary>
-    internal static bool CanSpareChunksBelowZero(IVectorStore store) =>
-        store.SupportsDeleteChunkIndexRange || store.SupportsDeleteFromChunkIndex;
-
-    /// <summary>
     /// Whether <paramref name="store"/>, or the store its writes reach, can hold sparse vectors.
     /// </summary>
     internal static bool HoldsSparseVectors(IVectorStore store) =>
