@@ -18,7 +18,8 @@ public sealed record RaptorLeaf(string DocumentId, int ChunkIndex, string Text, 
     /// </summary>
     /// <remarks>
     /// <c>ReindexStaleAsync</c> compares it with the active model to find the leaves to re-embed
-    /// (#1104). A property rather than a constructor parameter, so existing callers keep compiling.
+    /// (#1104). Ingestion writes the identity the document is stamped with, also on a vector the chunk
+    /// already had, such as late chunking's. A property rather than a constructor parameter, so existing callers keep compiling.
     /// </remarks>
     public string? EmbeddingModel { get; init; }
 }

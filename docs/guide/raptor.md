@@ -527,6 +527,9 @@ the vector store from their stored text, without an LLM call. The result lists t
 | `raptor://corpus-leaves` | The leaves in the leaf store | A leaf names another model, or its vector has another width |
 | `raptor://corpus-tree` | The summaries in the vector store | A summary names another model, or `raptor_embedding_dimension` differs |
 
+A tree stored before this release has no `raptor_embedding_dimension` and is judged by its model only. If
+you change the width under the same model name, call `RaptorTreeRebuilder.RebuildAsync` for such a tree.
+
 **The tree keeps its shape.** The run embeds the summaries' text again and does not cluster the leaves
 again. Call `RaptorTreeRebuilder.RebuildAsync` after the run if you want a tree clustered on the new
 vectors; that makes the usual LLM calls.
@@ -545,21 +548,22 @@ stays in `Unstamped`, also when the run re-embedded the stale leaves beside it.
 
 **What it needs:**
 
-- The vector store must read back every chunk by key, as every bundled store can. On another store the
-  tree is listed in `Failed` under `Corpus` scope: call `RebuildAsync` instead.
+- The vector store must read back every chunk by key and support `SupportsDeleteChunkIndexRange` or
+  `SupportsDeleteFromChunkIndex`, as every bundled store does. On another store the tree stays as it is and
+  is listed in `Failed`: call `RebuildAsync` instead.
 - A leaf store of your own must implement `IRaptorLeafStore.UpdateEmbeddingsAsync` and keep
   `RaptorLeaf.EmbeddingModel`. Without that the run cannot re-embed its leaves and lists them in
   `Unstamped` or `Failed`.
   `SqliteRaptorLeafStore` does both, and adds the column to an existing file when it opens it.
 
 **When it fails or is cancelled.** Leaves are written in groups of 256, and the next run continues with
-the rest. The tree is written over the old one where the store can remove surplus chunks and clear or
-replace sparse vectors, as every bundled store can; on any other it is deleted first. Once that write starts, a cancellation waits for it. If a
-write fails after a delete, call `RebuildAsync` to build the tree again.
+the rest. The tree is written over the old one and never deleted first, so a failed write does not lose
+it. Once that write starts, a cancellation waits for it.
 
-**On several hosts,** a leaf that another host deletes or replaces during the run is not overwritten.
-The tree is only protected within one process, so do not run a rebuild or an ingest on another host at
-the same time.
+**On several hosts,** a leaf that another host deletes, or replaces with other text, during the run is
+left alone. If another host stores the same text again with another model meanwhile, this run's vector
+and model can replace the newer ones; the next run on the newer model corrects that. The tree is only
+protected within one process, so do not run a rebuild or an ingest on another host at the same time.
 
 **If you recreate the collection,** the tree goes with it, but the leaves do not: run the re-index, then
 call `RebuildAsync`.

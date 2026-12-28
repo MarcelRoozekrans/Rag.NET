@@ -1,4 +1,4 @@
-**Last updated:** 2026-12-28. **Next:** merge step 3 of #1104, `feat/1104-raptor-corpus-reindex`, then step 4. Finished work
+**Last updated:** 2026-12-28. Released: 3.15.0, with step 2. **Next:** merge step 3 of #1104, `feat/1104-raptor-corpus-reindex`, then step 4. Finished work
 is in [STATE-archive.md](STATE-archive.md).
 
 **Step 2 of #1104 merged** as #1375, `c7b3c809`, on 2026-12-28, a `feat`. Every library writer of the vector

@@ -182,15 +182,32 @@ internal sealed partial class RaptorSummaryReembedder
             return ReindexOutcomeKind.ReportedStale;
         }
 
+        // Only a store that can trim a tail promises to replace a chunk stored again under its key.
+        if (!store.SupportsDeleteChunkIndexRange && !store.SupportsDeleteFromChunkIndex)
+        {
+            throw new InvalidOperationException(
+                $"RAPTOR's corpus tree cannot be re-embedded in place: {store.GetType().Name} supports neither delete from a "
+                + "chunk index, so the tree would have to be deleted first, and a failed write would lose it. It is left as "
+                + $"it is. Call {nameof(RaptorTreeRebuilder)}.{nameof(RaptorTreeRebuilder.RebuildAsync)} to build it again.");
+        }
+
         await ReplaceTreeAsync(summaries, embedding, ct).ConfigureAwait(false);
         return ReindexOutcomeKind.Reindexed;
     }
 
     /// <summary>Embeds the summaries' stored text and writes them over the standing tree.</summary>
     /// <remarks>
+    /// <para>
+    /// <b>In place, never deleted first.</b> The summaries exist nowhere else, and the same keys get the
+    /// same text, so the write replaces each summary and nothing has to go before it. The old sparse
+    /// vectors belong to that text too, so they stay until the new ones replace them. The delete after
+    /// removes only what an older tree left above this one.
+    /// </para>
+    /// <para>
     /// Everything that can take long or be refused runs before the first write. The writes then ignore
     /// cancellation: the summaries carry the new model from the first write on, so the next run would
-    /// not come back for the sparse vectors, and on a store that deletes first the tree would be lost.
+    /// not come back for the sparse vectors.
+    /// </para>
     /// </remarks>
     private async Task ReplaceTreeAsync(IReadOnlyList<TextChunk> summaries, ReindexEmbedding embedding, CancellationToken ct)
     {
@@ -210,13 +227,16 @@ internal sealed partial class RaptorSummaryReembedder
             .ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
 
-        await DocumentReplacement
-            .StoreReplacingAsync(store, stamped, [RaptorCorpusDocumentId.Value], CancellationToken.None).ConfigureAwait(false);
+        await store.StoreAsync(stamped, CancellationToken.None).ConfigureAwait(false);
         if (sparseVectors is not null)
         {
             await RaptorTreeSparseVectors.StoreAsync(store, stamped, sparseVectors, _logger, CancellationToken.None)
                 .ConfigureAwait(false);
         }
+
+        await DocumentReplacement
+            .DeleteAsync(store, new ReplacedDocument(RaptorCorpusDocumentId.Value, summaries.Count, int.MaxValue), CancellationToken.None)
+            .ConfigureAwait(false);
     }
 
     /// <summary>Whether the run re-embeds data without a stamp, rather than listing it.</summary>

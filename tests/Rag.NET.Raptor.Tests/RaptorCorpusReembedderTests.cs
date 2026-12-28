@@ -178,18 +178,49 @@ public sealed class RaptorCorpusReembedderTests : IAsyncDisposable
         Assert.Equal((RaptorCorpusDocumentId.Value, ReindexOutcomeKind.Reindexed), Assert.Single(await RunAsync(Write)));
     }
 
+    [Fact]
+    public async Task OnAStoreThatCannotWriteInPlace_TheTreeFails_BeforeAnythingIsEmbeddedOrDeleted()
+    {
+        await SeedTreeAsync(OldModel);
+        _store.CanDeleteRange = false;
+        _store.FailWrites = true;
+
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            Assert.Equal((RaptorCorpusDocumentId.Value, ReindexOutcomeKind.Failed), Assert.Single(await RunAsync(Write)));
+            Assert.Equal(3, (await TreeAsync()).Count);
+        }
+
+        Assert.Empty(_embedder.Calls);
+    }
+
     /// <remarks>
-    /// The first dense write names the new model on the tree, so no later run comes back for what a
-    /// cancellation after it would leave out, and a store that deletes first would lose the tree.
+    /// The text is the same, so the standing sparse vectors stay right. Clearing them first would lose
+    /// them for good when the clear or the new write fails: the tree already names the new model.
     /// </remarks>
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task CancelledDuringTheTreeWrite_TheWholeTreeIsWritten_SparseVectorsIncluded(bool canDeleteRange)
+    [Fact]
+    public async Task TheStandingSparseVectors_StayWhenTheNewOnesCannotBeStored()
     {
         var ct = TestContext.Current.CancellationToken;
         await SeedTreeAsync(OldModel);
-        _store.CanDeleteRange = canDeleteRange;
+        await _store.Inner.StoreSparseAsync(
+            [.. (await TreeAsync()).Select(c => (new EmbeddedChunk { Chunk = c, Embedding = new float[Width] }, SummaryTerm))], ct);
+        _store.SparseWriteTimesOut = true;
+
+        await Participant(sparse: SparseGenerator()).ReindexCorpusAsync(Embedding(), Write, ct);
+
+        Assert.Equal(3, (await _store.Inner.SearchSparseAsync(SummaryTerm, new SearchOptions { TopK = 10 }, ct)).Count);
+    }
+
+    /// <remarks>
+    /// The first dense write names the new model on the tree, so no later run comes back for what a
+    /// cancellation after it would leave out.
+    /// </remarks>
+    [Fact]
+    public async Task CancelledDuringTheTreeWrite_TheWholeTreeIsWritten_SparseVectorsIncluded()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await SeedTreeAsync(OldModel);
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         _store.OnWrite = cts.Cancel;
 
