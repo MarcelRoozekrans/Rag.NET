@@ -1,5 +1,14 @@
-**Last updated:** 2026-12-27. **Next:** merge #1368, `fix/1368-ingest-surplus-chunks`, then step 2 of #1104. Finished work is in
-[STATE-archive.md](STATE-archive.md).
+**Last updated:** 2026-12-28. **Next:** step 2 of #1104, on `feat/1104-embedding-model-stamp`. Finished work
+is in [STATE-archive.md](STATE-archive.md).
+
+**#1368 merged** as #1371, `8ebce46f`, on 2026-12-28, a `fix`, by [its design](../plans/2026-12-27-ingest-surplus-chunks-design.md);
+#1368 is closed. An ingest writes the new version first and trims what it no longer has; a store that
+cannot trim deletes first. Storage replaces indices from 0 up, GraphRAG those below 0: `ReplacedDocument`
+holds the range. Storage always runs the graph write after its own and before the stamp, through
+`DocumentReplacement.AfterVectorsStoredKey` in `IngestionContext.Extensions`. A version without chunks
+keeps the old one and warns; `Overwrite` is unchanged. A partial write to Azure AI Search now fails.
+CodeRabbit took five reviews; most findings were custom stores that can only delete whole documents,
+and guide claims broader than the code.
 
 **#1366 merged**, `733d87a3`, on 2026-12-27, a `fix`: step 1 of #1104, by [the approved design](../plans/2026-12-27-embedding-model-stamp-design.md)
 and its amendments. `ReindexStaleAsync` keeps RAPTOR's per-document summaries, and replaces every
@@ -7,13 +16,6 @@ document in place through `DocumentReplacement`: write first, remove leftovers a
 `IReindexWrite.DocumentChunks`, `ReplacesDocumentsOwnChunks` and `IReindexParticipant.DocumentStore`
 are the seam. `IWriteTargetLookup` reads chunks from the store the write reaches, a federation's
 primary. A copy of the summaries in memory for a retry was tried and dropped: it went stale.
-
-**#1368, in review on `fix/1368-ingest-surplus-chunks`,** a `fix`, by
-[its design](../plans/2026-12-27-ingest-surplus-chunks-design.md), which the operator decided on 2026-12-27.
-An ingest writes the new version first and trims what it no longer has. Storage replaces indices from
-0 up and the graph router those below 0, so a shared store keeps both; `ReplacedDocument` holds that
-range. A store that cannot trim deletes first. A version without chunks keeps the old one and warns,
-and `Overwrite` keeps its meaning. A gap in the indices no longer makes any replacement delete first.
 
 **Steps left in #1104:** 2, the `embedding_model` stamp on every write and `StampStoredChunksAsync`; 3, the
 corpus RAPTOR tree and the leaf store; 4, `SearchActiveModelOnly`, the startup check and progress.
