@@ -1,6 +1,7 @@
 using System.Runtime.ExceptionServices;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Caching.Hybrid;
+using Rag.NET.Abstractions;
 using Rag.NET.Caching;
 using Rag.NET.Logging;
 using Rag.NET.Models;
@@ -21,11 +22,19 @@ public sealed class ResultCacheBehavior : IRetrievalBehavior
     /// <summary>The purpose hook, whose profile is part of the model's identity.</summary>
     [Inject(Required = false)] public EmbeddingPurposeOptions? EmbeddingPurposeOptions { get; set; }
 
+    /// <summary>
+    /// The guards that run inside this cache. What they let through can depend on the caller, which
+    /// no key names, so with any of them registered nothing is cached here.
+    /// </summary>
+    [Inject] public IEnumerable<IRetrievalGuard> Guards { get; set; } = [];
+
     public async ValueTask<IReadOnlyList<SearchResult>> HandleAsync(
         RetrievalContext ctx, CancellationToken ct,
         Func<RetrievalContext, CancellationToken, ValueTask<IReadOnlyList<SearchResult>>> next)
     {
-        if (!ctx.Options.UseCacheResult || Cache is null || CachingOptions is null)
+        // A specification filter is code, which no key can name either.
+        if (!ctx.Options.UseCacheResult || Cache is null || CachingOptions is null
+            || ctx.Options.Filter is not null || Guards.Any())
             return await next(ctx, ct).ConfigureAwait(false);
 
         if (!CacheKeyGenerator.TryAddActiveModel(

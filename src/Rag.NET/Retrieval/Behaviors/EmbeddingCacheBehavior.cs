@@ -26,19 +26,16 @@ public sealed class EmbeddingCacheBehavior : IRetrievalBehavior
         Func<RetrievalContext, CancellationToken, ValueTask<IReadOnlyList<SearchResult>>> next)
     {
         // EmbeddingOverride carries an already-computed vector — there is no text key to
-        // cache under, so the cache is bypassed entirely.
+        // cache under, so the cache is bypassed entirely. A specification filter is code, which no
+        // key can name, and the entry would hold what it let through.
         if (!ctx.Options.UseCacheEmbedding || Cache is null || CachingOptions is null
-            || ctx.Options.EmbeddingOverride is { IsEmpty: false })
+            || ctx.Options.EmbeddingOverride is { IsEmpty: false } || ctx.Options.Filter is not null)
         {
             return await next(ctx, ct).ConfigureAwait(false);
         }
 
-        // The same purposes QueryVectorResolver embeds with: a HyDE override is a document.
-        var (textToEmbed, purpose) = ctx.Options.EmbeddingTextOverride is { } hypothetical
-            ? (hypothetical, EmbeddingPurpose.Document)
-            : (ctx.Query, EmbeddingPurpose.Query);
         if (!CacheKeyGenerator.TryAddActiveModel(
-                CacheKeyGenerator.ForEmbedding(textToEmbed, purpose, EmbeddingPurposeOptions),
+                CacheKeyGenerator.ForEmbedding(ctx.Query, ctx.Options, EmbeddingPurposeOptions),
                 VersioningOptions, Embedder, EmbeddingPurposeOptions, out var cacheKey))
         {
             return await next(ctx, ct).ConfigureAwait(false);

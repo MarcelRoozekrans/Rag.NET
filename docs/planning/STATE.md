@@ -1,4 +1,4 @@
-**Last updated:** 2026-12-29. Released: 3.15.0, with step 2 of #1104. **Next:** merge step 4 of
+**Last updated:** 2026-12-29. Released: 3.16.0, with step 3 of #1104. **Next:** merge step 4 of
 #1104, on `feat/1104-search-active-model`. Finished work is in [STATE-archive.md](STATE-archive.md).
 
 **Step 2 of #1104 merged** as #1375, `c7b3c809`, on 2026-12-28, a `feat`. Every library writer of the vector
@@ -26,6 +26,10 @@ the filter on a property that compares words. 4.0.0 turns the filter on, #1157. 
 decision: a half-written document counts as fresh after a switch back to the old model. Step 2 removes
 the document's stamp before the write for current documents only, which would also solve #1367 for
 stale ones.
+
+**#1381 merged**, `29b24d3d`, on 2026-12-29, a `fix` for both retrieval caches. Each key names every option
+the cached search reads, and a test lists all of `RetrievalOptions`, so a new option has to join a key
+or be exempted. The result cache is off when an `IRetrievalGuard` is registered. It is not in 3.16.0.
 
 **#1368 merged** as #1371, `8ebce46f`, on 2026-12-28, a `fix`, by [its design](../plans/2026-12-27-ingest-surplus-chunks-design.md);
 #1368 is closed. An ingest writes the new version first and trims what it no longer has; a store that

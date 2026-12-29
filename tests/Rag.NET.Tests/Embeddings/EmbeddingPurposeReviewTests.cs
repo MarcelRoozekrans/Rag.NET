@@ -97,16 +97,22 @@ public class EmbeddingPurposeReviewTests
         Assert.Equal(1, await InnerCallsForAQueryAndAnOverrideOfTheSameText(null));
     }
 
-    [Fact]
-    public void CacheKey_WithoutAPurpose_IsUnchanged_AndWithOneDependsOnPurposeAndProfile()
-    {
-        var plain = Rag.NET.Caching.CacheKeyGenerator.ForEmbedding("Paris");
+    private static string EmbeddingKey(string text, EmbeddingPurpose purpose, EmbeddingPurposeOptions? hook) =>
+        Rag.NET.Caching.CacheKeyGenerator.ForEmbedding(
+            purpose == EmbeddingPurpose.Query ? text : "q",
+            new RetrievalOptions { EmbeddingTextOverride = purpose == EmbeddingPurpose.Document ? text : null },
+            hook);
 
-        Assert.Equal(plain, Rag.NET.Caching.CacheKeyGenerator.ForEmbedding("Paris", EmbeddingPurpose.Query, embeddingPurpose: null));
-        var query = Rag.NET.Caching.CacheKeyGenerator.ForEmbedding("Paris", EmbeddingPurpose.Query, PurposeHooks.Options("a"));
+    [Fact]
+    public void CacheKey_WithoutAHook_IgnoresThePurpose_AndWithOneDependsOnPurposeAndProfile()
+    {
+        var plain = EmbeddingKey("Paris", EmbeddingPurpose.Query, hook: null);
+
+        Assert.Equal(plain, EmbeddingKey("Paris", EmbeddingPurpose.Document, hook: null));
+        var query = EmbeddingKey("Paris", EmbeddingPurpose.Query, PurposeHooks.Options("a"));
         Assert.NotEqual(plain, query, StringComparer.Ordinal);
-        Assert.NotEqual(query, Rag.NET.Caching.CacheKeyGenerator.ForEmbedding("Paris", EmbeddingPurpose.Document, PurposeHooks.Options("a")), StringComparer.Ordinal);
-        Assert.NotEqual(query, Rag.NET.Caching.CacheKeyGenerator.ForEmbedding("Paris", EmbeddingPurpose.Query, PurposeHooks.Options("b")), StringComparer.Ordinal);
+        Assert.NotEqual(query, EmbeddingKey("Paris", EmbeddingPurpose.Document, PurposeHooks.Options("a")), StringComparer.Ordinal);
+        Assert.NotEqual(query, EmbeddingKey("Paris", EmbeddingPurpose.Query, PurposeHooks.Options("b")), StringComparer.Ordinal);
     }
 
     // ── Precomputed vectors cannot carry a purpose ───────────────────────────
@@ -159,14 +165,12 @@ public class EmbeddingPurposeReviewTests
     // ── Second review round ──────────────────────────────────────────────────
 
     [Fact]
-    public void CacheKey_APurposedKey_NeverEqualsTheLegacyKeyOfAnyText()
+    public void CacheKey_APurposedKey_HasItsOwnPrefix()
     {
-        // The purposed key hashed "<profile>#<purpose>#<text>"; the legacy key of that very text
-        // was the same hash, so a stale legacy entry could answer a purposed query.
-        var purposed = Rag.NET.Caching.CacheKeyGenerator.ForEmbedding("Paris", EmbeddingPurpose.Query, PurposeHooks.Options("e5"));
-
-        Assert.NotEqual(Rag.NET.Caching.CacheKeyGenerator.ForEmbedding("e5#Query#Paris"), purposed, StringComparer.Ordinal);
-        Assert.StartsWith("rag:embed:purpose:", purposed, StringComparison.Ordinal);
+        // Without it, a text that spells out the profile and the purpose could share a key with a
+        // purposed one, and an entry without a purpose could answer a purposed query.
+        Assert.StartsWith(
+            "rag:embed:purpose:", EmbeddingKey("Paris", EmbeddingPurpose.Query, PurposeHooks.Options("e5")), StringComparison.Ordinal);
     }
 
     [Fact]

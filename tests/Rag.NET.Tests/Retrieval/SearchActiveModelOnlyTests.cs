@@ -172,6 +172,17 @@ public sealed class SearchActiveModelOnlyTests : IDisposable
         Assert.Empty(await SearchAsync(sp, options));
     }
 
+    [Fact]
+    public async Task ACachedHybridAnswer_IsNotReturnedToADenseSearch()
+    {
+        await using var sp = Build(cached: true);
+        await IngestAsync(sp, "old");
+        _embedder.ModelId = NewModel;
+
+        Assert.Equal(["old"], await SearchAsync(sp, new RetrievalOptions { UseHybridSearch = true }));
+        Assert.Empty(await SearchAsync(sp, new RetrievalOptions()));
+    }
+
     [Theory]
     [InlineData(NewModel, "new")]
     [InlineData(OldModel, null)]

@@ -393,10 +393,15 @@ services.AddRagNet(b => b
 
 | Level | Behavior | What it caches | Default TTL |
 |-------|----------|---------------|-------------|
-| Embedding | `EmbeddingCacheBehavior` | Retrieval results keyed by embedding text | 30 minutes |
+| Embedding | `EmbeddingCacheBehavior` | Search results, keyed by the embedded text and the options the search reads, such as `TopK` and `MetadataFilter` | 30 minutes |
 | Result | `ResultCacheBehavior` | Complete post-processed result list | 5 minutes |
 
 The embedding cache sits just above `VectorStoreBehavior` — on cache hit, it skips embedding generation and vector store search. The result cache wraps the entire chain — on cache hit, it skips everything (reranking, redundancy filter, reordering included).
+
+Some requests are not cached:
+
+- With any `IRetrievalGuard` registered, by `UseRbac`, `UseTrustLevelGuard` or yourself, the result cache is not used. It wraps the guards, and what a guard lets through can depend on the caller. In the default chain the embedding cache sits inside the guards, so it still works and every request passes them. If you change the chain, keep it there: a cache outside `RetrievalGuardBehavior` hands one caller's results to another.
+- A request with `RetrievalOptions.Filter` uses neither cache, because a specification is code and cannot be part of a key.
 
 ### Disabling per call
 
