@@ -10,23 +10,23 @@ public class CacheKeyGeneratorTests
     [Fact]
     public void ForEmbedding_SameText_ReturnsSameKey()
     {
-        var key1 = CacheKeyGenerator.ForEmbedding("hello world");
-        var key2 = CacheKeyGenerator.ForEmbedding("hello world");
+        var key1 = CacheKeyGenerator.ForEmbedding("hello world", new RetrievalOptions(), embeddingPurpose: null);
+        var key2 = CacheKeyGenerator.ForEmbedding("hello world", new RetrievalOptions(), embeddingPurpose: null);
         Assert.Equal(key1, key2);
     }
 
     [Fact]
     public void ForEmbedding_DifferentText_ReturnsDifferentKey()
     {
-        var key1 = CacheKeyGenerator.ForEmbedding("hello");
-        var key2 = CacheKeyGenerator.ForEmbedding("world");
+        var key1 = CacheKeyGenerator.ForEmbedding("hello", new RetrievalOptions(), embeddingPurpose: null);
+        var key2 = CacheKeyGenerator.ForEmbedding("world", new RetrievalOptions(), embeddingPurpose: null);
         Assert.NotEqual(key1, key2, StringComparer.Ordinal);
     }
 
     [Fact]
     public void ForEmbedding_HasPrefix()
     {
-        var key = CacheKeyGenerator.ForEmbedding("test");
+        var key = CacheKeyGenerator.ForEmbedding("test", new RetrievalOptions(), embeddingPurpose: null);
         Assert.StartsWith("rag:embed:", key, StringComparison.Ordinal);
     }
 

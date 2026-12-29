@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using Rag.NET.Models;
@@ -5,63 +6,102 @@ using Rag.NET.Models.Options;
 
 namespace Rag.NET.Caching;
 
+/// <summary>
+/// Builds the keys of the two retrieval caches. Both hold search results, so a key names every
+/// option that changes them. <see cref="RetrievalOptions.Filter"/> is code and has no key: a
+/// request with one must skip both caches.
+/// </summary>
 internal static class CacheKeyGenerator
 {
-    internal static string ForEmbedding(string textToEmbed)
-    {
-        return "rag:embed:" + Hash(textToEmbed);
-    }
-
     /// <summary>
-    /// The embedding-cache key for <paramref name="textToEmbed"/> embedded for
-    /// <paramref name="purpose"/>. Without a hook it is the key <see cref="ForEmbedding(string)"/>
-    /// gives, so existing entries stay valid. With one, the purpose and the profile join the key:
-    /// the same text yields different vectors per purpose, and per profile (#888). Its own prefix
-    /// keeps it apart from every legacy key, whatever the text.
+    /// The embedding cache's key: the embedded text, and the options the search below that cache
+    /// reads. A hybrid search also matches the query's own words, so there the query joins it. With
+    /// a purpose hook the purpose and its profile join too, because the same text then yields
+    /// another vector per purpose and profile (#888).
     /// </summary>
-    internal static string ForEmbedding(
-        string textToEmbed, EmbeddingPurpose purpose, EmbeddingPurposeOptions? embeddingPurpose)
+    internal static string ForEmbedding(string query, RetrievalOptions options, EmbeddingPurposeOptions? embeddingPurpose)
     {
-        if (embeddingPurpose is null)
-            return ForEmbedding(textToEmbed);
+        // The same purposes QueryVectorResolver embeds with: a HyDE override is a document.
+        var (textToEmbed, purpose) = options.EmbeddingTextOverride is { } hypothetical
+            ? (hypothetical, EmbeddingPurpose.Document)
+            : (query, EmbeddingPurpose.Query);
 
-        return "rag:embed:purpose:" + Hash(embeddingPurpose.Profile + "#" + purpose + "#" + textToEmbed);
+        var sb = new StringBuilder();
+        AppendText(sb, textToEmbed);
+        AppendText(sb, options.UseHybridSearch ? query : null);
+        AppendSearchOptions(sb, options);
+        if (embeddingPurpose is null)
+            return "rag:embed:" + Hash(sb);
+
+        AppendText(sb, embeddingPurpose.Profile);
+        Append(sb, purpose);
+        return "rag:embed:purpose:" + Hash(sb);
     }
 
+    /// <summary>The result cache's key: the query and every option the pipeline inside that cache reads.</summary>
     internal static string ForResult(string query, RetrievalOptions options)
     {
         var sb = new StringBuilder();
-        sb.Append(query);
-        sb.Append('|').Append(options.TopK);
-        sb.Append('|').Append(options.MinScore);
-        sb.Append('|').Append(options.UseHybridSearch);
-        sb.Append('|').Append(options.UseRedundancyFilter);
-        sb.Append('|').Append(options.RedundancyThreshold);
-        sb.Append('|').Append(options.UseMultiQuery);
-        sb.Append('|').Append(options.UseReranking);
-        sb.Append('|').Append(options.CandidateCount);
-        sb.Append('|').Append(options.UseHyde);
-        sb.Append('|').Append(options.UseLostInTheMiddleReordering);
-        sb.Append('|').Append(options.UseParentDocument);
-
-        if (options.MetadataFilter is { Count: > 0 })
-        {
-            var sortedKeys = options.MetadataFilter.Keys.OrderBy(k => k, StringComparer.Ordinal).ToArray();
-            foreach (var key in sortedKeys)
-            {
-                // Kind is part of the key: a Number 3 and a String "3" filter must not share
-                // a cache entry — they match different chunks.
-                var value = options.MetadataFilter[key];
-                sb.Append('|').Append(key).Append('=').Append((int)value.Kind).Append(':').Append(value.ToString());
-            }
-        }
-
-        return "rag:result:" + Hash(sb.ToString());
+        AppendText(sb, query);
+        AppendText(sb, options.EmbeddingTextOverride); // self-query rewrites the query outside this cache
+        AppendSearchOptions(sb, options);
+        Append(sb, options.UseLostInTheMiddleReordering);
+        Append(sb, options.UseRedundancyFilter);
+        Append(sb, options.RedundancyThreshold);
+        Append(sb, options.MaxContextTokens);
+        Append(sb, options.UseMmr);
+        Append(sb, options.MmrLambda);
+        Append(sb, options.MmrCandidateCount);
+        Append(sb, options.UseMultiQuery);
+        Append(sb, options.UseReranking);
+        Append(sb, options.CandidateCount);
+        Append(sb, options.UseHyde);
+        Append(sb, options.UseAdaptiveRetrieval);
+        Append(sb, options.UseCrag);
+        Append(sb, options.CragScoreThreshold);
+        Append(sb, options.CragFallbackMode);
+        Append(sb, options.UseParentDocument);
+        Append(sb, options.MaxLlmCalls);
+        Append(sb, options.MaxLlmTokens);
+        return "rag:result:" + Hash(sb);
     }
 
-    private static string Hash(string input)
+    private static void AppendSearchOptions(StringBuilder sb, RetrievalOptions options)
     {
-        var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(input));
+        Append(sb, options.TopK);
+        Append(sb, options.MinScore);
+        Append(sb, options.UseHybridSearch);
+        Append(sb, options.UseSparseSearch);
+        Append(sb, options.EnsembleOptions?.DenseWeight);
+        Append(sb, options.EnsembleOptions?.Bm25Weight);
+        Append(sb, options.EnsembleOptions?.SparseWeight);
+        Append(sb, options.EnsembleOptions?.K);
+
+        // An empty filter filters nothing, like none.
+        Append(sb, options.MetadataFilter?.Count ?? 0);
+        if (options.MetadataFilter is not { Count: > 0 } filter)
+            return;
+
+        foreach (var (key, value) in filter.OrderBy(pair => pair.Key, StringComparer.Ordinal))
+        {
+            // Kind is part of the key: a Number 3 and a String "3" filter must not share
+            // a cache entry — they match different chunks.
+            AppendText(sb, key);
+            Append(sb, value.Kind);
+            AppendText(sb, value.ToString());
+        }
+    }
+
+    private static void Append<T>(StringBuilder sb, T value) =>
+        sb.Append(CultureInfo.InvariantCulture, $"|{value}");
+
+    /// <summary>Appends free text with its length, so no text can pass for the parts after it.</summary>
+    private static void AppendText(StringBuilder sb, string? text) =>
+        sb.Append(CultureInfo.InvariantCulture, $"|{text?.Length ?? -1}:{text}");
+
+    private static string Hash(StringBuilder input)
+    {
+        var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(input.ToString()));
         return Convert.ToHexStringLower(bytes);
     }
 }

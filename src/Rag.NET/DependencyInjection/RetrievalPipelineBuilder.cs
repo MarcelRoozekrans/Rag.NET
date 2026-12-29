@@ -102,6 +102,10 @@ public sealed class RetrievalPipelineBuilder
     /// <see cref="Add{T}"/> would. When the anchor is missing, a behaviour already in the chain
     /// stays where it is and one that is not is placed innermost; either way a warning is logged on
     /// the next build, and from 4.0 it throws.
+    /// <para>
+    /// Keep <see cref="EmbeddingCacheBehavior"/> inside <see cref="RetrievalGuardBehavior"/>. Nothing
+    /// checks this, and a cache outside the guards hands one caller's results to another.
+    /// </para>
     /// </remarks>
     public RetrievalPipelineBuilder Move<T>(Type? after = null, Type? before = null)
         where T : IRetrievalBehavior
