@@ -167,6 +167,187 @@ public class RetrievalBehaviorTests
         Assert.Same(results, output);
     }
 
+    /// <summary>
+    /// Parent-document retrieval runs outside reranking, so the order it receives is the
+    /// reranker's. Sorting by <c>Score</c>, the store's number, undid it (#1105).
+    /// </summary>
+    [Fact]
+    public async Task ParentDocument_AfterAReranker_KeepsTheRerankersOrder()
+    {
+        var store = new InMemoryParentChunkStore();
+        store.Add("a", 0, "parent a");
+        store.Add("b", 0, "parent b");
+        var children = new List<SearchResult>
+        {
+            WithParent(MakeResult("a", 0, 0.9), 0),
+            WithParent(MakeResult("b", 0, 0.8), 0),
+            MakeResult("c", 0, 0.7),
+        };
+
+        var output = await RetrieveParentsAsync(store, children, topK: 3, ReversingReranker());
+
+        Assert.Equal("c-0, parent b, parent a", string.Join(", ", output.Select(r => r.Chunk.Text)));
+        Assert.Equal([0.7, 0.8, 0.9], output.Select(r => r.Score));
+    }
+
+    /// <summary>The first child of a parent is its best one, and the parent carries that child's score.</summary>
+    [Fact]
+    public async Task ParentDocument_AfterAReranker_TakesTheRerankersBestChildPerParent()
+    {
+        var store = new InMemoryParentChunkStore();
+        store.Add("a", 0, "parent a");
+        var children = new List<SearchResult>
+        {
+            WithParent(MakeResult("a", 0, 0.9), 0),
+            MakeResult("b", 0, 0.8),
+            WithParent(MakeResult("a", 1, 0.7), 0),
+        };
+
+        var output = await RetrieveParentsAsync(store, children, topK: 3, ReversingReranker());
+
+        Assert.Equal("parent a, b-0", string.Join(", ", output.Select(r => r.Chunk.Text)));
+        Assert.Equal(1, output[0].Chunk.ChunkIndex);
+        Assert.Equal(0.7, output[0].Score);
+    }
+
+    /// <summary>Without a reranker the store's order, best first, is the order of the parents.</summary>
+    [Fact]
+    public async Task ParentDocument_WithoutAReranker_ReturnsTheBestTopKByStoreScore()
+    {
+        var store = new InMemoryParentChunkStore();
+        store.Add("a", 0, "parent a");
+        store.Add("c", 0, "parent c");
+        var children = new List<SearchResult>
+        {
+            WithParent(MakeResult("a", 0, 0.9), 0),
+            MakeResult("b", 0, 0.8),
+            WithParent(MakeResult("a", 1, 0.7), 0),
+            WithParent(MakeResult("c", 0, 0.6), 0),
+            MakeResult("d", 0, 0.5),
+        };
+
+        var output = await RetrieveParentsAsync(store, children, topK: 3, reranker: null);
+
+        Assert.Equal("parent a, b-0, parent c", string.Join(", ", output.Select(r => r.Chunk.Text)));
+        Assert.Equal([0.9, 0.8, 0.6], output.Select(r => r.Score));
+    }
+
+    /// <summary>A document id may hold colons, as every URL does; the chunk index follows the last one.</summary>
+    [Fact]
+    public async Task ParentDocument_WhenTheDocumentIdHasColons_StillFindsTheParent()
+    {
+        var store = new InMemoryParentChunkStore();
+        store.Add("https://example.com/a", 2, "parent a");
+
+        var output = await RetrieveParentsAsync(
+            store, [WithParent(MakeResult("https://example.com/a", 0, 0.9), 2)], topK: 3, reranker: null);
+
+        Assert.Equal("parent a", Assert.Single(output).Chunk.Text);
+    }
+
+    /// <summary>A child whose parent cannot be found keeps its place and its own text.</summary>
+    [Theory]
+    [InlineData("a:7")]
+    [InlineData("no-index")]
+    [InlineData("a:not-a-number")]
+    public async Task ParentDocument_WhenTheParentIsUnknown_KeepsTheChild(string parentKey)
+    {
+        var store = new InMemoryParentChunkStore();
+        store.Add("a", 0, "parent a");
+        var child = MakeResult("a", 0, 0.9);
+        child.Chunk.Metadata[ReservedMetadataKeys.ParentKey] = parentKey;
+
+        var output = await RetrieveParentsAsync(store, [child], topK: 3, reranker: null);
+
+        Assert.Same(child, Assert.Single(output));
+    }
+
+    /// <summary>A failed lookup over no more than TopK children returns them all.</summary>
+    [Fact]
+    public async Task ParentDocument_WhenTheStoreThrowsOverFewChildren_ReturnsThemAll()
+    {
+        var store = Substitute.For<IParentChunkStore>();
+        store.TryGet(Arg.Any<string>(), Arg.Any<int>(), out Arg.Any<string?>())
+            .Returns(_ => throw new InvalidOperationException("store down"));
+        List<SearchResult> children = [WithParent(MakeResult("a", 0, 0.9), 0)];
+
+        var output = await RetrieveParentsAsync(store, children, topK: 3, reranker: null);
+
+        Assert.Same(children, output);
+    }
+
+    /// <summary>A failed lookup degrades to the caller's TopK, not to the over-fetched children.</summary>
+    [Fact]
+    public async Task ParentDocument_WhenTheStoreThrows_ReturnsAtMostTopKChildren()
+    {
+        var store = Substitute.For<IParentChunkStore>();
+        store.TryGet(Arg.Any<string>(), Arg.Any<int>(), out Arg.Any<string?>())
+            .Returns(_ => throw new InvalidOperationException("store down"));
+        var children = Enumerable.Range(0, 6)
+            .Select(i => WithParent(MakeResult($"doc-{i}", 0, 0.9 - (i * 0.1)), 0))
+            .ToList();
+
+        var output = await RetrieveParentsAsync(store, children, topK: 2, reranker: null);
+
+        Assert.Equal("doc-0-0, doc-1-0", string.Join(", ", output.Select(r => r.Chunk.Text)));
+    }
+
+    /// <summary>
+    /// CRAG returns its web results in their ranked place, so parent-document retrieval, which keeps the
+    /// first TopK, does not always cut them (#1105).
+    /// </summary>
+    [Fact]
+    public async Task ParentDocument_WhenCragAppendsWebResults_TheyCanStillWinAPlace()
+    {
+        var webSearch = Substitute.For<IWebSearch>();
+        webSearch.SearchAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<IReadOnlyList<SearchResult>>([MakeResult("web", 0, 0.95)]));
+        var crag = new CorrectiveRagBehavior { WebSearch = webSearch };
+        var parents = new ParentDocumentRetrievalBehavior { ParentStore = new InMemoryParentChunkStore() };
+        var local = Enumerable.Range(0, 6).Select(i => MakeResult($"doc-{i}", 0, 0.3 - (i * 0.01))).ToList();
+
+        var output = await parents.HandleAsync(
+            MakeCtx(new RetrievalOptions { TopK = 2, UseCrag = true, CragFallbackMode = CragFallbackMode.Append }),
+            TestContext.Current.CancellationToken,
+            (ctx, ct) => crag.HandleAsync(ctx, ct, NextReturning(local)));
+
+        Assert.Equal("web-0, doc-0-0", string.Join(", ", output.Select(r => r.Chunk.Text)));
+    }
+
+    /// <summary>Runs the parent step around the reranking step, as the default chain does.</summary>
+    private static async Task<IReadOnlyList<SearchResult>> RetrieveParentsAsync(
+        IParentChunkStore store, IReadOnlyList<SearchResult> children, int topK, IReranker? reranker)
+    {
+        var parents = new ParentDocumentRetrievalBehavior { ParentStore = store };
+        var reranking = new RerankingBehavior { Reranker = reranker };
+        return await parents.HandleAsync(
+            MakeCtx(new RetrievalOptions { TopK = topK }),
+            TestContext.Current.CancellationToken,
+            (ctx, ct) => reranking.HandleAsync(ctx, ct, NextReturning(children)));
+    }
+
+    private static IReranker ReversingReranker()
+    {
+        var reranker = Substitute.For<IReranker>();
+        reranker.RerankAsync(Arg.Any<string>(), Arg.Any<IReadOnlyList<SearchResult>>(), Arg.Any<CancellationToken>())
+            .Returns(call => Task.FromResult<IReadOnlyList<RerankResult>>(
+                [.. call.ArgAt<IReadOnlyList<SearchResult>>(1)
+                    .Select((r, i) => new RerankResult { SearchResult = r, RelevanceScore = i })]));
+        return reranker;
+    }
+
+    private static SearchResult WithParent(SearchResult child, int parentIndex) =>
+        child with
+        {
+            Chunk = child.Chunk with
+            {
+                Metadata = new Dictionary<string, MetadataValue>(StringComparer.Ordinal)
+                {
+                    [ReservedMetadataKeys.ParentKey] = $"{child.Chunk.DocumentId.Value}:{parentIndex}",
+                },
+            },
+        };
+
     // ── ResultCacheBehavior ───────────────────────────────────────────────────
 
     [Fact]

@@ -37,7 +37,7 @@ services.AddRagNet(rag => rag.UseRaptor(leafStorePath: "raptor-leaves.db"));
 ```
 
 `RaptorIngestionBehavior` lands directly after `EmbeddingBehavior` (it needs the embeddings) and
-`RaptorRetrievalBehavior` directly before `RerankingBehavior` (score adjustments settle before
+`RaptorRetrievalBehavior` directly inside `RerankingBehavior` (score adjustments settle before
 reranking sees them). To choose other positions, name them yourself — `Add` is idempotent and the
 pipeline delegates run first, so your placement wins and each behavior appears exactly once:
 
@@ -52,7 +52,7 @@ services.AddRagNet(
     ingestion: pipeline => pipeline
         .Add<RaptorIngestionBehavior>(after: typeof(EmbeddingBehavior)),
     retrieval: pipeline => pipeline
-        .Add<RaptorRetrievalBehavior>(before: typeof(RerankingBehavior)));
+        .Add<RaptorRetrievalBehavior>(after: typeof(RerankingBehavior)));
 ```
 
 Prefer isolated per-document trees instead — no cross-document summaries, no leaf store required:

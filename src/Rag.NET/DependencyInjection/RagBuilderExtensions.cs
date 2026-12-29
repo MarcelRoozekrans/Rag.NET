@@ -106,8 +106,8 @@ public static class RagBuilderExtensions
     /// Requires <c>UseContextualCompression</c> (from <c>Rag.NET.QueryTechniques</c>) to have been called first.
     /// </summary>
     /// <remarks>
-    /// Inserted before <see cref="RetrievalGuardBehavior"/> so compression sees post-reranking results
-    /// but before any guard filtering. Use <c>AddRagNet</c> first so the retrieval pipeline builder
+    /// Inserted directly outside <see cref="RetrievalGuardBehavior"/>, so it runs after the guards and before
+    /// reranking: it compresses every candidate the reranker gets. Use <c>AddRagNet</c> first so the retrieval pipeline builder
     /// is available in DI.
     /// </remarks>
     /// <param name="builder">The RAG builder.</param>

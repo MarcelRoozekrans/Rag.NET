@@ -9,6 +9,8 @@ public enum CragFallbackMode
     /// <summary>Discard vector results and return only web results.</summary>
     Replace,
 
-    /// <summary>Append web results after the surviving vector results.</summary>
+    /// <summary>
+    /// Add the web results to the vector results, ordered by <see cref="SearchResult.Score"/>, best first.
+    /// </summary>
     Append
 }

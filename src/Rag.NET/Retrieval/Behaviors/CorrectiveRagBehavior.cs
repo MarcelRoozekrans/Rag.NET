@@ -35,7 +35,9 @@ public sealed class CorrectiveRagBehavior : IRetrievalBehavior
         {
             var webResults = await WebSearch.SearchAsync(ctx.Query, ctx.Options.TopK, ct).ConfigureAwait(false);
             return ctx.Options.CragFallbackMode == CragFallbackMode.Append
-                ? [.. results, .. webResults]
+                // Best first, as every later step expects: a step that cuts to TopK would otherwise
+                // always drop the web results. The sort is stable, so a local result wins a tie.
+                ? [.. results.Concat(webResults).OrderByDescending(r => r.Score)]
                 : webResults;
         }
         catch (OperationCanceledException) { throw; }

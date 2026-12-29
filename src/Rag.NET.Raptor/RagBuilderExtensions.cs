@@ -19,8 +19,8 @@ public static class RagBuilderExtensions
     /// Enables RAPTOR — recursive abstractive tree-organized retrieval. Registers
     /// <see cref="RaptorIngestionBehavior"/> and <see cref="RaptorRetrievalBehavior"/> and places
     /// both in the pipeline: ingestion directly after <c>EmbeddingBehavior</c> (it needs the
-    /// embeddings) and retrieval directly before <c>RerankingBehavior</c> (its score adjustments
-    /// have to settle before reranking sees them).
+    /// embeddings) and retrieval directly inside <c>RerankingBehavior</c> (its score adjustments
+    /// have to settle before reranking sees the candidates; outside it they would undo its order).
     /// </summary>
     /// <remarks>
     /// <para>
@@ -101,7 +101,7 @@ public static class RagBuilderExtensions
         builder.Services.RagIngestionPipeline(nameof(UseRaptor))
             .Add<RaptorIngestionBehavior>(after: typeof(EmbeddingBehavior));
         builder.Services.RagRetrievalPipeline(nameof(UseRaptor))
-            .Add<RaptorRetrievalBehavior>(before: typeof(RerankingBehavior));
+            .Add<RaptorRetrievalBehavior>(after: typeof(RerankingBehavior));
 
         return builder;
     }

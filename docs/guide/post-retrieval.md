@@ -6,7 +6,7 @@ sidebar_position: 5
 
 # Post-Retrieval
 
-After the vector store returns a ranked list of chunks, three optional post-processors can improve the quality of what the LLM receives. All are controlled per-call via flags on `RetrievalOptions`. They run in a fixed order: redundancy filtering first, then cross-encoder reranking, then Lost-in-the-Middle reordering.
+After the vector store returns a ranked list of chunks, optional post-processors can improve the quality of what the LLM receives. Each has a per-call setting on `RetrievalOptions`. In the default chain they run in this order: cross-encoder reranking, parent documents, the redundancy filter, MMR, the context budget and Lost-in-the-Middle reordering. See [Execution order](#execution-order).
 
 ## Lost-in-the-Middle reordering
 
@@ -77,7 +77,7 @@ Redundant retrieved chunks waste context window space. When multiple chunks cont
 
 ```mermaid
 flowchart TD
-    A["TopK chunks (score-sorted)"] --> B["Re-embed all chunks<br>(single batch call)"]
+    A["Ranked chunks"] --> B["Re-embed all chunks<br>(single batch call)"]
     B --> C["Iterate chunks in relevance order"]
     C --> D{Cosine similarity to any<br>accepted chunk >= threshold?}
     D -- yes --> E["Drop chunk"]
@@ -88,11 +88,11 @@ flowchart TD
     G -- no --> H["Return accepted list<br>(order preserved)"]
 ```
 
-1. All `TopK` retrieved chunk texts are re-embedded in a single batch call to `IEmbeddingGenerator`.
-2. The filter iterates through the chunks in order (by relevance score, descending). Each chunk is accepted if its cosine similarity to every previously accepted chunk is below `RedundancyThreshold`.
+1. The texts of all chunks the filter receives are re-embedded in a single batch call to `IEmbeddingGenerator`.
+2. The filter iterates through the chunks in the order it receives them, best first. Each chunk is accepted if its cosine similarity to every previously accepted chunk is below `RedundancyThreshold`.
 3. The accepted list is returned. Order is preserved.
 
-This is a greedy maximal independent set algorithm: earlier (higher-scoring) chunks take priority. A chunk is dropped only if it is similar to an already-accepted chunk, not if it is similar to another dropped chunk.
+This is a greedy maximal independent set algorithm: earlier (higher-ranked) chunks take priority. A chunk is dropped only if it is similar to an already-accepted chunk, not if it is similar to another dropped chunk.
 
 ### Usage
 
@@ -184,7 +184,9 @@ flowchart TD
     style MMR fill:#e8f4fd,stroke:#4a90d9
 ```
 
-If embedding fails, the pipeline logs a warning and returns candidates in their original score order.
+If embedding fails, the pipeline logs a warning and returns the first `TopK` candidates in the order it received them.
+
+MMR selects by embedding similarity alone, not by the order of the candidates. With a reranker registered, the reranker decides which candidates MMR sees, and MMR decides the order of the results.
 
 ### Usage
 
@@ -219,7 +221,7 @@ var results = await pipeline.RetrieveAsync("query", new RetrievalOptions
 | **Query-aware** | No | Yes — relevance to query is part of the score |
 | **Cost** | One batch embed | Two embed calls (query + chunks) |
 
-They can be used together. The redundancy filter runs before MMR in the decorator chain — MMR then selects the diverse subset from the already-deduplicated candidates.
+They can be used together. The redundancy filter runs before MMR in the behavior chain — MMR then selects the diverse subset from the already-deduplicated candidates.
 
 ### Disabling per call
 
@@ -240,32 +242,42 @@ public static class MmrSelector
 }
 ```
 
-`SelectAsync` is called internally by `MmrRetriever`. You can call it directly if you are composing your own retrieval pipeline outside of `IRagPipeline`.
+`SelectAsync` is what `MmrBehavior` runs. You can call it directly if you are composing your own retrieval pipeline outside of `IRagPipeline`.
 
 ## Execution order
 
-When multiple post-retrieval options are enabled on the same call, the order is:
+Each step receives what the step before it returns, so a later step has the last word. In the default chain the order is:
 
 ```mermaid
 flowchart TD
     VS["Vector store search<br>(dense or hybrid)"]
-    REDUN["RedundancyFilter.FilterAsync()<br>removes near-duplicate chunks"]
-    MMR["MmrSelector.SelectAsync()<br>diverse + relevant selection<br>over-fetches then trims to TopK"]
-    RERANK["IReranker.RerankAsync()<br>cross-encoder rescoring<br>takes TopK best"]
-    LITM["LostInTheMiddleReorderer.Reorder()<br>outside-in placement"]
+    RERANK["RerankingBehavior<br>rescores the candidates"]
+    PARENT["ParentDocumentRetrievalBehavior<br>replaces children by their parents"]
+    REDUN["RedundancyFilterBehavior<br>removes near-duplicate chunks"]
+    MMR["MmrBehavior<br>diverse + relevant selection"]
+    BUDGET["ContextBudgetBehavior<br>drops chunks past MaxContextTokens"]
+    LITM["LostInTheMiddleBehavior<br>outside-in placement"]
     OUT["Final IReadOnlyList&lt;SearchResult&gt;"]
 
-    VS --> REDUN --> MMR --> RERANK --> LITM --> OUT
+    VS --> RERANK --> PARENT --> REDUN --> MMR --> BUDGET --> LITM --> OUT
 
+    style RERANK fill:#e8f4fd,stroke:#4a90d9
+    style PARENT fill:#e8f4fd,stroke:#4a90d9
     style REDUN fill:#e8f4fd,stroke:#4a90d9
     style MMR fill:#e8f4fd,stroke:#4a90d9
-    style RERANK fill:#e8f4fd,stroke:#4a90d9
+    style BUDGET fill:#e8f4fd,stroke:#4a90d9
     style LITM fill:#e8f4fd,stroke:#4a90d9
 ```
 
-1. **Redundancy filter** — removes near-duplicate chunks (cheap, cosine similarity on existing embeddings)
-2. **MMR** — selects `TopK` diverse, query-relevant results from the de-duplicated candidate pool. Opt-in (`UseMmr = true` required).
-3. **Cross-encoder reranking** — rescores each (query, passage) pair with a cross-encoder model (expensive, per-pair inference). Trims to `TopK` after scoring. Only active when an `IReranker` is registered via `UseReranking<T>()` or `UseOnnxReranking()`.
-4. **Lost-in-the-Middle reordering** — places highest-scoring chunks at context extremes for better LLM attention (presentation concern, zero cost)
+1. **Cross-encoder reranking** scores each (query, passage) pair and orders the candidates by that score. Only active when an `IReranker` is registered, for example with `UseReranking<T>()`, `UseOnnxReranking()` or `UseCohereReranking()`.
+2. **Parent documents** replace each child chunk by its parent. The list keeps the order it arrives in: a parent takes the place and the `Score` of its first child. Only active after `UseParentDocumentRetrieval()`.
+3. **Redundancy filter** drops a chunk that is nearly the same as a higher-ranked one, and keeps the order. Opt-in with `UseRedundancyFilter = true`.
+4. **MMR** selects `TopK` diverse, query-relevant results and orders them itself. Opt-in with `UseMmr = true`.
+5. **Context budget** drops chunks that do not fit in `MaxContextTokens`, starting from the best-ranked chunk and keeping each one that fits.
+6. **Lost-in-the-Middle reordering** places the highest-ranked chunks at the context extremes. Opt-in with `UseLostInTheMiddleReordering = true`.
 
-The redundancy filter runs first to reduce the candidate pool before MMR's embedding calls. MMR runs before reranking so the cross-encoder operates on the already-diversified set.
+A step that has to choose from more results than `TopK` asks the steps before it for more: reranking, parent documents and MMR each ask for three times the `TopK` they are given by default. With several of them on, the store search therefore fetches a multiple of that.
+
+**The list order is the ranking, not `Score`.** `Score` is the number the chunk was found with, and reranking does not change it. After a reranker the scores are usually not in descending order, so do not sort the results by `Score`.
+
+The full chain, with the steps before the search, is in [Architecture](architecture.md#retrieval-behavior-chain).

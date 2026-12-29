@@ -72,6 +72,25 @@ public class DeepResearchRetrieverTests
     }
 
     [Fact]
+    public async Task SubQueryResults_KeepTheirCompressedText()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var inner = Substitute.For<IRetriever>();
+        var chatClient = Substitute.For<IChatClient>();
+        inner.RetrieveAsync("q", Arg.Any<RetrievalOptions?>(), ct)
+            .Returns(Ok(MakeResult("doc1", 0) with { CompressedText = "short 1" }));
+        inner.RetrieveAsync("sub1", Arg.Any<RetrievalOptions?>(), ct)
+            .Returns(Ok(MakeResult("doc2", 0) with { CompressedText = "short 2" }));
+        ReturnInsufficientThenSufficient(chatClient, "sub1");
+
+        var sut = new DeepResearchRetriever(inner, chatClient, new DeepResearchOptions());
+        var result = await sut.RetrieveAsync("q", null, ct);
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal("short 1, short 2", string.Join(", ", result.Value.Select(r => r.CompressedText).Order(StringComparer.Ordinal)));
+    }
+
+    [Fact]
     public async Task MaxDepthReached_StopsLoop_ReturnsAccumulatedChunks()
     {
         var ct = TestContext.Current.CancellationToken;

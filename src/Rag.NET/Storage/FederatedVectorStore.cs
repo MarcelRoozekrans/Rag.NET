@@ -418,7 +418,7 @@ public sealed class FederatedVectorStore : IVectorStore, IScoreScaleAware, IChun
 
     /// <summary>
     /// N-way RRF (RrfMerger semantics, generalised): each hit contributes
-    /// <c>1 / (k + rank)</c> with 1-based per-store ranks; the chunk instance is kept from
+    /// <c>1 / (k + rank)</c> with 1-based per-store ranks; the result is kept from
     /// the first store that returned it. Ties on the merged score are broken
     /// deterministically: lower store index of first appearance wins, then lower per-store
     /// rank in that store.
@@ -429,7 +429,7 @@ public sealed class FederatedVectorStore : IVectorStore, IScoreScaleAware, IChun
         int k = _options.RrfK;
 
         var rrfScores = new Dictionary<(string docId, int chunkIndex), double>();
-        var firstHit = new Dictionary<(string docId, int chunkIndex), (TextChunk chunk, int storeIndex, int rank)>();
+        var firstHit = new Dictionary<(string docId, int chunkIndex), (SearchResult hit, int storeIndex, int rank)>();
 
         for (int s = 0; s < perStore.Length; s++)
         {
@@ -441,15 +441,15 @@ public sealed class FederatedVectorStore : IVectorStore, IScoreScaleAware, IChun
                 var key = ((string)chunk.DocumentId, chunk.ChunkIndex);
                 var contrib = 1.0 / (k + rank + 1);
                 rrfScores[key] = rrfScores.TryGetValue(key, out var existing) ? existing + contrib : contrib;
-                firstHit.TryAdd(key, (chunk, s, rank));
+                firstHit.TryAdd(key, (hits[rank], s, rank));
             }
         }
 
-        var sorted = new List<(double score, TextChunk chunk, int storeIndex, int rank)>(rrfScores.Count);
+        var sorted = new List<(double score, SearchResult hit, int storeIndex, int rank)>(rrfScores.Count);
         foreach (var (key, score) in rrfScores)
         {
-            var (chunk, storeIndex, rank) = firstHit[key];
-            sorted.Add((score, chunk, storeIndex, rank));
+            var (hit, storeIndex, rank) = firstHit[key];
+            sorted.Add((score, hit, storeIndex, rank));
         }
         sorted.Sort(static (a, b) =>
         {
@@ -462,7 +462,11 @@ public sealed class FederatedVectorStore : IVectorStore, IScoreScaleAware, IChun
         var count = Math.Min(topK, sorted.Count);
         var results = new List<SearchResult>(count);
         for (int i = 0; i < count; i++)
-            results.Add(new SearchResult { Chunk = TagSource(sorted[i].chunk, sorted[i].storeIndex), Score = sorted[i].score });
+        {
+            var (score, hit, storeIndex, _) = sorted[i];
+            results.Add(hit with { Chunk = TagSource(hit.Chunk, storeIndex), Score = score });
+        }
+
         return results;
     }
 

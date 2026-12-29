@@ -932,8 +932,8 @@ public sealed class BeirGraphRagAnswerTests
                     $"the default selection included '{arm}', which has no recorded figure.");
             }
 
-            // As of 2026-08-31 every arm has a pinned figure, so UnmeasuredEngineArms is empty and
-            // the default selection is the whole of AnswerArm.All. Getting here took three separate
+            // From 2026-08-31 every arm had a pinned figure, until #1105 changed the context FLARE
+            // regenerates from and flare lost its own. Getting there took three separate
             // failures of this assertion — the four RAPTOR arms at Task 5, four engine arms on the
             // 2026-08-30 sweep, and mapreduce on 2026-08-31 — and each time it named the arm and
             // pointed at the list to update, so the default set moved deliberately rather than
@@ -970,8 +970,8 @@ public sealed class BeirGraphRagAnswerTests
     /// API calls and have no recorded figure to check a re-measurement against.
     /// </summary>
     /// <summary>
-    /// The engine arms still outside the default selection. <b>Empty as of 2026-08-31 — every arm
-    /// is measured.</b>
+    /// The engine arms outside the default selection. <c>flare</c> is back in it since #1105: its
+    /// lookahead merges sources by rank now, so its recorded figure and cached answers no longer apply.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -988,7 +988,7 @@ public sealed class BeirGraphRagAnswerTests
     /// the default silently — which that test then catches, naming the arm and pointing here.
     /// </para>
     /// </remarks>
-    private static readonly string[] UnmeasuredEngineArms = [];
+    private static readonly string[] UnmeasuredEngineArms = [AnswerArm.Flare];
 
     /// <summary>
     /// Asserts every arm still listed in <see cref="UnmeasuredEngineArms"/> stays unpinned and

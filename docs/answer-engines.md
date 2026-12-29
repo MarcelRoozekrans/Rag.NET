@@ -47,7 +47,7 @@ services.AddRagNet(rag => rag.UseRefineAnswerEngine());
 
 Install: `dotnet add package Rag.NET.AnswerEngines`
 
-FLARE (Forward-Looking Active Retrieval) generates the answer one sentence at a time. Each sentence is scored by an `IConfidenceScorer` against the current context; when confidence drops below `FlareOptions.ConfidenceThreshold` (default 0.6), the engine runs a lookahead retrieval (original query + low-confidence sentence, `LookaheadTopK` results), merges the fresh sources into the context (deduplicated by document/chunk, max score kept), and regenerates the sentence once. Generation stops when the model signals completion, after `MaxSentences` (default 15), and mid-generation retrievals are hard-capped at `MaxRetrievals` (default 3).
+FLARE (Forward-Looking Active Retrieval) generates the answer one sentence at a time. Each sentence is scored by an `IConfidenceScorer` against the current context; when confidence drops below `FlareOptions.ConfidenceThreshold` (default 0.6), the engine runs a lookahead retrieval (original query + low-confidence sentence, `LookaheadTopK` results), merges the fresh sources into the context (deduplicated by document/chunk, the instance with the higher score kept), ordered by each source's best place in either list, and regenerates the sentence once. Generation stops when the model signals completion, after `MaxSentences` (default 15), and mid-generation retrievals are hard-capped at `MaxRetrievals` (default 3).
 
 The default scorer is `SelfAssessmentConfidenceScorer` — one small LLM call per sentence that works with every `IChatClient` and fails open (score 1.0) on any failure. A logprob-based scorer is a documented extension point: implement `IConfidenceScorer` and assign it to `FlareOptions.Scorer`.
 

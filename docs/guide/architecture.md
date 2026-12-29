@@ -35,6 +35,9 @@ flowchart TD
 flowchart TD
     Q["string query"] --> EMB["IEmbeddingGenerator.GenerateAsync()"]
 
+    Q -. "UseHyde" .-> HYDE["[optional]<br>IHypotheticalDocumentGenerator<br>embed a hypothetical document instead"]
+    HYDE --> EMB
+
     EMB --> HYBRID_CHECK{UseHybridSearch?}
 
     HYBRID_CHECK -- "yes + IHybridSearchable" --> NATIVE["IHybridSearchable.HybridSearchAsync()"]
@@ -44,14 +47,15 @@ flowchart TD
     BM25 --> RRF
     HYBRID_CHECK -- no --> SEMANTIC["IVectorStore.SearchAsync()"]
 
-    NATIVE --> POST
-    RRF --> POST
-    SEMANTIC --> POST
+    NATIVE --> RERANK
+    RRF --> RERANK
+    SEMANTIC --> RERANK
 
-    POST["post-retrieval"] --> HYDE["[optional]<br>HydeRetriever<br>embed hypothetical doc"]
-    HYDE --> REDUN["[optional]<br>RedundancyFilter.FilterAsync()"]
-    REDUN --> RERANK["[optional]<br>IReranker.RerankAsync()"]
-    RERANK --> LITM["[optional]<br>LostInTheMiddleReorderer.Reorder()"]
+    RERANK["[optional]<br>IReranker.RerankAsync()"] --> PARENT["[optional]<br>parent documents"]
+    PARENT --> REDUN["[optional]<br>RedundancyFilter.FilterAsync()"]
+    REDUN --> MMR["[optional]<br>MmrSelector.SelectAsync()"]
+    MMR --> BUDGET["[optional]<br>context budget"]
+    BUDGET --> LITM["[optional]<br>LostInTheMiddleReorderer.Reorder()"]
     LITM --> RESULT["IReadOnlyList&lt;SearchResult&gt;"]
 
     style BM25 fill:#e8f4fd,stroke:#4a90d9
@@ -282,7 +286,7 @@ services.AddSingleton<MyRaptorBehavior>();
 services.AddRagNet(rag => rag
     .UseRaptor(leafStorePath: "raptor-leaves.db")
     .ConfigureIngestionPipeline(p => p.Replace<RaptorIngestionBehavior, MyRaptorBehavior>())
-    .ConfigureRetrievalPipeline(p => p.Move<RaptorRetrievalBehavior>(after: typeof(RerankingBehavior))));
+    .ConfigureRetrievalPipeline(p => p.Move<RaptorRetrievalBehavior>(before: typeof(RerankingBehavior))));
 
 public sealed class MyRaptorBehavior : IIngestionBehavior
 {

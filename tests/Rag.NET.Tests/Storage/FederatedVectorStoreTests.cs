@@ -240,6 +240,17 @@ public class FederatedVectorStoreTests
         Assert.Equal("first", results[0].Chunk.Text);
     }
 
+    [Fact]
+    public async Task Search_KeepsTheCompressedTextAStoreReturns()
+    {
+        var storeA = new FakeVectorStore { Results = [MakeResult("docX", 0, 0.9) with { CompressedText = "short" }] };
+        var federated = new FederatedVectorStore([storeA, new FakeVectorStore()], new FederatedStoreOptions());
+
+        var results = await federated.SearchAsync(QueryVector, new SearchOptions { TopK = 5 }, TestContext.Current.CancellationToken);
+
+        Assert.Equal("short", Assert.Single(results).CompressedText);
+    }
+
     // ── 5. source.store metadata without mutating the original chunk ─────────
 
     [Fact]

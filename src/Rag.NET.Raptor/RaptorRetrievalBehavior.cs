@@ -6,7 +6,8 @@ namespace Rag.NET.Raptor;
 
 /// <summary>
 /// Retrieval behavior that adjusts scoring/filtering based on RAPTOR tree levels.
-/// Position: before RerankingBehavior in the retrieval pipeline.
+/// Position: directly inside RerankingBehavior in the retrieval pipeline, so the adjusted scores choose
+/// the reranker's candidates and the reranker's order stands.
 /// </summary>
 public sealed class RaptorRetrievalBehavior(RaptorRetrievalOptions options) : IRetrievalBehavior
 {
