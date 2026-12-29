@@ -1175,8 +1175,8 @@ Ten keys are written (or read) by the framework itself and must never be emitted
 |-----|-----------|---------|
 | `document_id` | `MetadataBehavior` | — |
 | `file_name` | `MetadataBehavior` | sanitisers, for diagnostics |
-| `created_at` | `MetadataBehavior` | `TimeWeightedRetriever` |
-| `updated_at` | `MetadataBehavior` | `TimeWeightedRetriever` (in preference to `created_at`) |
+| `created_at` | `MetadataBehavior` | [Time weighting](retrieval.md#time-weighted-retrieval) |
+| `updated_at` | `MetadataBehavior` | Time weighting (in preference to `created_at`) |
 | `provider_id` | `IngestFromProviderAsync` | — |
 | `_parentKey` | parent/child chunking | parent-document retrieval |
 | `allowed_roles` | *nobody* — supplied by the caller | `RbacRetrievalGuard` |

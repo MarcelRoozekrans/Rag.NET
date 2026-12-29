@@ -2,6 +2,7 @@ using Microsoft.Extensions.AI;
 using Rag.NET.Api.Grpc.Proto;
 using Rag.NET.Models;
 using Rag.NET.Models.Options;
+using Duration = Google.Protobuf.WellKnownTypes.Duration;
 
 namespace Rag.NET.Api.Grpc.Services;
 
@@ -69,6 +70,9 @@ internal static class ProtoOptionsMapper
 
         if (options.HasCragFallbackMode && !Enum.IsDefined(options.CragFallbackMode))
             return $"{path}.crag_fallback_mode has a value this server does not know.";
+
+        if (options.TimeWeightingHalfLife is { } halfLife && !IsValid(halfLife))
+            return $"{path}.time_weighting_half_life is not a valid duration: at most 315576000000 seconds, with nanos of the same sign.";
 
         return RejectValues(options.MetadataFilter, $"{path}.metadata_filter");
     }
@@ -174,6 +178,7 @@ internal static class ProtoOptionsMapper
             UseParentDocument = options.HasUseParentDocument ? options.UseParentDocument : d.UseParentDocument,
             UseTagRetrieval = options.HasUseTagRetrieval ? options.UseTagRetrieval : d.UseTagRetrieval,
             UseTimeWeighting = options.HasUseTimeWeighting ? options.UseTimeWeighting : d.UseTimeWeighting,
+            TimeWeightingHalfLife = options.TimeWeightingHalfLife?.ToTimeSpan(),
             MaxLlmCalls = options.HasMaxLlmCalls ? options.MaxLlmCalls : null,
             MaxLlmTokens = options.HasMaxLlmTokens ? options.MaxLlmTokens : null,
         };
@@ -232,6 +237,12 @@ internal static class ProtoOptionsMapper
 
         return result;
     }
+
+    // The limits of google.protobuf.Duration, which nothing enforces on the wire. ToTimeSpan throws outside them.
+    private static bool IsValid(Duration value) =>
+        value.Seconds is >= Duration.MinSeconds and <= Duration.MaxSeconds
+        && value.Nanos is > -Duration.NanosecondsPerSecond and < Duration.NanosecondsPerSecond
+        && Math.Sign(value.Seconds) * Math.Sign(value.Nanos) >= 0;
 
     private static string? RejectValues(
         Google.Protobuf.Collections.MapField<string, MetadataValueProto> filter, string path)

@@ -119,6 +119,7 @@ internal static class OptionsAssert
         UseParentDocument = false,
         UseTagRetrieval = false,
         UseTimeWeighting = false,
+        TimeWeightingHalfLife = new TimeSpan(30, 6, 5, 4, 321),
         MaxLlmCalls = 0,
         MaxLlmTokens = 5,
     };

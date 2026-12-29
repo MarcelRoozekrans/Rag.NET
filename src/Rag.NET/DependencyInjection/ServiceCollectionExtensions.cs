@@ -7,6 +7,7 @@ using Microsoft.Extensions.Logging;
 using Rag.NET.Abstractions;
 using Rag.NET.AnswerGeneration;
 using Rag.NET.Ingestion.Behaviors;
+using Rag.NET.Logging;
 using Rag.NET.Models;
 using Rag.NET.Models.Options;
 using Rag.NET.Parsers;
@@ -374,10 +375,12 @@ public static class ServiceCollectionExtensions
                 ? sp.GetRequiredService<DeepResearchRetriever>()
                 : (IRetriever)sp.GetRequiredService<PipelineRetriever>();
 
-            return new TimeWeightedRetriever(
-                inner,
-                sp.GetRequiredService<TimeWeightedOptions>(),
-                sp.GetService<ILogger<TimeWeightedRetriever>>());
+            var options = sp.GetRequiredService<TimeWeightedOptions>();
+            var logger = sp.GetService<ILogger<TimeWeightedRetriever>>();
+            if (options.Mode is null && logger is not null)
+                RagPipelineLog.TimeWeightingModeNotSet(logger);
+
+            return new TimeWeightedRetriever(inner, options, logger);
         });
 
         services.AddSingleton<IRetriever>(sp => sp.GetRequiredService<TimeWeightedRetriever>());

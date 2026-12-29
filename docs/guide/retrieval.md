@@ -36,6 +36,8 @@ public sealed record RetrievalOptions
     public bool UseCrag                      { get; init; } = false;
     public float CragScoreThreshold          { get; init; } = 0.5f;
     public CragFallbackMode CragFallbackMode { get; init; } = CragFallbackMode.Replace;
+    public bool UseTimeWeighting             { get; init; } = true;
+    public TimeSpan? TimeWeightingHalfLife   { get; init; }
 }
 ```
 
@@ -83,9 +85,9 @@ The list is in ranking order, best first. Do not sort it by a score. Some featur
 
 - **[Lost-in-the-Middle reordering](post-retrieval.md)** puts the best results at both ends of the list.
 - **[Deep research](#deep-research-loop)** orders the list by the fused rank once sub-queries are merged in.
-- **Time weighting** sorts by the decayed `Score`.
+- **[Time weighting](#time-weighted-retrieval) in `Score` mode**, the default until 4.0, sorts by the decayed `Score`.
 
-The last two run after Lost-in-the-Middle reordering and do not keep its placement. Deep research also reads the rearranged positions as ranks, so do not combine it with that option ([#1393](https://github.com/MarcelRoozekrans/Rag.NET/issues/1393)).
+The last two run after Lost-in-the-Middle reordering and do not keep its placement. Time weighting in `Rank` mode runs before it and is part of the ranking: it changes the order, but neither `Score` nor `RelevanceScore`. Deep research also reads the rearranged positions as ranks, so do not combine it with that option ([#1393](https://github.com/MarcelRoozekrans/Rag.NET/issues/1393)).
 
 `RagResponse.Sources` has the order of the retrieval behind the answer. Only [FLARE](../answer-engines.md) changes it: it interleaves those sources with the results of each lookahead, by rank. It reads rearranged positions as ranks too, so the same warning applies to it.
 
@@ -648,41 +650,71 @@ var results = await pipeline.RetrieveAsync("query", new RetrievalOptions
 
 ## Time-Weighted Retrieval
 
-Rag.NET can automatically discount older documents by multiplying each result's similarity score by an exponential decay factor. Fresher documents retain their original score; documents older than a few days decay toward zero.
+Time weighting ranks recent documents higher. The weight of a document halves with every half-life of its age, so between two equally relevant results the newer one comes first.
 
 ### Enabling
 
-```csharp
-services.AddRagNet(rag => rag.UseTimeWeighting());
-```
-
-With custom decay rate:
+Register it for every call:
 
 ```csharp
 services.AddRagNet(rag => rag.UseTimeWeighting(new TimeWeightedOptions
 {
-    DecayRate            = 0.005,                          // slower decay — ~6 days to halve
-    FallbackMetadataKeys = ["published_at", "event_date"], // external timestamp fields
+    Mode     = TimeWeightingMode.Rank,
+    HalfLife = TimeSpan.FromDays(30),
 }));
 ```
+
+Or ask for it in one call, which needs no registration:
+
+```csharp
+var results = await pipeline.RetrieveAsync("what changed in the release process?", new RetrievalOptions
+{
+    TimeWeightingHalfLife = TimeSpan.FromDays(30),
+});
+```
+
+`TimeWeightingHalfLife` always weighs by rank. When `UseTimeWeighting` is registered it replaces the registered mode and rate for that call; `RankK` and `FallbackMetadataKeys` still apply.
+
+### `Rank` and `Score`
+
+| | `Rank` | `Score` |
+|---|---|---|
+| What is weighted | The place in the ranking: `decay / (RankK + rank)` | The number the search returned: `Score × decay` |
+| After a reranker or MMR | Builds on their order | Replaces their order |
+| A recent result just outside `TopK` | Can come in | Cannot: only the returned results are weighted |
+| `Score` of the results | Unchanged | Multiplied by the decay |
+| A result without a date | The mean weight of the dated results it competes with | Keeps its `Score`, as if it were new |
+
+`Score` is the default when `Mode` is not set, and the pipeline then logs one line that says so. Rag.NET 4.0 makes `Rank` the default. Set `Mode` to keep what you have.
+
+In `Rank` mode:
+
+- **The results are chosen from a larger pool**: `MmrCandidateCount` results when MMR is on and `CandidateCount` otherwise, by default three times `TopK`. A step before it can still return fewer; adaptive retrieval, for example, sets its own `TopK`.
+- **MMR and the reranker look at as many candidates as without time weighting.** When neither is on, the search returns the larger pool. [Corrective RAG](#corrective-rag-crag) makes one chat call per result, and abstractive compression in retrieval one model call per result, so without a reranker or MMR both make more calls. Lower `CandidateCount` to limit them.
+- **Ages count from the newest dated result in the pool**, not from now. A pool of only old documents is still ordered by age, and a cached order stays right. A date in the future counts as now, so while a pool holds one, its order can change with the time of the query, and a cached result can be out of date until it expires.
+- **With [deep research](#deep-research-loop)** each sub-query's results are weighted, and the weighted lists are then fused by rank.
+- **[FLARE](../answer-engines.md)** makes its lookahead retrievals with `FlareOptions.LookaheadRetrievalOptions`, not with the options of the call. A half-life for one call does not reach them; a registered `Rank` mode does.
 
 ### `TimeWeightedOptions`
 
 | Option | Default | Constraint | Description |
 |--------|---------|------------|-------------|
-| `DecayRate` | `0.01` | Must be zero or positive, and finite | λ in `score × e^(−λ × age_hours)`. Default halves relevance at ~69 hours (~3 days). Zero means no decay; a negative rate would *boost* the oldest content exponentially — recency inverted. |
+| `Mode` | not set, which means `Score` | — | `Rank` or `Score`, see above. |
+| `HalfLife` | not set | Must be greater than zero | The age at which a result counts for half. Replaces `DecayRate` when set, in both modes. |
+| `DecayRate` | `0.01` | Must be zero or positive, and finite | λ in `e^(−λ × age_hours)`. The default halves the weight at ~69 hours (~3 days). Zero means no decay; a negative rate would *boost* the oldest content exponentially — recency inverted. |
+| `RankK` | `10` | Must be greater than 0 | `Rank` mode only. One half-life of age moves the first result behind fresh ones down to about rank `RankK + 2`. A lower value keeps more of the relevance order. The default is reasoned, not measured. |
 | `FallbackMetadataKeys` | `["updated_at", "published_at", "lastmod", "received_at"]` | — | Connector-specific metadata keys to try, in order, after both reserved timestamp keys have been checked and missed. First parseable ISO 8601 value wins. |
 
-`UseTimeWeighting` validates `DecayRate` at registration and throws `ArgumentException` from the configuring line.
+`UseTimeWeighting` validates these at registration and throws `ArgumentException` from the configuring line. A `TimeWeightingHalfLife` that is not greater than zero fails the call with a validation failure.
 
 ### Resolution order
 
-`TimeWeightedRetriever` resolves a chunk's timestamp in this order, taking the first key that is present and parses:
+Both modes resolve a chunk's timestamp in this order, taking the first key that is present and parses:
 
 1. **`updated_at`** — the reserved chunk tag `MetadataBehavior` writes from `DocumentMetadata.UpdatedAt`.
 2. **`created_at`** — the reserved chunk tag `MetadataBehavior` writes from `DocumentMetadata.CreatedAt`.
 3. **`TimeWeightedOptions.FallbackMetadataKeys`**, in list order — connector-specific tags that carry a timestamp under a different key.
-4. **Absent** — decay factor `1.0`, neutral.
+4. **Absent** — the document has no date. `Rank` mode gives it the mean weight of the dated results, `Score` mode a decay factor of `1.0`.
 
 Freshness is a **last-changed** question, not a first-created one: a page written five years ago and edited yesterday is current information, and a page written yesterday and never touched since is exactly as current as its creation date says. That is why a modified timestamp outranks a creation timestamp whenever both are present — `updated_at` is checked before `created_at`, not the other way around — and why a connector-specific fallback key is only consulted once neither reserved key resolved anything.
 
@@ -702,13 +734,13 @@ await pipeline.IngestAsync(stream, new DocumentMetadata
 });
 ```
 
-`MetadataBehavior` serialises each into its chunk's metadata — `CreatedAt` as `"created_at"`, `UpdatedAt` as `"updated_at"` — **only when it is set**. `TimeWeightedRetriever` reads both keys at query time, per the resolution order above.
+`MetadataBehavior` serialises each into its chunk's metadata — `CreatedAt` as `"created_at"`, `UpdatedAt` as `"updated_at"` — **only when it is set**. Time weighting reads both keys at query time, per the resolution order above.
 
 ### Provider-ingested documents: a typed channel, connector by connector
 
 Documents ingested through `IngestFromProviderAsync` (see [Data Providers](data-providers.md)) get `CreatedAt`/`UpdatedAt` from `FileHandle.CreatedAt`/`UpdatedAt` (or `FileEntry.CreatedAt`/`UpdatedAt` for the three connectors that build entries directly) — a typed channel each connector populates for itself from whatever creation/modification timestamp the vendor API actually returns, distinct from any string tag the same connector also writes. **Not every connector has both concepts to offer**, and none fabricates the one it lacks: a connector that only knows a modification time sets `UpdatedAt` and leaves `CreatedAt` unset, and vice versa. See [Data Providers — Timestamps](data-providers.md#timestamps-createdat-and-updatedat) for the full per-connector table of which of the two, if either, each connector supplies.
 
-For connectors with neither concept available on the objects they fetch — GitHub, GitLab, WebCrawler, and (after investigation) Bitbucket — `TimeWeightedRetriever` returns a decay factor of `1.0`: **neutral**, not fabricated. A 2019 GitHub file ingested today is left unranked by recency rather than scored as if it were created this morning, which is what happened before Phase 4.9 fixed the underlying defect. Neutral-but-honest is better than confident-but-wrong, and it remains a real gap for those connectors specifically — there is no vendor timestamp to wire up, so nothing short of a different API surface would close it.
+For connectors with neither concept available on the objects they fetch — GitHub, GitLab, WebCrawler, and (after investigation) Bitbucket — a document has no date, and none is fabricated. In `Rank` mode it gets the mean weight of the dated results around it. In `Score` mode it keeps its `Score`, which favours it over every dated result that decayed. Neither mode records the document as created at ingest time, which is what happened before Phase 4.9 fixed the underlying defect. It remains a real gap for those connectors specifically — there is no vendor timestamp to wire up, so nothing short of a different API surface would close it.
 
 **`"date"` stays deliberately excluded from `FallbackMetadataKeys`'s default.** Gmail, Slack and Microsoft Teams all write a `date` tag, but not the same thing: Gmail's is a full ISO-8601 timestamp (redundant with its typed `CreatedAt` now), while Slack's and Teams' is day-granularity only (`yyyy-MM-dd`, the day a per-day rollup document covers) — mixing the two under one fallback key would apply decay computed from inconsistent precision depending on which connector produced the chunk. `date` is also generic enough that a caller's own document metadata may already use it for something time-weighting should not touch (an invoice date, a due date), so treating it as a timestamp source by default risks decaying by the wrong clock. Slack and Teams both populate their typed `CreatedAt`/`UpdatedAt` at full precision from the same underlying data the day-bucketed `date` tag summarises — so `date`'s day-granularity is no longer the only signal available for those two, even though the tag itself was left as-is; normalising it directly was out of this phase's scope. Opt in with one line if you accept the risk of using `date` for your own data anyway:
 
@@ -728,6 +760,8 @@ var results = await pipeline.RetrieveAsync("query", new RetrievalOptions
 });
 ```
 
+This turns off both modes, and wins over `TimeWeightingHalfLife`.
+
 ### Decorator stacking
 
 When combined with other decorators, the call order is:
@@ -736,7 +770,7 @@ When combined with other decorators, the call order is:
 TagRetriever → TimeWeightedRetriever → DeepResearchRetriever → PipelineRetriever
 ```
 
-Tag filtering narrows candidates first; time-weighted re-scoring is applied to the final result set.
+Tag filtering narrows candidates first. In `Score` mode `TimeWeightedRetriever` weighs the final result set. For a call that is weighted by rank it does nothing: `TimeWeightingBehavior`, a step inside `PipelineRetriever`, does the work. See [Execution order](post-retrieval.md#execution-order).
 
 ---
 
@@ -1365,11 +1399,12 @@ services.AddTavilyWebSearch(apiKey: "tvly-...", baseUrl: "https://api.tavily.com
 
 ## Post-retrieval processing
 
-After the vector/BM25 search, four optional post-processors can further improve quality:
+After the vector/BM25 search, optional post-processors can further improve quality:
 
+- **Cross-encoder reranking** — see [Cross-encoder reranking](#cross-encoder-reranking) above
 - **Redundancy filtering** — see [Post-Retrieval](post-retrieval.md#redundancy-filter)
 - **MMR** — see [Post-Retrieval](post-retrieval.md#maximal-marginal-relevance-mmr)
-- **Cross-encoder reranking** — see [Cross-encoder reranking](#cross-encoder-reranking) above
+- **Time weighting by rank** — see [Time-Weighted Retrieval](#time-weighted-retrieval) above
 - **Lost-in-the-Middle reordering** — see [Post-Retrieval](post-retrieval.md#lost-in-the-middle-reordering)
 
-They run in the order listed above (redundancy → MMR → reranking → reordering) and are enabled per-call via flags on `RetrievalOptions` or `RagOptions`.
+They run in the order listed above. Each has a per-call setting on `RetrievalOptions`; [Execution order](post-retrieval.md#execution-order) has the full list of steps.

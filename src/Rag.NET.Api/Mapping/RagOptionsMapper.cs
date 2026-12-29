@@ -130,6 +130,7 @@ internal static class RagOptionsMapper
             UseParentDocument = options.UseParentDocument ?? d.UseParentDocument,
             UseTagRetrieval = options.UseTagRetrieval ?? d.UseTagRetrieval,
             UseTimeWeighting = options.UseTimeWeighting ?? d.UseTimeWeighting,
+            TimeWeightingHalfLife = options.TimeWeightingHalfLife,
             MaxLlmCalls = options.MaxLlmCalls,
             MaxLlmTokens = options.MaxLlmTokens,
         };

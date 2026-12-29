@@ -3,16 +3,53 @@ using ZeroAlloc.Validation;
 namespace Rag.NET.Models.Options;
 
 /// <summary>
-/// Tuning for time-weighted re-scoring: search results are multiplied by an exponential decay
-/// factor based on chunk age, so more recent content ranks higher than an equally-similar older
-/// match.
+/// Tuning for time weighting: an exponential decay based on chunk age, so more recent content ranks
+/// higher than an equally relevant older match. <see cref="Mode"/> chooses what the decay applies to.
 /// </summary>
 [Validate]
 public sealed class TimeWeightedOptions
 {
     /// <summary>
-    /// Decay constant λ in <c>score × e^(−λ × age_hours)</c>.
-    /// Default 0.01 halves relevance after ~69 hours (~3 days).
+    /// What the decay applies to: the score of the search, or the place in the ranking.
+    /// <see langword="null"/>, the default, means <see cref="TimeWeightingMode.Score"/> and logs a line
+    /// that names this option; Rag.NET 4.0 makes <see cref="TimeWeightingMode.Rank"/> the default.
+    /// A call that sets <see cref="RetrievalOptions.TimeWeightingHalfLife"/> uses
+    /// <see cref="TimeWeightingMode.Rank"/> whatever this says.
+    /// </summary>
+    [Must(nameof(ModeIsDefined), Message = "Mode must be a defined TimeWeightingMode value, or null.")]
+    public TimeWeightingMode? Mode { get; init; }
+
+    /// <summary>Reports whether <see cref="Mode"/> is unset or a defined value.</summary>
+    /// <param name="value">The <see cref="Mode"/> under validation.</param>
+    /// <returns>Whether the value is <see langword="null"/> or names a <see cref="TimeWeightingMode"/> member.</returns>
+    internal bool ModeIsDefined(TimeWeightingMode? value) => value is not { } mode || Enum.IsDefined(mode);
+
+    /// <summary>
+    /// The age at which the decay is one half, for both modes. When set it replaces
+    /// <see cref="DecayRate"/>. Must be greater than zero, enforced by the validation attribute.
+    /// <see langword="null"/>, the default, uses <see cref="DecayRate"/>.
+    /// </summary>
+    [Must(nameof(HalfLifeIsPositive), Message = "HalfLife must be greater than zero.")]
+    public TimeSpan? HalfLife { get; init; }
+
+    /// <summary>Reports whether <see cref="HalfLife"/> is unset or greater than zero.</summary>
+    /// <param name="value">The <see cref="HalfLife"/> under validation.</param>
+    /// <returns>Whether the value is <see langword="null"/> or positive.</returns>
+    internal bool HalfLifeIsPositive(TimeSpan? value) => value is not { } halfLife || halfLife > TimeSpan.Zero;
+
+    /// <summary>
+    /// How strongly age counts against relevance in <see cref="TimeWeightingMode.Rank"/>, where a result
+    /// is weighted by <c>decay / (RankK + rank)</c> and the best result has rank 1. One half-life of age
+    /// moves the first result behind fresh ones down to about rank <c>RankK + 2</c>, so a lower value
+    /// keeps more of the relevance order. Must be greater than 0, enforced by the validation attribute.
+    /// Defaults to 10. Not used in <see cref="TimeWeightingMode.Score"/>.
+    /// </summary>
+    [GreaterThan(0)]
+    public int RankK { get; init; } = 10;
+
+    /// <summary>
+    /// Decay constant λ in <c>e^(−λ × age_hours)</c>. Not used when <see cref="HalfLife"/> is set.
+    /// Default 0.01 halves the weight after ~69 hours (~3 days).
     /// <para>
     /// Must be zero or positive, and finite — enforced by the validation attributes, which
     /// <c>RagBuilder.UseTimeWeighting</c> runs through the generated
@@ -20,7 +57,7 @@ public sealed class TimeWeightedOptions
     /// <c>e^(−λ × age_hours)</c> into exponential <i>growth</i> with age
     /// (<c>TimeWeightedRetriever.ComputeDecay</c>), so the oldest content in the store would
     /// outrank everything regardless of similarity — recency weighting silently inverted.
-    /// Zero is valid and means no decay: every result keeps its original score.
+    /// Zero is valid and means no decay: age does not count.
     /// </para>
     /// </summary>
     [GreaterThanOrEqualTo(0.0)]

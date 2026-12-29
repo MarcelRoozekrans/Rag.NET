@@ -151,6 +151,26 @@ public class RetrievalDecoratorOptionsValidationTests
         Assert.Contains("DecayRate", ex.Message, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("HalfLife", 0)]
+    [InlineData("HalfLife", -1)]
+    [InlineData("RankK", 0)]
+    [InlineData("RankK", -5)]
+    [InlineData("Mode", 7)]
+    public void TimeWeighting_InvalidRankOption_ThrowsAtRegistration(string property, int value)
+    {
+        var options = property switch
+        {
+            "HalfLife" => new TimeWeightedOptions { HalfLife = TimeSpan.FromHours(value) },
+            "RankK" => new TimeWeightedOptions { RankK = value },
+            _ => new TimeWeightedOptions { Mode = (TimeWeightingMode)value },
+        };
+
+        var ex = Assert.Throws<ArgumentException>(() => NewServices().AddRagNet(rag => rag.UseTimeWeighting(options)));
+
+        Assert.Contains(property, ex.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void TimeWeighting_ZeroDecayRate_IsAccepted()
     {

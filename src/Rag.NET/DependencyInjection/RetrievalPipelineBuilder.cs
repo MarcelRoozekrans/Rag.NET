@@ -20,6 +20,8 @@ public sealed class RetrievalPipelineBuilder
             // way round drops whichever chunk ended up last, which after lost-in-the-middle is
             // a mid-ranked one.
             typeof(ContextBudgetBehavior),
+            // Outside every step that selects results again, because each of them would overrule it.
+            typeof(TimeWeightingBehavior),
             typeof(MmrBehavior),
             typeof(RedundancyFilterBehavior),
             typeof(ParentDocumentRetrievalBehavior),

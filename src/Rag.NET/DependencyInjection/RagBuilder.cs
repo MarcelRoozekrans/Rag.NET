@@ -362,24 +362,29 @@ public sealed class RagBuilder(IServiceCollection services) : IRagBuilder
     }
 
     /// <summary>
-    /// Registers <see cref="Rag.NET.Retrieval.TimeWeightedRetriever"/> as a decorator over the
-    /// existing <see cref="IRetriever"/>. After retrieval, each result's similarity score is
-    /// multiplied by <c>e^(−DecayRate × age_hours)</c> where age is derived from
-    /// <c>chunk.Metadata["created_at"]</c> written at ingest time by
-    /// <see cref="Rag.NET.Ingestion.Behaviors.MetadataBehavior"/>.
-    /// Results are re-sorted by the combined score before being returned.
+    /// Ranks recent content higher, by the age of each chunk. The age is taken from
+    /// <c>chunk.Metadata["updated_at"]</c> or <c>chunk.Metadata["created_at"]</c>, written at ingest time by
+    /// <see cref="Rag.NET.Ingestion.Behaviors.MetadataBehavior"/>, and then from
+    /// <see cref="TimeWeightedOptions.FallbackMetadataKeys"/>.
+    /// <para>
+    /// <see cref="TimeWeightedOptions.Mode"/> chooses how. <see cref="TimeWeightingMode.Rank"/> weighs each
+    /// result's place in the ranking, in <see cref="Rag.NET.Retrieval.Behaviors.TimeWeightingBehavior"/>.
+    /// <see cref="TimeWeightingMode.Score"/>, the default until 4.0, multiplies each result's score by the
+    /// decay and sorts by the product, in <see cref="Rag.NET.Retrieval.TimeWeightedRetriever"/>, a decorator
+    /// over the existing <see cref="IRetriever"/>.
+    /// </para>
     /// </summary>
     /// <remarks>
     /// The decorator is wired by <c>AddRagNet</c> after the builder delegate returns — calling
     /// this method outside of <c>AddRagNet</c>'s configure delegate has no effect.
     /// When combined with other decorators, stacking order (outermost first) is:
     /// <c>TagRetriever → TimeWeightedRetriever → DeepResearchRetriever → PipelineRetriever</c>.
-    /// Per-call opt-out: pass <c>new RetrievalOptions { UseTimeWeighting = false }</c>.
+    /// Per-call opt-out: pass <c>new RetrievalOptions { UseTimeWeighting = false }</c>. A call can also ask
+    /// for time weighting by rank with <see cref="RetrievalOptions.TimeWeightingHalfLife"/>, without this method.
     /// </remarks>
     /// <exception cref="ArgumentException">
-    /// <see cref="TimeWeightedOptions.DecayRate"/> is negative or not finite — the generated
-    /// <c>TimeWeightedOptionsValidator</c> rejects the registration at the configuring line,
-    /// per the constraint documented on that property.
+    /// A value in <paramref name="options"/> is outside the constraint documented on its property — the
+    /// generated <c>TimeWeightedOptionsValidator</c> rejects the registration at the configuring line.
     /// </exception>
     public RagBuilder UseTimeWeighting(TimeWeightedOptions? options = null)
     {

@@ -29,6 +29,7 @@ Logging is distributed across the behavior pipeline. Each behavior accepts an op
 | `ResultCacheBehavior` | `Debug` | `ResultCacheHit` | `Result cache hit for query '{Query}'` |
 | `EmbeddingCacheBehavior` | `Warning` | `EmbeddingCacheFailed` | `Embedding cache operation failed for query '{Query}'` |
 | `ResultCacheBehavior` | `Warning` | `ResultCacheFailed` | `Result cache operation failed for query '{Query}'` |
+| `TimeWeightedRetriever` | `Information` | `time_weighting_mode_not_set` | `UseTimeWeighting is registered without TimeWeightedOptions.Mode, so it uses Score, …` (once per container) |
 | `ParentDocumentRetrievalBehavior` | `Debug` | `ParentDocumentRetrieved` | `Parent document retrieved for query '{Query}': {ChildCount} children -> {ParentCount} parents` |
 | `ParentDocumentRetrievalBehavior` | `Warning` | `ParentDocumentFailed` | `Parent document lookup failed for query '{Query}', returning child chunks` |
 

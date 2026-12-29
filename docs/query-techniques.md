@@ -106,7 +106,8 @@ services.AddRagNet(rag => rag
 
 This inserts `ContextualCompressionRetrievalBehavior` directly outside the retrieval guards, so it
 runs after them and before reranking. It therefore compresses every candidate the reranker gets, by
-default three times `TopK`, and the abstractive compressor makes one LLM call for each. Parent-document
+default three times `TopK`, and the abstractive compressor makes one LLM call for each. [Time weighting
+by rank](guide/retrieval.md#rank-and-score) asks for as many when there is no reranker. Parent-document
 retrieval replaces the text of a chunk and drops its compressed text. It requires `UseContextualCompression` to have been called first.
 
 Compression is lossy by construction. `RagResponse.Sources` reflects the post-compression text,

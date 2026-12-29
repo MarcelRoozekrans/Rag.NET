@@ -39,6 +39,13 @@ public class CacheKeyGeneratorTests
         Assert.Equal(key1, key2);
     }
 
+    /// <remarks>The literal is what 3.17 computed. Entries in a distributed cache outlive an upgrade.</remarks>
+    [Fact]
+    public void ForResult_WithoutTimeWeightingByRank_KeepsTheKeyOfEarlierReleases() =>
+        Assert.Equal(
+            "rag:result:c733293f9fe6baa6c13224a9befeadfd4a33b3d59f4b4a567f8a3194860145f9",
+            CacheKeyGenerator.ForResult("query", new RetrievalOptions { TopK = 10 }));
+
     [Fact]
     public void ForResult_DifferentTopK_ReturnsDifferentKey()
     {

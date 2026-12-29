@@ -260,6 +260,40 @@ public sealed class GrpcRagPipelineOptionsTests : IAsyncDisposable
         Assert.NotNull(Assert.Single(_askOptions)!.Retrieval);
     }
 
+    /// <remarks>
+    /// Values a protobuf Duration may not hold but a client can still send. The first is within the range
+    /// of a .NET TimeSpan, which is wider.
+    /// </remarks>
+    [Theory]
+    [InlineData(400_000_000_000, 0)]
+    [InlineData(long.MaxValue, 0)]
+    [InlineData(1, -1)]
+    [InlineData(-1, 1)]
+    [InlineData(1, 1_000_000_000)]
+    public async Task AMalformedHalfLife_IsInvalidArgument_NamingTheField(long seconds, int nanos)
+    {
+        var raw = new RagService.RagServiceClient(_channel);
+        var ct = TestContext.Current.CancellationToken;
+        var options = new RetrievalOptionsProto
+        {
+            TimeWeightingHalfLife = new Google.Protobuf.WellKnownTypes.Duration { Seconds = seconds, Nanos = nanos },
+        };
+
+        var retrieve = await Assert.ThrowsAsync<RpcException>(async () =>
+            await raw.RetrieveAsync(new RetrieveRequest { Query = "q", Options = options }, cancellationToken: ct));
+        var ask = await Assert.ThrowsAsync<RpcException>(async () =>
+            await raw.AskAsync(new AskRequest { Query = "q", Options = new RagOptionsProto { Retrieval = options } }, cancellationToken: ct));
+
+        foreach (var ex in new[] { retrieve, ask })
+        {
+            Assert.Equal(StatusCode.InvalidArgument, ex.StatusCode);
+            Assert.Contains("time_weighting_half_life", ex.Status.Detail, StringComparison.Ordinal);
+        }
+
+        Assert.Empty(_retrieveOptions);
+        Assert.Empty(_askOptions);
+    }
+
     [Fact]
     public async Task RetrievalWithAShortFormField_IsInvalidArgument_NamingTheFields()
     {

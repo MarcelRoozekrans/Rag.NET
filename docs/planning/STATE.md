@@ -43,12 +43,12 @@ is approved: 13 decisions and four amendments. Three pull requests, in this orde
    by decisions 1, 10, 11 and 12. Null after deep research with sub-queries. FLARE keeps each source's own
    value, as it does for `Score`, so after a lookahead the values can belong to different queries.
    CodeRabbit took four reviews; every finding was about what the guides say of the list order.
-3. **Next**, on `feat/1105-time-weighting`, no code yet, the `feat`: `TimeWeightingBehavior` and
-   `RetrievalOptions.TimeWeightingHalfLife`, proto field 31, because gergroen's #1345 uses 30. The guide
-   describes the order of the results once, under `SearchResult` in `retrieval.md`, and its time weighting
-   line covers `Score` mode only, so extend it. Then add the 4.0.0 default of `TimeWeightedOptions.Mode` to #1157.
-   `DocumentedBehaviorOrderTests` fails until the new step is in both guides. A cached result with a
-   future date in its pool can go out of date, amendment 4.
+3. **In review**, on `feat/1105-time-weighting`, a `feat` that closes #1105: `TimeWeightingBehavior`,
+   `TimeWeightedOptions.Mode`, `RankK` and `HalfLife`, and `RetrievalOptions.TimeWeightingHalfLife`, proto
+   field 31, because gergroen's #1345 uses 30. `RankTimeWeighting.For` is the one place that decides
+   whether a call is weighted by rank. Amendments 5 and 6 of the design: the candidate count with parent
+   documents, and `FallbackMetadataKeys` in the cache key. After the merge: the 4.0.0 default of `Mode`,
+   `Rank`, goes on #1157, and #1393 gets a comment that rank mode runs inside Lost-in-the-Middle.
 
 **#1386 merged** as #1387, `25bc150f`, on 2026-12-29, a `fix`; #1386 is closed. Released in 3.17.0.
 The operator chose the refusal. `RaptorSummaryReembedder` fails a document that has per-document
