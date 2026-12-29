@@ -32,10 +32,11 @@ failed or cancelled document is stale for every model and every run retries it. 
 such documents apart, and `StampStoredChunksAsync` leaves their chunks alone. Amendment 14 of the design.
 CodeRabbit took two reviews.
 
-**#1386, chosen by the operator as the next work** on 2026-12-29, with this proposal: refuse to re-index a
-document that has per-document RAPTOR summaries when the store would delete it first, as
-`ReembedTreeAsync` does for the corpus tree, so a failed write cannot lose them. Such a document lands in
-`Failed` with a message to re-ingest it. Only custom stores are affected.
+**#1386 is in review**, a `fix` on `fix/1386-lost-raptor-summaries`. The operator chose the refusal on
+2026-12-29. `RaptorSummaryReembedder` fails a document that has per-document summaries when
+`DocumentReplacement.WritesFirst` says the store would delete it first, before anything is embedded,
+stamped or deleted, with a message to re-ingest it. Only custom stores are affected. GraphRAG needs no
+refusal: its retry already fails through the graph's contributions. Amendment 15 of the design.
 
 **#1381 merged**, `29b24d3d`, on 2026-12-29, a `fix` for both retrieval caches. Each key names every option
 the cached search reads, and a test lists all of `RetrievalOptions`, so a new option has to join a key

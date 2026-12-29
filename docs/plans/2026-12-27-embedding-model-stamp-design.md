@@ -249,3 +249,15 @@ The amendment below comes from #1367, 2026-12-29. The operator chose it from opt
     alternative: a failed or cancelled document would then wait for a run with `IncludeUnstamped`.
     The startup check counts unfinished documents apart, and `StampStoredChunksAsync` leaves their
     chunks alone, because the stamp names the new model while a chunk without one is older.
+
+The amendment below comes from #1386, 2026-12-29. The operator chose it from options.
+
+15. **A document with per-document summaries is refused on a store that deletes first.** Amendment 1
+    let the run delete such a document and write it again. After a failed write the summaries were
+    gone, and the retry found none and reported the document as re-indexed. RAPTOR now fails the
+    document while it prepares, before the embedding, the unfinished stamp and the delete, with a
+    message to re-ingest it, as decision 11 does for the corpus tree. Whether a store deletes first
+    is asked of `DocumentReplacement`, which also makes that choice for the write. Recording the
+    number of summaries per document was the alternative. GraphRAG's chunks in a shared store are
+    not refused: the graph records which documents contributed, so a retry that finds no chunks
+    already fails with a message to re-ingest.

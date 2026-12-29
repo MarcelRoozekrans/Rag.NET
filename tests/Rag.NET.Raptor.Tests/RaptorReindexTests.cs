@@ -65,13 +65,10 @@ public sealed class RaptorReindexTests : IDisposable
         Assert.Contains(hits, h => h.Chunk.ChunkIndex == after[0].ChunkIndex);
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task Reindex_WithoutStoredLeaves_NeverWritesALeaf(bool canDeleteRange)
+    [Fact]
+    public async Task Reindex_WithoutStoredLeaves_NeverWritesALeaf()
     {
         var ct = TestContext.Current.CancellationToken;
-        _store.CanDeleteRange = canDeleteRange;
         await using var sp = Build(o => o.StoreLeafChunks = false);
         await IngestAsync(sp, ct);
         var before = await StoredAsync(ct);
@@ -87,10 +84,14 @@ public sealed class RaptorReindexTests : IDisposable
         Assert.Equal(before.Select(c => c.ChunkIndex), (await StoredAsync(ct)).Select(c => c.ChunkIndex));
     }
 
-    [Fact]
-    public async Task Reindex_WithoutATree_StoresTheLeaves()
+    /// <remarks>Without summaries a store that deletes first has nothing to lose that the data manager lacks.</remarks>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Reindex_WithoutATree_StoresTheLeaves(bool canDeleteRange)
     {
         var ct = TestContext.Current.CancellationToken;
+        _store.CanDeleteRange = canDeleteRange;
         await using var sp = Build(o =>
         {
             o.StoreLeafChunks = false;
@@ -148,6 +149,68 @@ public sealed class RaptorReindexTests : IDisposable
 
         Assert.Equal([DocumentId], retried.Reindexed);
         Assert.Equal(before.Select(c => (c.ChunkIndex, c.Text)), (await StoredAsync(ct)).Select(c => (c.ChunkIndex, c.Text)));
+    }
+
+    /// <remarks>
+    /// The document would be deleted before its summaries are written again, and a failed write would
+    /// lose them. The retry would then find none and report the document as re-indexed (#1386).
+    /// </remarks>
+    [Theory]
+    [InlineData("no range delete", true)]
+    [InlineData("no range delete", false)]
+    [InlineData("sparse vectors it cannot clear", true)]
+    [InlineData("a federation over one", true)]
+    public async Task Reindex_OnAStoreThatDeletesFirst_LeavesADocumentWithSummariesAlone(string kind, bool storeLeaves)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var secondary = new InMemoryVectorStore();
+        using var sparse = new SparseTestStore(_store.Inner);
+        var target = kind.StartsWith("sparse", StringComparison.Ordinal) ? sparse : _store;
+        target.CanDeleteRange = ReferenceEquals(target, sparse);
+        IVectorStore store = kind.StartsWith("a federation", StringComparison.Ordinal)
+            ? new FederatedVectorStore([target, secondary], new FederatedStoreOptions())
+            : target;
+        await using var sp = Build(o => o.StoreLeafChunks = storeLeaves, store);
+        await IngestAsync(sp, ct);
+        var before = await StoredAsync(ct);
+        Assert.Contains(before, IsSummary);
+
+        target.FailSummaryWrites = true;
+        var first = await SwitchModelAndReindexAsync(sp, ct);
+        target.FailSummaryWrites = false;
+        var retried = await SwitchModelAndReindexAsync(sp, ct);
+
+        Assert.All([first, retried], result =>
+        {
+            Assert.Empty(result.Reindexed);
+            var (documentId, error) = Assert.Single(result.Failed);
+            Assert.Equal(DocumentId, documentId);
+            Assert.Contains("Re-ingest", error, StringComparison.Ordinal);
+        });
+        Assert.Equal(before.Select(c => (c.ChunkIndex, c.Text)), (await StoredAsync(ct)).Select(c => (c.ChunkIndex, c.Text)));
+        Assert.Equal((OldModel, 8), _stamps[DocumentId]);
+
+        // The way out that the message names.
+        await IngestAsync(sp, ct);
+        Assert.Equal((NewModel, 8), _stamps[DocumentId]);
+        Assert.All(await SummariesAsync(ct), c => Assert.Equal<MetadataValue>(NewModel, c.Metadata["embedding_model"]));
+        Assert.Equal(before.Count, (await StoredAsync(ct)).Count);
+    }
+
+    /// <remarks>A run meets such a document every time, so it should not pay for the embeddings first.</remarks>
+    [Fact]
+    public async Task Prepare_OnAStoreThatDeletesFirst_EmbedsNothing()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        _store.CanDeleteRange = false;
+        _tracked = [Chunk(0, summary: false)];
+        await _store.StoreAsync([new EmbeddedChunk { Chunk = Chunk(1, summary: true), Embedding = new float[8] }], ct);
+        var before = _embedder.Calls.Count;
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Participant(new RaptorOptions()).PrepareDocumentAsync(DocumentId, Embedding(), ct));
+
+        Assert.Equal(before, _embedder.Calls.Count);
     }
 
     [Fact]
@@ -464,9 +527,9 @@ public sealed class RaptorReindexTests : IDisposable
     }
 
     /// <summary>An in-memory store whose chunk lookup and summary writes a test can switch off.</summary>
-    private sealed class TestStore : IVectorStore, IChunkLookup, IDisposable
+    private class TestStore(InMemoryVectorStore? inner = null) : IVectorStore, IChunkLookup, IDisposable
     {
-        public InMemoryVectorStore Inner { get; } = new();
+        public InMemoryVectorStore Inner { get; } = inner ?? new();
 
         public bool CanLookUp { get; set; } = true;
 
@@ -504,5 +567,17 @@ public sealed class RaptorReindexTests : IDisposable
             Inner.GetChunksAsync(keys, cancellationToken);
 
         public void Dispose() => Inner.Dispose();
+    }
+
+    /// <summary>A store that holds sparse vectors, and can neither clear nor replace them.</summary>
+    private sealed class SparseTestStore(InMemoryVectorStore inner) : TestStore(inner), ISparseSearchable
+    {
+        public Task StoreSparseAsync(
+            IReadOnlyList<(EmbeddedChunk Chunk, SparseVector Sparse)> items, CancellationToken cancellationToken = default) =>
+            Inner.StoreSparseAsync(items, cancellationToken);
+
+        public Task<IReadOnlyList<SearchResult>> SearchSparseAsync(
+            SparseVector query, SearchOptions options, CancellationToken cancellationToken = default) =>
+            Inner.SearchSparseAsync(query, options, cancellationToken);
     }
 }
