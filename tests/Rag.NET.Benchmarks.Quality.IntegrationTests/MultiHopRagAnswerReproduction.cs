@@ -314,7 +314,7 @@ internal static class MultiHopRagAnswerReproduction
         new(
             "multihop-rag",
             AnswerArm.Flare,
-            [0.7503],
+            [],
             "Dense retrieval answered by FlareAnswerEngine as shipped -- sentence by sentence, " +
             "re-retrieving mid-generation whenever a sentence scores below ConfidenceThreshold -- " +
             "measured 2026-08-30. **Paper-rule accuracy 0.7503 over the 2,255 judged queries** " +
@@ -330,9 +330,9 @@ internal static class MultiHopRagAnswerReproduction
             "extraction contract to the assembled answer, which no other arm gets, and the " +
             "apparatus cannot separate that second pass from the mechanism. The +0.0075 above is " +
             "unaffected, because both FLARE arms receive it. " +
-            "**Measured with the lookahead's sources merged by score.** Since #1105 they merge by " +
-            "rank, so a query whose lookahead fired sends a different prompt, misses the answer " +
-            "cache, and needs new completions before this figure can be compared again."),
+            "**No figure is pinned since #1105.** 0.7503 was measured with the lookahead's sources " +
+            "merged by score. They now merge by rank, so a query whose lookahead fired can send a " +
+            "different prompt and miss the answer cache. Pin the figure of the next full run."),
         new(
             "multihop-rag",
             AnswerArm.FlareFixed,

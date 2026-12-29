@@ -38,7 +38,7 @@ is approved, all 13 decisions, with three amendments. Three pull requests, in th
    Parent-document retrieval and FLARE keep the rank order, and rank fusion keeps `CompressedText`. By
    the operator's choice also: `UseRaptor` places its retrieval step inside reranking, and CRAG's
    `Append` returns its results best first. Compression in retrieval runs before reranking; the docs
-   now say so, and #1388 covers moving it. FLARE's pinned benchmark figure predates the merge by rank.
+   now say so, and #1388 covers moving it. FLARE's benchmark arm has no pinned figure until it is measured with the merge by rank.
 2. `feat`: `SearchResult.RelevanceScore` on every surface.
 3. `feat`: `TimeWeightingBehavior` and `RetrievalOptions.TimeWeightingHalfLife`, proto field 31, because
    gergroen's #1345 uses 30. Then add the 4.0.0 default of `TimeWeightedOptions.Mode` to #1157.

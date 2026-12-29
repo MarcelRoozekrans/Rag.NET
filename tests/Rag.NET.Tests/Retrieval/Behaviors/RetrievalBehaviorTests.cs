@@ -245,6 +245,37 @@ public class RetrievalBehaviorTests
         Assert.Equal("parent a", Assert.Single(output).Chunk.Text);
     }
 
+    /// <summary>A child whose parent cannot be found keeps its place and its own text.</summary>
+    [Theory]
+    [InlineData("a:7")]
+    [InlineData("no-index")]
+    [InlineData("a:not-a-number")]
+    public async Task ParentDocument_WhenTheParentIsUnknown_KeepsTheChild(string parentKey)
+    {
+        var store = new InMemoryParentChunkStore();
+        store.Add("a", 0, "parent a");
+        var child = MakeResult("a", 0, 0.9);
+        child.Chunk.Metadata[ReservedMetadataKeys.ParentKey] = parentKey;
+
+        var output = await RetrieveParentsAsync(store, [child], topK: 3, reranker: null);
+
+        Assert.Same(child, Assert.Single(output));
+    }
+
+    /// <summary>A failed lookup over no more than TopK children returns them all.</summary>
+    [Fact]
+    public async Task ParentDocument_WhenTheStoreThrowsOverFewChildren_ReturnsThemAll()
+    {
+        var store = Substitute.For<IParentChunkStore>();
+        store.TryGet(Arg.Any<string>(), Arg.Any<int>(), out Arg.Any<string?>())
+            .Returns(_ => throw new InvalidOperationException("store down"));
+        List<SearchResult> children = [WithParent(MakeResult("a", 0, 0.9), 0)];
+
+        var output = await RetrieveParentsAsync(store, children, topK: 3, reranker: null);
+
+        Assert.Same(children, output);
+    }
+
     /// <summary>A failed lookup degrades to the caller's TopK, not to the over-fetched children.</summary>
     [Fact]
     public async Task ParentDocument_WhenTheStoreThrows_ReturnsAtMostTopKChildren()

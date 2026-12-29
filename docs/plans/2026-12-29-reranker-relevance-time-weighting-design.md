@@ -176,3 +176,8 @@ Chosen by the operator on 2026-12-29, while building step 1.
    now ordered by `Score`, and a local result wins a tie.
 3. **Compression in retrieval keeps its place for now.** It runs before reranking, not after it as its
    documentation said. The documentation is corrected; moving the step is #1388.
+4. **Decision 8 has an exception for future dates,** found in review. A future timestamp counts as now,
+   so while the pool holds one, the newest age moves with the clock and the order can depend on the
+   time of the query until that date passes. A cached result can then go out of date until its entry
+   expires. Counting from the future date itself was rejected: one wrong far-future date would push the
+   weight of every other result to zero. Step 3 tests such a pool at two query times.

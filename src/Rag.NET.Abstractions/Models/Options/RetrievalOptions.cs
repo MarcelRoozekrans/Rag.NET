@@ -245,7 +245,8 @@ public sealed record RetrievalOptions
     /// <summary>
     /// Controls how web search results are merged when CRAG triggers.
     /// <see cref="CragFallbackMode.Replace"/> discards vector results (default);
-    /// <see cref="CragFallbackMode.Append"/> concatenates web results after vector results.
+    /// <see cref="CragFallbackMode.Append"/> adds them to the vector results and orders
+    /// the combined list by <see cref="SearchResult.Score"/>, best first.
     /// </summary>
     public CragFallbackMode CragFallbackMode { get; init; } = CragFallbackMode.Replace;
 
