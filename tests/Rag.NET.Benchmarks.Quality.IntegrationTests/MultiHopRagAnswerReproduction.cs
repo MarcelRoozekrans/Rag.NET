@@ -332,7 +332,10 @@ internal static class MultiHopRagAnswerReproduction
             "unaffected, because both FLARE arms receive it. " +
             "**No figure is pinned since #1105.** 0.7503 was measured with the lookahead's sources " +
             "merged by score. They now merge by rank, so a query whose lookahead fired can send a " +
-            "different prompt and miss the answer cache. Pin the figure of the next full run."),
+            "different prompt and miss the answer cache. The default selection skips this arm. To " +
+            "measure it, select flare through RAGNET_GRAPHRAG_ANSWERS_ARMS, run all queries with generation " +
+            "allowed, record the figure here, and remove flare from UnmeasuredEngineArms in " +
+            "BeirGraphRagAnswerTests."),
         new(
             "multihop-rag",
             AnswerArm.FlareFixed,
