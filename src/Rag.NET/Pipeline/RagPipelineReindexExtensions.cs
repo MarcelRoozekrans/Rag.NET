@@ -409,6 +409,7 @@ public static class RagPipelineReindexExtensions
         {
             var stamped = new HashSet<string>(entries.Select(e => e.DocumentId), StringComparer.Ordinal);
             var documents = await manager.GetDocumentsAsync(ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested(); // a manager need not look at the token itself
             return [.. (documents ?? []).Select(d => d.DocumentId.Value).Where(id => !stamped.Contains(id))];
         }
 

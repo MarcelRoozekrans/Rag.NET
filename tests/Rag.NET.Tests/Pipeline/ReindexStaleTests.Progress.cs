@@ -1,5 +1,6 @@
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
+using NSubstitute;
 using Rag.NET.Abstractions;
 using Rag.NET.Models;
 using Rag.NET.Models.Options;
@@ -96,6 +97,21 @@ public partial class ReindexStaleTests
         Assert.Contains("three", embedded, StringComparer.Ordinal);
         Assert.DoesNotContain("one", embedded, StringComparer.Ordinal);
         Assert.Equal(["0/2 doc-2", "1/2 doc-3", "2/2 "], progress.Lines);
+    }
+
+    /// <remarks>A data manager need not look at the token itself while it lists.</remarks>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARunCancelledWhileTheDocumentsAreListed_DoesNotReportAResult(bool includeUnstamped)
+    {
+        using var cancel = new CancellationTokenSource();
+        var manager = WithDocuments(MakeDataManager(("doc-unstamped", ["a"])), "doc-unstamped");
+        manager.When(m => m.GetDocumentsAsync(Arg.Any<CancellationToken>())).Do(_ => cancel.Cancel());
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => RunAsync(
+            new FakeVersionStore(), manager, new EmbeddingVersioningOptions { IncludeUnstamped = includeUnstamped },
+            new RecordedProgress(), cancel.Token));
     }
 
     private static Task<ReindexResult> RunAsync(
