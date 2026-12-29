@@ -1,5 +1,5 @@
-**Last updated:** 2026-12-29. Released: 3.16.1, with #1381. **Next:** #1104 is closed; the operator picks
-the next item. Finished work is in [STATE-archive.md](STATE-archive.md).
+**Last updated:** 2026-12-29. Released: 3.16.1, with #1381. **Next:** #1367, on
+`fix/1367-stale-stamp-before-write`. Finished work is in [STATE-archive.md](STATE-archive.md).
 
 **Step 2 of #1104 merged** as #1375, `c7b3c809`, on 2026-12-28, a `feat`. Every library writer of the vector
 store puts `embedding_model` on a copy of the chunk through `EmbeddingModelStamp`, GraphRAG's chunks and
@@ -25,9 +25,11 @@ Weaviate and Redis throw it when they cannot filter on the key. `EmbeddingModelS
 documents per other model and chunks without one. `ReindexStaleAsync` reports `ReindexProgress`. 4.0.0
 turns the filter on, #1157. CodeRabbit took four reviews.
 
-**Waits for a decision:** #1367, a half-written document counts as fresh after a switch back to the old model.
-Step 2 of #1104 removes the document's stamp before the write for current documents only, which would
-also solve #1367 for stale ones.
+**#1367, approach chosen by the operator** on 2026-12-29: `ReindexStaleAsync` removes a stale document's stamp
+before its first write, as step 2 of #1104 does for a current one, so a half-written document no longer
+counts as fresh after a switch back to the old model. `ReplaceAndStampAsync` in
+`RagPipelineReindexExtensions` does it only when `looksCurrent` is set. Open: a document left without a
+stamp is listed in `Unstamped` and retried only with `IncludeUnstamped`, where today every run retries it.
 
 **#1381 merged**, `29b24d3d`, on 2026-12-29, a `fix` for both retrieval caches. Each key names every option
 the cached search reads, and a test lists all of `RetrievalOptions`, so a new option has to join a key
