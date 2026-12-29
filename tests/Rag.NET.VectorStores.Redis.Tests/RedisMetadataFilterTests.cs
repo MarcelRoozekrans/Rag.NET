@@ -532,6 +532,26 @@ public sealed class RedisMetadataFilterTests : IAsyncLifetime
         Assert.Equal("doc-active", Assert.Single(hits).Chunk.DocumentId.Value);
     }
 
+    /// <remarks>Multi-query passes this type on instead of reporting that nothing was found.</remarks>
+    [Fact]
+    public async Task AFilterOnTheEmbeddingModel_WhenItIsNotDeclared_ThrowsTheTypeThatSearchesPassOn()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var store = new RedisVectorStore(_connection, "undeclared-model-idx", Dimensions);
+        await store.InitializeAsync(ct);
+
+        var error = await Assert.ThrowsAnyAsync<InvalidOperationException>(() => store.SearchAsync(
+            new[] { 1f, 0f, 0f, 0f },
+            new SearchOptions
+            {
+                MetadataFilter = new Dictionary<string, MetadataValue>(StringComparer.Ordinal) { ["embedding_model"] = "m" },
+            },
+            ct));
+
+        Assert.Equal("ActiveModelFilterException", error.GetType().Name);
+        Assert.Contains("filterableMetadataKeys", error.Message, StringComparison.Ordinal);
+    }
+
     private static EmbeddedChunk Stamped(string documentId, string? model, float[] embedding)
     {
         var metadata = new Dictionary<string, MetadataValue>(StringComparer.Ordinal);

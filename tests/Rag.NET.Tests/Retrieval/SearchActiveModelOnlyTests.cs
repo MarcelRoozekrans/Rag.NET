@@ -125,6 +125,25 @@ public sealed class SearchActiveModelOnlyTests : IDisposable
         Assert.Equal(0, _embedder.Calls);
     }
 
+    /// <remarks>As Weaviate does for a property that compares words, and Redis for a key that is not declared.</remarks>
+    [Fact]
+    public async Task AStoreThatCannotFilterOnTheModel_FailsTheSearch_AlsoWithMultiQuery()
+    {
+        var store = Substitute.For<IVectorStore>();
+        store.SearchAsync(Arg.Any<ReadOnlyMemory<float>>(), Arg.Any<SearchOptions>(), Arg.Any<CancellationToken>())
+            .Returns<IReadOnlyList<SearchResult>>(_ => throw new ActiveModelFilterException("recreate the class"));
+        await using var sp = Build(services =>
+        {
+            services.AddSingleton(store);
+            services.AddSingleton(Substitute.For<IQueryExpander>());
+        });
+
+        var result = await sp.GetRequiredService<IRetriever>().RetrieveAsync(
+            Question, new RetrievalOptions(), TestContext.Current.CancellationToken);
+
+        Assert.Equal("recreate the class", Assert.IsType<RagError.StorageFailed>(result.Error).Inner.Message);
+    }
+
     /// <remarks>A host with the option off can share the cache with one that has it on.</remarks>
     [Theory]
     [InlineData(true, false)]

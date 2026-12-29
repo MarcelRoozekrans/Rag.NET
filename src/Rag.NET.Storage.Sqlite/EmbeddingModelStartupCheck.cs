@@ -74,6 +74,27 @@ internal sealed partial class EmbeddingModelStartupCheck(
             return;
         }
 
+        // Separate, so that a version store that cannot be read does not hide the chunks.
+        try
+        {
+            await CountOtherModelsAsync(services, active, filtered, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+#pragma warning disable CA1031 // As in ExecuteAsync.
+        catch (Exception ex)
+#pragma warning restore CA1031
+        {
+            LogCheckFailed(_logger, ex);
+        }
+
+        await CountUnstampedAsync(services.GetService<IVectorStore>(), filtered, ct).ConfigureAwait(false);
+    }
+
+    private async Task CountOtherModelsAsync(IServiceProvider services, string active, bool filtered, CancellationToken ct)
+    {
         var recorded = await services.GetRequiredService<IEmbeddingVersionStore>().GetAllAsync(ct).ConfigureAwait(false);
         var others = recorded
             .Where(r => !string.Equals(r.ModelId, active, StringComparison.Ordinal))
@@ -95,8 +116,6 @@ internal sealed partial class EmbeddingModelStartupCheck(
             else
                 LogOtherModelsSearched(_logger, count, recorded.Count, active, perModel);
         }
-
-        await CountUnstampedAsync(services.GetService<IVectorStore>(), filtered, ct).ConfigureAwait(false);
     }
 
     private async Task CountUnstampedAsync(IVectorStore? store, bool filtered, CancellationToken ct)

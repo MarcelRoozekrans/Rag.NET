@@ -1037,7 +1037,7 @@ It is off by default in 3.x, and Rag.NET 4.0 turns it on.
 - Weaviate compares the whole identity only when the class property was made for that. The store checks this, and a search fails when your own metadata made the property first. See [Weaviate](vector-stores.md#weaviate).
 - pgvector can return fewer than `TopK` results when most candidates belong to another model. See [pgvector](vector-stores.md#postgresql--pgvector).
 
-With multi-query on, a store that refuses the filter gives no results and a warning per query variant instead of a failed search, as for every other store error.
+These refusals fail the search with multi-query on too. In a federation a member that refuses is skipped with a warning, as for every other error of a member.
 
 **What it does not cover:**
 

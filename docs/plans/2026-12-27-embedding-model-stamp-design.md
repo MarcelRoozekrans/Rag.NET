@@ -231,8 +231,8 @@ The amendment below comes from step 4, 2026-12-29.
 
 13. **Decisions 6, 7, 9 and 10, details settled while building.** Both retrieval caches hold search
     results, so with the filter on the active model joins their keys. Multi-query skips a variant
-    whose search fails, which would report an unresolvable identity as no results, so it rethrows that
-    one. The filter needs an identity but no version store: a host that only searches has nothing to
+    whose search fails, which would report a wrong configuration as no results, so it rethrows an
+    unresolvable identity and a store's refusal to filter on the key. The filter needs an identity but no version store: a host that only searches has nothing to
     record. The startup check resolves its services in the background, because the SQLite version
     store opens its file in its constructor. It logs one warning for the documents and one for the
     chunks. Progress has an overload on the container and one on the explicit dependencies. A run

@@ -164,7 +164,7 @@ public class WeaviateVectorStoreTests
         added.EnsureSuccessStatusCode();
         using var store = CreateStore(className);
 
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => store.SearchAsync(
+        var error = await Assert.ThrowsAnyAsync<InvalidOperationException>(() => store.SearchAsync(
             new float[] { 1.0f, 0.0f, 0.0f },
             new SearchOptions { TopK = 10, MetadataFilter = Meta(("embedding_model", "onnx/bge-small")) },
             ct));

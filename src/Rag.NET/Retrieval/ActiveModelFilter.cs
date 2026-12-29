@@ -1,4 +1,5 @@
 using Microsoft.Extensions.AI;
+using Rag.NET.Abstractions;
 using Rag.NET.Ingestion;
 using Rag.NET.Models;
 using Rag.NET.Models.Options;
@@ -12,6 +13,12 @@ namespace Rag.NET.Retrieval;
 /// </summary>
 internal static class ActiveModelFilter
 {
+    private const string UnknownModel =
+        "Cannot search: EmbeddingVersioningOptions.SearchActiveModelOnly is on, but the embedding model identity is "
+        + "unresolvable. The embedding generator exposes no EmbeddingGeneratorMetadata with a model id — set "
+        + "EmbeddingVersioningOptions.ModelId explicitly (UseEmbeddingVersioning(o => o.ModelId = \"...\")), or turn "
+        + "SearchActiveModelOnly off to search chunks of every model.";
+
     /// <summary>Whether the option is on.</summary>
     internal static bool IsOn(EmbeddingVersioningOptions? versioning) => versioning?.SearchActiveModelOnly == true;
 
@@ -26,7 +33,7 @@ internal static class ActiveModelFilter
     /// <returns>
     /// <see langword="false"/> when the request asks for another model, so no chunk can match.
     /// </returns>
-    /// <exception cref="ActiveModelUnknownException">The option is on and no identity resolves.</exception>
+    /// <exception cref="ActiveModelFilterException">The option is on and no identity resolves.</exception>
     internal static bool TryApply(
         IDictionary<string, MetadataValue>? requested,
         EmbeddingVersioningOptions? versioning,
@@ -39,7 +46,7 @@ internal static class ActiveModelFilter
             return true;
 
         MetadataValue active = EmbeddingModelIdentity.Resolve(embedder, versioning, embeddingPurpose)
-            ?? throw new ActiveModelUnknownException();
+            ?? throw new ActiveModelFilterException(UnknownModel);
 
         var combined = requested is null
             ? new Dictionary<string, MetadataValue>(StringComparer.Ordinal)

@@ -499,12 +499,15 @@ public sealed class RedisVectorStore
         {
             if (!_filterableKeys.Contains(pair.Key, StringComparer.Ordinal))
             {
-                throw new InvalidOperationException(
+                var message =
                     $"Metadata key '{pair.Key}' is not filterable on this Redis index. RediSearch " +
                     $"filters only on attributes the schema declares, so filterable keys are fixed " +
                     $"when the index is created. Declared: " +
                     $"[{string.Join(", ", _filterableKeys)}]. Add '{pair.Key}' to " +
-                    $"filterableMetadataKeys and recreate the index.");
+                    $"filterableMetadataKeys and recreate the index.";
+                throw string.Equals(pair.Key, ReservedMetadataKeys.EmbeddingModel, StringComparison.Ordinal)
+                    ? new ActiveModelFilterException(message)
+                    : new InvalidOperationException(message);
             }
 
             if (!first)

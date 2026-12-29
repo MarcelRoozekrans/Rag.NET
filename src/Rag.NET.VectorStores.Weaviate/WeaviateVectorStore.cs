@@ -467,7 +467,7 @@ public sealed class WeaviateVectorStore
 
         if (property.DataType is not ["text"] || !string.Equals(property.Tokenization, "field", StringComparison.Ordinal))
         {
-            throw new InvalidOperationException(
+            throw new ActiveModelFilterException(
                 $"Weaviate class '{_options.ClassName}' cannot be filtered on '{ReservedMetadataKeys.EmbeddingModel}': its " +
                 $"property '{ModelPropertyName}' has type '{string.Join(", ", property.DataType)}' and tokenization " +
                 $"'{property.Tokenization}', not 'text' and 'field', so a filter on one model can match another. Weaviate " +

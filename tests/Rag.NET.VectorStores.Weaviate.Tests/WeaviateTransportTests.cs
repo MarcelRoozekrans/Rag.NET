@@ -147,7 +147,7 @@ public sealed class WeaviateTransportTests
         using var http = Schema(requests, exists: true, present: true, property: property);
         using var sut = CreateStore(http);
 
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => SearchAsync(sut, hybrid, "embedding_model"));
+        var error = await Assert.ThrowsAnyAsync<InvalidOperationException>(() => SearchAsync(sut, hybrid, "embedding_model"));
 
         Assert.Contains("meta_embedding_model", error.Message, StringComparison.Ordinal);
         Assert.Contains("recreate the class", error.Message, StringComparison.Ordinal);

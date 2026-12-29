@@ -130,6 +130,16 @@ public sealed class EmbeddingModelStartupCheckTests : IDisposable
     }
 
     [Fact]
+    public async Task AVersionStoreThatCannotBeOpened_DoesNotHideTheChunksWithoutAModel()
+    {
+        await StoreAsync(stamped: 0, unstamped: 2);
+
+        var logs = await RunAsync(o => o.DatabasePath = Path.Combine(_dbPath, "missing", "versions.db"));
+
+        Assert.Contains(logs, l => l.Message.StartsWith("2 stored chunks", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void CalledTwice_ItIsRegisteredOnce()
     {
         var services = new ServiceCollection();
