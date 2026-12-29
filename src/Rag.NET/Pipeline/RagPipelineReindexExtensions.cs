@@ -119,10 +119,12 @@ public static class RagPipelineReindexExtensions
     /// Per stale document, holding its lock: read the chunks, check the stamp, prepare every
     /// participant, embed the chunks, replace the document in <paramref name="vectorStore"/> with them
     /// and the participants' <see cref="IReindexWrite.DocumentChunks"/>, regenerate sparse vectors,
-    /// write every prepared participant, stamp. The document is written in place and trimmed after
-    /// where <see cref="IReindexWrite.DocumentChunks"/> says that is possible; otherwise it is deleted first. A failure in
-    /// any step fails the document, which keeps its old stamp, so the next run retries it with every
-    /// participant.
+    /// write every prepared participant, stamp. Just before the replacement the document gets a stamp
+    /// that is stale for every model, with <see cref="EmbeddingVersionStamp.Dimension"/> 0. The
+    /// document is written in place and trimmed after where <see cref="IReindexWrite.DocumentChunks"/>
+    /// says that is possible; otherwise it is deleted first. A failure in any step fails the document: it keeps its old stamp, or the unfinished one when the replacement
+    /// had started, so the next run retries it with every participant, also after a switch back to
+    /// the old model (#1367).
     /// </para>
     /// <para>
     /// After the documents, each participant's <see cref="IReindexParticipant.ReindexCorpusAsync"/>
@@ -233,7 +235,7 @@ public static class RagPipelineReindexExtensions
     /// <summary>Why a run looks at a document.</summary>
     private enum DocumentWork
     {
-        /// <summary>Its stamp names another model or width.</summary>
+        /// <summary>Its stamp names another model or width, or a re-index that did not finish.</summary>
         Stale,
 
         /// <summary>Its stamp is current, but a chunk of it may name no model.</summary>
@@ -306,7 +308,8 @@ public static class RagPipelineReindexExtensions
             {
                 ct.ThrowIfCancellationRequested();
 
-                var current = string.Equals(entry.ModelId, embedding.ModelId, StringComparison.Ordinal)
+                var current = !entry.IsUnfinished
+                    && string.Equals(entry.ModelId, embedding.ModelId, StringComparison.Ordinal)
                     && entry.Dimension == await embedding.GetDimensionAsync(ct).ConfigureAwait(false);
                 if (dataManager is null)
                 {
@@ -371,7 +374,7 @@ public static class RagPipelineReindexExtensions
                     return;
                 }
 
-                await ReplaceAndStampAsync(documentId, chunks, looksCurrent: true, ct).ConfigureAwait(false);
+                await ReplaceAndStampAsync(documentId, chunks, ct).ConfigureAwait(false);
                 _reindexed.Add(documentId);
             }
             catch (OperationCanceledException)
@@ -457,7 +460,7 @@ public static class RagPipelineReindexExtensions
             if (requireStamp && !await IsStampedAsync(documentId, ct).ConfigureAwait(false))
                 return false;
 
-            await ReplaceAndStampAsync(documentId, chunks, looksCurrent: false, ct).ConfigureAwait(false);
+            await ReplaceAndStampAsync(documentId, chunks, ct).ConfigureAwait(false);
             return true;
         }
 
@@ -466,14 +469,15 @@ public static class RagPipelineReindexExtensions
         /// caller holds the document's lock.
         /// </summary>
         /// <remarks>
-        /// With <paramref name="looksCurrent"/> the document's stamp already names this model, so it
-        /// would not send a later run back to a document this one left half-written, and the write
-        /// stamps the very chunks that brought the run here. Its stamp is therefore removed just
-        /// before the first write: a failure after that leaves an unstamped document, which the next
-        /// run with <c>IncludeUnstamped</c> retries and any other run lists (#1104).
+        /// Just before the first write the document gets an unfinished stamp. A failure or a
+        /// cancellation after that can leave vectors of two models, and neither the old stamp nor a
+        /// missing one would send every later run back: the old one looks fresh after a switch back
+        /// to its model, or when it already named this one, and a missing one needs
+        /// <c>IncludeUnstamped</c> (#1367). A failure before the first write leaves the stamp alone,
+        /// because it is still right.
         /// </remarks>
         private async Task ReplaceAndStampAsync(
-            string documentId, IReadOnlyList<TextChunk> chunks, bool looksCurrent, CancellationToken ct)
+            string documentId, IReadOnlyList<TextChunk> chunks, CancellationToken ct)
         {
             // Before the replacement: a participant whose store is the document store reads what the
             // replacement below removes, and hands it over in DocumentChunks or writes it back
@@ -491,7 +495,9 @@ public static class RagPipelineReindexExtensions
 
             var dimension = await ReindexChunksAsync(
                 embedding, vectorStore, sparseGenerator, OwnChunks(chunks, writes), writes,
-                documentId, log, looksCurrent ? token => versionStore.RemoveAsync(documentId, token) : null, ct).ConfigureAwait(false);
+                documentId, log,
+                token => versionStore.SetAsync(documentId, embedding.ModelId, EmbeddingVersionStamp.UnfinishedDimension, token),
+                ct).ConfigureAwait(false);
 
             foreach (var write in writes)
                 await write.WriteAsync(ct).ConfigureAwait(false);
@@ -694,7 +700,7 @@ public static class RagPipelineReindexExtensions
         IReadOnlyList<IReindexWrite> writes,
         string documentId,
         ILogger logger,
-        Func<CancellationToken, Task>? beforeWrite,
+        Func<CancellationToken, Task> beforeWrite,
         CancellationToken ct)
     {
         var vectors = await embedding.EmbedDocumentsAsync([.. chunks.Select(c => c.Text)], ct).ConfigureAwait(false);
@@ -715,9 +721,7 @@ public static class RagPipelineReindexExtensions
 
         // A participant's chunk was read back from the store with the stamp of its old model.
         var stamped = EmbeddingModelStamp.Apply(embedded, embedding.ModelId);
-        if (beforeWrite is not null)
-            await beforeWrite(ct).ConfigureAwait(false);
-
+        await beforeWrite(ct).ConfigureAwait(false);
         await DocumentReplacement.StoreReplacingAsync(vectorStore, stamped, [documentId], ct).ConfigureAwait(false);
         await RegenerateSparseAsync(vectorStore, sparseGenerator, [.. stamped.Take(withSparse)], documentId, logger, ct).ConfigureAwait(false);
 
@@ -752,8 +756,8 @@ public static class RagPipelineReindexExtensions
         {
             throw;
         }
-        // A deliberate refusal is not a sparse failure: the document fails and keeps its old
-        // version stamp, so a later run retries it (#938).
+        // A deliberate refusal is not a sparse failure: the document fails and keeps its
+        // unfinished stamp, so a later run retries it (#938).
         catch (CallRefusedException)
         {
             throw;

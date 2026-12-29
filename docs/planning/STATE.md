@@ -25,11 +25,11 @@ Weaviate and Redis throw it when they cannot filter on the key. `EmbeddingModelS
 documents per other model and chunks without one. `ReindexStaleAsync` reports `ReindexProgress`. 4.0.0
 turns the filter on, #1157. CodeRabbit took four reviews.
 
-**#1367, approach chosen by the operator** on 2026-12-29: `ReindexStaleAsync` removes a stale document's stamp
-before its first write, as step 2 of #1104 does for a current one, so a half-written document no longer
-counts as fresh after a switch back to the old model. `ReplaceAndStampAsync` in
-`RagPipelineReindexExtensions` does it only when `looksCurrent` is set. Open: a document left without a
-stamp is listed in `Unstamped` and retried only with `IncludeUnstamped`, where today every run retries it.
+**#1367, built** on `fix/1367-stale-stamp-before-write`, 2026-12-29, waiting for CI and CodeRabbit. The operator
+chose the unfinished stamp over removing it: `ReindexStaleAsync` writes the run's model with dimension 0
+before the first write of every document it overwrites, and the real stamp at the end, so a failed or
+cancelled document is stale for every model and every run retries it. The startup check counts such
+documents apart, and `StampStoredChunksAsync` leaves their chunks alone. Amendment 14 of the design.
 
 **#1381 merged**, `29b24d3d`, on 2026-12-29, a `fix` for both retrieval caches. Each key names every option
 the cached search reads, and a test lists all of `RetrievalOptions`, so a new option has to join a key

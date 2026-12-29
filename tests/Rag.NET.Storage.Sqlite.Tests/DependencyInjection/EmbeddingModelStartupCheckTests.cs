@@ -64,6 +64,22 @@ public sealed class EmbeddingModelStartupCheckTests : IDisposable
         Assert.Equal(!filtered, warning.Contains("SearchActiveModelOnly", StringComparison.Ordinal));
     }
 
+    /// <remarks>Its stamp names the model it was being moved to, whichever model is active now (#1367).</remarks>
+    [Theory]
+    [InlineData(Active)]
+    [InlineData("model-old")]
+    public async Task ADocumentWhoseReindexDidNotFinish_IsCountedApart(string model)
+    {
+        await RecordAsync(("a", Active));
+        await new SqliteEmbeddingVersionStore(_dbPath).SetAsync("b", model, 0, TestContext.Current.CancellationToken);
+
+        var logs = await RunAsync();
+
+        var warning = Assert.Single(logs, IsWarning).Message;
+        Assert.Contains("1 of 2 documents started and did not finish", warning, StringComparison.Ordinal);
+        Assert.Contains(logs, l => l.Message.StartsWith("All 1 documents", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task WhenEverythingIsOfTheActiveModel_ItSaysSo_WithoutAWarning()
     {

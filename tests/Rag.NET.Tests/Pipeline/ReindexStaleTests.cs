@@ -391,7 +391,7 @@ public partial class ReindexStaleTests
 
         Assert.Empty(result.Reindexed);
         Assert.Equal("doc-1", Assert.Single(result.Failed).DocumentId);
-        Assert.Equal(("legacy-model", 3), versionStore.Rows["doc-1"]);
+        Assert.Equal((CurrentModel, 0), versionStore.Rows["doc-1"]);
     }
 
     [Fact]

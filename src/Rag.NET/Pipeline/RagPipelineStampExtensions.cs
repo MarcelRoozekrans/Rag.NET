@@ -34,6 +34,11 @@ public static class RagPipelineStampExtensions
     /// <see cref="ChunkStampResult.Unstamped"/>.
     /// </para>
     /// <para>
+    /// The chunks of a document whose re-index did not finish are left alone too, because its record
+    /// does not say which model embedded the ones without a stamp, and while there is such a document
+    /// <paramref name="unstampedModelId"/> is not used (#1367). Let <c>ReindexStaleAsync</c> finish it first.
+    /// </para>
+    /// <para>
     /// It covers the registered <see cref="IVectorStore"/> only. Of a federated store that is the
     /// primary, the member that ingestion writes to; the version store says nothing about the others.
     /// </para>
@@ -72,7 +77,7 @@ public static class RagPipelineStampExtensions
         var recorded = await versionStore.GetAllAsync(cancellationToken).ConfigureAwait(false);
         long stamped = 0;
         var oneModel = unstampedModelId is not null
-            && recorded.All(r => string.Equals(r.ModelId, unstampedModelId, StringComparison.Ordinal));
+            && recorded.All(r => !r.IsUnfinished && string.Equals(r.ModelId, unstampedModelId, StringComparison.Ordinal));
         if (oneModel)
         {
             // One model for the whole store, so no document needs a write of its own.
@@ -80,7 +85,7 @@ public static class RagPipelineStampExtensions
         }
         else
         {
-            foreach (var document in recorded)
+            foreach (var document in recorded.Where(static r => !r.IsUnfinished))
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var filter = new Dictionary<string, MetadataValue>(StringComparer.Ordinal)

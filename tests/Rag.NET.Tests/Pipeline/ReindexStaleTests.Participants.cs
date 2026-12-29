@@ -113,7 +113,8 @@ public partial class ReindexStaleTests
             MakeDataManager(("doc-1", ["a", "b"])), [participant]);
 
         Assert.Equal(["doc-1"], result.Reindexed);
-        Assert.Equal(["prepare:doc-1", "delete:doc-1", "store:2", "write:doc-1", "stamp:doc-1"], vectorStore.Operations);
+        // The first stamp says unfinished, the last is the real one (#1367).
+        Assert.Equal(["prepare:doc-1", "stamp:doc-1", "delete:doc-1", "store:2", "write:doc-1", "stamp:doc-1"], vectorStore.Operations);
         var written = Assert.Single(participant.Written);
         Assert.Equal(CurrentModel, written.ModelId);
         Assert.Equal(3, written.Vector.Length);
@@ -180,7 +181,7 @@ public partial class ReindexStaleTests
     }
 
     [Fact]
-    public async Task AFailedWrite_FailsTheDocument_AndKeepsItsOldStamp()
+    public async Task AFailedWrite_FailsTheDocument_AndLeavesAnUnfinishedStamp()
     {
         var versionStore = new FakeVersionStore();
         versionStore.Rows["doc-1"] = ("legacy-model", 3);
@@ -192,7 +193,7 @@ public partial class ReindexStaleTests
 
         var failure = Assert.Single(first.Failed);
         Assert.Contains("graph write boom", failure.Error, StringComparison.Ordinal);
-        Assert.Equal(("legacy-model", 3), versionStore.Rows["doc-1"]);
+        Assert.Equal((CurrentModel, 0), versionStore.Rows["doc-1"]);
 
         participant.FailWrite = null;
         var second = await ReindexWith(versionStore, CurrentEmbedder(), vectorStore, dataManager, [participant]);
@@ -475,7 +476,7 @@ public partial class ReindexStaleTests
 
         Assert.Equal("doc-1", Assert.Single(result.Failed).DocumentId);
         Assert.Equal([0, 1, 2, 3, 4], await store.IndicesAsync());
-        Assert.Equal("old/model", versionStore.Rows["doc-1"].ModelId);
+        Assert.Equal((CurrentModel, 0), versionStore.Rows["doc-1"]);
     }
 
     [Fact]
@@ -535,7 +536,7 @@ public partial class ReindexStaleTests
 
         Assert.Equal("doc-1", Assert.Single(failed.Failed).DocumentId);
         Assert.Equal([0, 1, 2, 3, 4], await store.IndicesAsync());
-        Assert.Equal("old/model", versionStore.Rows["doc-1"].ModelId);
+        Assert.Equal((CurrentModel, 0), versionStore.Rows["doc-1"]);
 
         store.FailWrites = false;
         var retried = await RunAsync();
@@ -545,6 +546,6 @@ public partial class ReindexStaleTests
         var stored = await store.Inner.GetChunksAsync(
             [new ChunkKey("doc-1", 0), new ChunkKey("doc-1", 1)], TestContext.Current.CancellationToken);
         Assert.Equal(["a", "b"], stored.OrderBy(c => c.ChunkIndex).Select(c => c.Text), StringComparer.Ordinal);
-        Assert.Equal(CurrentModel, versionStore.Rows["doc-1"].ModelId);
+        Assert.Equal((CurrentModel, 3), versionStore.Rows["doc-1"]);
     }
 }

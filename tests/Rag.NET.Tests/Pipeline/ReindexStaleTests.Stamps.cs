@@ -108,7 +108,7 @@ public partial class ReindexStaleTests
     /// <remarks>
     /// The write stamps the chunks the next run looks at, so without another trace that run would
     /// take the half-finished document for a current one. The trace is the document's own stamp,
-    /// which goes before the first write.
+    /// which says unfinished from the first write on, so the retry needs no <c>IncludeUnstamped</c>.
     /// </remarks>
     [Fact]
     public async Task ACurrentDocumentWhoseReindexFailsHalfway_IsRetriedByTheNextRun()
@@ -123,18 +123,18 @@ public partial class ReindexStaleTests
             [new DocumentSummary { DocumentId = new DocumentId("doc-1"), FileName = "doc-1.txt", ChunkCount = 1, IngestedAt = DateTimeOffset.UnixEpoch }]);
         var participant = new FakeParticipant([]) { FailWrite = new IOException("write failed") };
 
-        var failed = await RunAsync();
+        var failed = await RunAsync(includeUnstamped: true);
         Assert.Equal("doc-1", Assert.Single(failed.Failed).DocumentId);
-        Assert.Empty(versions.Rows);
+        Assert.Equal((CurrentModel, 0), versions.Rows["doc-1"]);
 
         participant.FailWrite = null;
-        var retried = await RunAsync();
+        var retried = await RunAsync(includeUnstamped: false);
         Assert.Equal(["doc-1"], retried.Reindexed);
         Assert.Equal((CurrentModel, 3), versions.Rows["doc-1"]);
 
-        Task<ReindexResult> RunAsync() => Pipeline().ReindexStaleAsync(
+        Task<ReindexResult> RunAsync(bool includeUnstamped) => Pipeline().ReindexStaleAsync(
             versions, CurrentEmbedder(), store, embeddingPurpose: null, [participant], dataManager,
-            new EmbeddingVersioningOptions { IncludeUnstamped = true }, ingestionOptions: null, sparseGenerator: null, logger: null, ct);
+            new EmbeddingVersioningOptions { IncludeUnstamped = includeUnstamped }, ingestionOptions: null, sparseGenerator: null, logger: null, ct);
     }
 
     /// <remarks>

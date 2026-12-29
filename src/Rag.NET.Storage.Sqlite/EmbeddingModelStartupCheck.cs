@@ -17,8 +17,8 @@ namespace Rag.NET.Storage;
 /// </summary>
 /// <remarks>
 /// Never fails the host: it resolves its services in the background, in a scope of its own, and
-/// anything that throws there is a warning. It needs a host, as every <see cref="IHostedService"/>
-/// does. The documents come from the version store, so a corpus RAPTOR tree, which has no stamp
+/// anything that throws there is a warning. Documents whose re-index did not finish are counted
+/// apart. It needs a host, as every <see cref="IHostedService"/> does. The documents come from the version store, so a corpus RAPTOR tree, which has no stamp
 /// there, is not counted.
 /// </remarks>
 internal sealed partial class EmbeddingModelStartupCheck(
@@ -95,7 +95,13 @@ internal sealed partial class EmbeddingModelStartupCheck(
 
     private async Task CountOtherModelsAsync(IServiceProvider services, string active, bool filtered, CancellationToken ct)
     {
-        var recorded = await services.GetRequiredService<IEmbeddingVersionStore>().GetAllAsync(ct).ConfigureAwait(false);
+        var all = await services.GetRequiredService<IEmbeddingVersionStore>().GetAllAsync(ct).ConfigureAwait(false);
+
+        // They can hold vectors of two models, whatever model their stamp names (#1367).
+        var recorded = all.Where(static r => !r.IsUnfinished).ToList();
+        if (recorded.Count < all.Count)
+            LogUnfinished(_logger, all.Count - recorded.Count, all.Count);
+
         var others = recorded
             .Where(r => !string.Equals(r.ModelId, active, StringComparison.Ordinal))
             .GroupBy(r => r.ModelId, StringComparer.Ordinal)
@@ -189,6 +195,11 @@ internal sealed partial class EmbeddingModelStartupCheck(
         Message = "The embedding model identity is unresolvable, so documents of another model cannot be counted. " +
             "Set EmbeddingVersioningOptions.ModelId.")]
     private static partial void LogModelUnknown(ILogger logger);
+
+    [LoggerMessage(EventId = 1104010, EventName = "unfinished_reindex", Level = LogLevel.Warning,
+        Message = "The re-index of {Count} of {Total} documents started and did not finish, or is still running. These documents can hold " +
+            "vectors of two embedding models, or miss chunks, until ReindexStaleAsync has finished them.")]
+    private static partial void LogUnfinished(ILogger logger, int count, int total);
 
     [LoggerMessage(EventId = 1104009, EventName = "embedding_model_check_failed", Level = LogLevel.Warning,
         Message = "Could not check which embedding models the stored documents were embedded with. Only this check is affected.")]
