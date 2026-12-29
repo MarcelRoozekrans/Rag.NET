@@ -114,6 +114,36 @@ public partial class ReindexStaleTests
             new RecordedProgress(), cancel.Token));
     }
 
+    [Fact]
+    public async Task ARunCancelledWhileItReadsTheList_DoesNotReportAResult()
+    {
+        using var cancel = new CancellationTokenSource();
+        var manager = MakeDataManager();
+        manager.GetDocumentsAsync(Arg.Any<CancellationToken>()).Returns(new CancellingList(cancel));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => RunAsync(
+            new FakeVersionStore(), manager, new(), new RecordedProgress(), cancel.Token));
+    }
+
+    /// <summary>Cancels the run when its documents are read.</summary>
+    private sealed class CancellingList(CancellationTokenSource cancel) : IReadOnlyList<DocumentSummary>
+    {
+        public int Count => 1;
+
+        public DocumentSummary this[int index] => new()
+        {
+            DocumentId = new DocumentId("doc-unstamped"), FileName = "a.txt", ChunkCount = 1, IngestedAt = DateTimeOffset.UnixEpoch,
+        };
+
+        public IEnumerator<DocumentSummary> GetEnumerator()
+        {
+            cancel.Cancel();
+            yield return this[0];
+        }
+
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
     private static Task<ReindexResult> RunAsync(
         IEmbeddingVersionStore versions, IRagDataManager? manager, EmbeddingVersioningOptions options,
         IProgress<ReindexProgress> progress, CancellationToken ct, FakeEmbedder? embedder = null)

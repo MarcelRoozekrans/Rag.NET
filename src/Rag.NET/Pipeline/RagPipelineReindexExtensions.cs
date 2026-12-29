@@ -409,8 +409,12 @@ public static class RagPipelineReindexExtensions
         {
             var stamped = new HashSet<string>(entries.Select(e => e.DocumentId), StringComparer.Ordinal);
             var documents = await manager.GetDocumentsAsync(ct).ConfigureAwait(false);
-            ct.ThrowIfCancellationRequested(); // a manager need not look at the token itself
-            return [.. (documents ?? []).Select(d => d.DocumentId.Value).Where(id => !stamped.Contains(id))];
+            IReadOnlyList<string> unstamped =
+                [.. (documents ?? []).Select(d => d.DocumentId.Value).Where(id => !stamped.Contains(id))];
+
+            // A manager need not look at the token itself, and a run without participants ends here.
+            ct.ThrowIfCancellationRequested();
+            return unstamped;
         }
 
         private async Task TryReindexAsync(
