@@ -83,7 +83,7 @@ public sealed partial class DiagnosticsRetrievalBehavior(
         {
             var result = results[i];
 
-            // The same three fields AuditChunkRef carries, under the same names, plus the text the
+            // The same four fields AuditChunkRef carries, under the same names, plus the text the
             // audit record deliberately never holds. The chunk's own text, not SearchResult's
             // CompressedText: the answer engine prefers the compressed view, but a trace is read to
             // find out what the chunk actually said, and substituting one for the other silently
@@ -93,6 +93,7 @@ public sealed partial class DiagnosticsRetrievalBehavior(
                 DocumentId = result.Chunk.DocumentId.Value,
                 ChunkIndex = result.Chunk.ChunkIndex,
                 Score = result.Score,
+                RelevanceScore = result.RelevanceScore,
                 Text = result.Chunk.Text,
             });
         }

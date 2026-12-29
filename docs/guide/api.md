@@ -96,6 +96,27 @@ Before 2.0 the requests carried only flat `topK` and `useHybridSearch` fields, h
 defaulted to on, and the stream endpoint was `GET /rag/ask/stream?query=...` with no options.
 Clients and servers must be upgraded together.
 
+### Results
+
+`/rag/retrieve` answers with `results` and `/rag/ask` with `answer` and `sources`. Both lists hold the
+same objects, in the order the in-process pipeline returns them;
+[what that order means](retrieval.md#searchresult) is the same here:
+
+```json
+{
+  "text": "The warranty covers parts for two years.",
+  "documentId": "warranty.md",
+  "chunkIndex": 3,
+  "score": 0.41,
+  "metadata": { "department": "support" },
+  "relevanceScore": 0.97
+}
+```
+
+`relevanceScore` is [the reranker's number](retrieval.md#reading-the-relevance) and `null` when the
+result has none, for example without a reranker on the server. A server before this field leaves it
+out, and the clients read that as `null` too.
+
 ### Authentication is a decision you have to make
 
 `AddRagNetApi` throws if you have not made it. An empty `ApiKeys` with `AllowAnonymous` left
@@ -204,6 +225,9 @@ are refused, with `INVALID_ARGUMENT` naming the fields, and
 Options the pipeline itself rejects, such as a negative `max_llm_calls`, and content no parser
 handles are `INVALID_ARGUMENT` too, where REST answers 422 and 400; a refused call is
 `RESOURCE_EXHAUSTED`.
+
+In a result, `relevance_score` is `optional` as well: it is unset when the result has
+[no relevance](retrieval.md#reading-the-relevance), so check its presence before you read it.
 
 `rag.proto` lives at `src/Rag.NET.Api.Grpc/Protos/rag.proto` in the repository. It is compiled
 into the package rather than shipped alongside it, so a non-.NET caller generating its own client

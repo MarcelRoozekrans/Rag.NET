@@ -7,7 +7,10 @@ internal static class SearchResultMapper
 {
     internal static SearchResultDto ToDto(SearchResult r) =>
         new(r.Chunk.Text, r.Chunk.DocumentId, r.Chunk.ChunkIndex, r.Score,
-            ToStringMetadata(r.Chunk.Metadata));
+            ToStringMetadata(r.Chunk.Metadata))
+        {
+            RelevanceScore = r.RelevanceScore,
+        };
 
     /// <summary>
     /// The REST wire format still carries metadata as strings (ToString is lossless as text but

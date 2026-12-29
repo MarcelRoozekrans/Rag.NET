@@ -180,7 +180,8 @@ public sealed class GrpcRagPipeline(RagService.RagServiceClient grpcClient) : IR
         return new SearchResult
         {
             Chunk = chunk,
-            Score = proto.Score
+            Score = proto.Score,
+            RelevanceScore = proto.HasRelevanceScore ? proto.RelevanceScore : null,
         };
     }
 }

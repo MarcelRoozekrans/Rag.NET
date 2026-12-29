@@ -136,4 +136,44 @@ public sealed class GrpcRagPipelineIntegrationTests : IAsyncLifetime
         Assert.Equal(0, first.Chunk.ChunkIndex);
         Assert.Equal(0.9, first.Score);
     }
+
+    /// <summary>One result a reranker scored and one it did not; zero is a relevance, not an absent one.</summary>
+    private static IReadOnlyList<SearchResult> ScoredAndUnscored() =>
+    [
+        new SearchResult
+        {
+            Chunk = new TextChunk { Text = "scored", DocumentId = new DocumentId("doc-1"), ChunkIndex = 0 },
+            Score = 0.4,
+            RelevanceScore = 0.0,
+        },
+        new SearchResult
+        {
+            Chunk = new TextChunk { Text = "unscored", DocumentId = new DocumentId("doc-2"), ChunkIndex = 0 },
+            Score = 0.9,
+        },
+    ];
+
+    [Fact]
+    public async Task RetrieveAsync_CarriesTheRelevance()
+    {
+        _pipeline.RetrieveAsync(Arg.Any<string>(), Arg.Any<RetrievalOptions?>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult(Result<IReadOnlyList<SearchResult>, RagError>.Success(ScoredAndUnscored())));
+
+        var result = await _grpcRagPipeline.RetrieveAsync("q", cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal([0.0, null], result.Value.Select(r => r.RelevanceScore));
+        Assert.Equal([0.4, 0.9], result.Value.Select(r => r.Score));
+    }
+
+    [Fact]
+    public async Task AskAsync_TheSourcesCarryTheRelevance()
+    {
+        _pipeline.AskAsync(Arg.Any<string>(), Arg.Any<RagOptions?>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult(new RagResponse { Answer = "42", Sources = ScoredAndUnscored() }));
+
+        var response = await _grpcRagPipeline.AskAsync("q", cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal([0.0, null], response.Sources.Select(r => r.RelevanceScore));
+    }
 }

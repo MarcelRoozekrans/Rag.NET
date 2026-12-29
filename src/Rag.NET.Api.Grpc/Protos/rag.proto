@@ -58,6 +58,8 @@ message SearchResultProto {
   int32  chunk_index = 3;
   double score       = 4;
   map<string,string> metadata = 5;
+  // The reranker's number, on its own scale. Unset when the result has none.
+  optional double relevance_score = 6;
 }
 
 message RetrieveResponse {

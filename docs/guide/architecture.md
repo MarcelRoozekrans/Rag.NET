@@ -202,7 +202,7 @@ public interface ICollectionManageable
 | `DocumentSection` | Parser output: `Text`, `DocumentId`, optional `HeadingLevel`, `Heading`, `PageNumber`, `SectionIndex` |
 | `TextChunk` | Chunker output: `Text`, `DocumentId`, `ChunkIndex`, `StartPosition`, `EndPosition`, `Metadata` |
 | `EmbeddedChunk` | Internal: `TextChunk` + `ReadOnlyMemory<float>` embedding |
-| `SearchResult` | Retrieval output: `TextChunk` + `double Score` |
+| `SearchResult` | Retrieval output: `TextChunk` + `double Score`, with the reranker's `double? RelevanceScore` and an optional `CompressedText` |
 | `IngestionResult` | `IngestAsync` return: `DocumentId` + `ChunksStored` |
 | `RagResponse` | `AskAsync` return: `string Answer` + `IReadOnlyList<SearchResult> Sources` |
 | `RerankResult` | Reranker output: `SearchResult` + `double RelevanceScore` |

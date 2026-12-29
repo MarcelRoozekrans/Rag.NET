@@ -654,7 +654,7 @@ The audit log captures every retrieval and answer event to a SQLite database. It
 | `RequestId` | `string` | Shared with the corresponding `AuditAnswerEvent` |
 | `Timestamp` | `DateTimeOffset` | UTC timestamp of the retrieval |
 | `CallerRoles` | `IReadOnlyList<string>` | Roles from `ICallerContext`, or empty list when RBAC is not active |
-| `Chunks` | `IReadOnlyList<AuditChunkRef>` | `DocumentId`, `ChunkIndex`, and `Score` for each returned chunk |
+| `Chunks` | `IReadOnlyList<AuditChunkRef>` | `DocumentId`, `ChunkIndex`, `Score` and the reranker's `RelevanceScore`, or null, for each returned chunk |
 | `Query` | `string?` | Raw query text — only populated when `LogQueryText = true` |
 
 **`AuditAnswerEvent`** — written after every `AskAsync` call:
@@ -719,7 +719,7 @@ CREATE TABLE retrieval_events (
     request_id   TEXT NOT NULL,
     timestamp    TEXT NOT NULL,   -- ISO 8601 UTC
     caller_roles TEXT NOT NULL,   -- JSON array of strings
-    chunks       TEXT NOT NULL,   -- JSON array of {documentId, chunkIndex, score}
+    chunks       TEXT NOT NULL,   -- JSON array of {DocumentId, ChunkIndex, Score, RelevanceScore}
     query        TEXT             -- NULL unless LogQueryText = true
 );
 

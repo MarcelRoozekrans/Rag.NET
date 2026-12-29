@@ -72,6 +72,25 @@ public sealed class SqliteAuditLogTests : IDisposable
     }
 
     [Fact]
+    public async Task LogRetrievalAsync_TheStoredChunksCarryTheRelevance()
+    {
+        await using var sut = CreateSut();
+        var ev = MakeRetrievalEvent() with
+        {
+            Chunks = [new AuditChunkRef { DocumentId = "doc1", ChunkIndex = 0, Score = 0.4, RelevanceScore = 0.9 }],
+        };
+
+        await sut.LogRetrievalAsync(ev, TestContext.Current.CancellationToken);
+
+        await using var conn = new SqliteConnection($"Data Source={_dbPath}");
+        await conn.OpenAsync(TestContext.Current.CancellationToken);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT chunks FROM retrieval_events";
+        var chunks = (string)(await cmd.ExecuteScalarAsync(TestContext.Current.CancellationToken))!;
+        Assert.Equal("""[{"DocumentId":"doc1","ChunkIndex":0,"Score":0.4,"RelevanceScore":0.9}]""", chunks);
+    }
+
+    [Fact]
     public async Task LogAnswerAsync_WritesRowToDatabase()
     {
         await using var sut = CreateSut();

@@ -44,6 +44,25 @@ public sealed class DiagnosticsRetrievalBehaviorTests
     }
 
     [Fact]
+    public async Task TheRelevance_IsRecordedBesideTheScore()
+    {
+        var collector = new TraceCollector(new RagTraceOptions(), new TraceRingBuffer(capacity: 10));
+        var behavior = new DiagnosticsRetrievalBehavior(collector);
+        using var activity = StartActivity();
+
+        await behavior.HandleAsync(
+            ContextFor("q"),
+            TestContext.Current.CancellationToken,
+            (_, _) => ValueTask.FromResult<IReadOnlyList<SearchResult>>(
+                [ResultFor("doc-a", 0, 0.42) with { RelevanceScore = 0.97 }, ResultFor("doc-b", 0, 0.91)]));
+
+        var trace = collector.Current(activity.TraceId.ToHexString());
+        Assert.NotNull(trace);
+        Assert.Equal([0.97, null], trace.Chunks.Select(c => c.RelevanceScore));
+        Assert.Equal([0.42, 0.91], trace.Chunks.Select(c => c.Score));
+    }
+
+    [Fact]
     public async Task WithContentCaptureOn_TheQueryAndTheChunkTextAreBothRecorded()
     {
         var options = new RagTraceOptions { CaptureQueryText = true, CaptureChunkText = true };

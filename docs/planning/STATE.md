@@ -1,5 +1,5 @@
 **Last updated:** 2026-12-29. Released: 3.17.0, with #1104 and #1386. **Next:** #1105, on
-`feat/1105-reranker-relevance`. Finished work is in [STATE-archive.md](STATE-archive.md).
+`feat/1105-relevance-score`. Finished work is in [STATE-archive.md](STATE-archive.md).
 
 **Step 2 of #1104 merged** as #1375, `c7b3c809`, on 2026-12-28, a `feat`. Every library writer of the vector
 store puts `embedding_model` on a copy of the chunk through `EmbeddingModelStamp`, GraphRAG's chunks and
@@ -33,15 +33,19 @@ such documents apart, and `StampStoredChunksAsync` leaves their chunks alone. Am
 CodeRabbit took two reviews.
 
 **#1105 is in progress,** chosen by the operator on 2026-12-29. [Its design](../plans/2026-12-29-reranker-relevance-time-weighting-design.md)
-is approved, all 13 decisions, with three amendments. Three pull requests, in this order:
-1. **In review** as #1389, from `feat/1105-reranker-relevance`, which also carries the design: the `fix`.
-   Parent-document retrieval and FLARE keep the rank order, and rank fusion keeps `CompressedText`. By
-   the operator's choice also: `UseRaptor` places its retrieval step inside reranking, and CRAG's
-   `Append` returns its results best first. Compression in retrieval runs before reranking; the docs
-   now say so, and #1388 covers moving it. FLARE's benchmark arm has no pinned figure until it is measured with the merge by rank.
-2. `feat`: `SearchResult.RelevanceScore` on every surface.
-3. `feat`: `TimeWeightingBehavior` and `RetrievalOptions.TimeWeightingHalfLife`, proto field 31, because
+is approved: 13 decisions and four amendments. Three pull requests, in this order:
+1. **Merged** as #1389, `2d35792a`, on 2026-12-29, a `fix`. Parent-document retrieval and FLARE keep the
+   rank order, and rank fusion keeps the result it found first, `CompressedText` included. By the
+   operator's choice `UseRaptor` places its retrieval step inside reranking, and CRAG's `Append` returns
+   its results best first. Compression in retrieval runs before reranking; #1388 covers moving it. The
+   FLARE benchmark arm has no pinned figure until it is measured again. CodeRabbit took four reviews.
+2. **In review**, on `feat/1105-relevance-score`, the `feat`: `SearchResult.RelevanceScore` on every surface,
+   by decisions 1, 10, 11 and 12. Null after deep research with sub-queries. FLARE keeps each source's own
+   value, as it does for `Score`, so after a lookahead the values can belong to different queries.
+3. **Next**, `feat`: `TimeWeightingBehavior` and `RetrievalOptions.TimeWeightingHalfLife`, proto field 31, because
    gergroen's #1345 uses 30. Then add the 4.0.0 default of `TimeWeightedOptions.Mode` to #1157.
+   `DocumentedBehaviorOrderTests` fails until the new step is in both guides. A cached result with a
+   future date in its pool can go out of date, amendment 4.
 
 **#1386 merged** as #1387, `25bc150f`, on 2026-12-29, a `fix`; #1386 is closed. Released in 3.17.0.
 The operator chose the refusal. `RaptorSummaryReembedder` fails a document that has per-document
@@ -145,6 +149,8 @@ closes #1038 and #1069.
   #1103's `ModelFailureHandling`.
 - The docs site's lockfile has 18 open npm alerts on 2026-12-29, one critical: websocket-driver,
   domutils, parse5 and css-what. No NuGet package is affected.
+- #1393: deep research, FLARE and time weighting order the results after Lost-in-the-Middle has placed
+  them, and the first two read its positions as ranks. Needs a decision on where the placement belongs.
 - Blocked: #1207, remove the simulator's store-certificate override once dotnet/aspnetcore#70027
   ships.
 - 4.0.0: every breaking change waits for #1157. Each one ships first as a non-breaking 3.x step.
