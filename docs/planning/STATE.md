@@ -1,5 +1,5 @@
-**Last updated:** 2026-12-29. Released: 3.16.1, with #1381. **Next:** #1367, on
-`fix/1367-stale-stamp-before-write`. Finished work is in [STATE-archive.md](STATE-archive.md).
+**Last updated:** 2026-12-29. Released: 3.16.1, with #1381. **Next:** #1386, on
+`fix/1386-lost-raptor-summaries`. Finished work is in [STATE-archive.md](STATE-archive.md).
 
 **Step 2 of #1104 merged** as #1375, `c7b3c809`, on 2026-12-28, a `feat`. Every library writer of the vector
 store puts `embedding_model` on a copy of the chunk through `EmbeddingModelStamp`, GraphRAG's chunks and
@@ -25,11 +25,18 @@ Weaviate and Redis throw it when they cannot filter on the key. `EmbeddingModelS
 documents per other model and chunks without one. `ReindexStaleAsync` reports `ReindexProgress`. 4.0.0
 turns the filter on, #1157. CodeRabbit took four reviews.
 
-**#1367, built** on `fix/1367-stale-stamp-before-write`, 2026-12-29, waiting for CI and CodeRabbit. The operator
-chose the unfinished stamp over removing it: `ReindexStaleAsync` writes the run's model with dimension 0
-before the first write of every document it overwrites, and the real stamp at the end, so a failed or
-cancelled document is stale for every model and every run retries it. The startup check counts such
-documents apart, and `StampStoredChunksAsync` leaves their chunks alone. Amendment 14 of the design.
+**#1367 merged** as #1385, `b4a617b6`, on 2026-12-29, a `fix`; #1367 is closed. It is in release PR #1383. The
+operator chose the unfinished stamp over removing it: `ReindexStaleAsync` writes the run's model with
+dimension 0 before the first write of every document it overwrites, and the real stamp at the end, so a
+failed or cancelled document is stale for every model and every run retries it. The startup check counts
+such documents apart, and `StampStoredChunksAsync` leaves their chunks alone. Amendment 14 of the design.
+CodeRabbit took two reviews.
+
+**#1386 is in review**, a `fix` on `fix/1386-lost-raptor-summaries`. The operator chose the refusal on
+2026-12-29. `RaptorSummaryReembedder` fails a document that has per-document summaries when
+`DocumentReplacement.WritesFirst` says the store would delete it first, before anything is embedded,
+stamped or deleted, with a message to re-ingest it. Only custom stores are affected. GraphRAG needs no
+refusal: its retry already fails through the graph's contributions. Amendment 15 of the design.
 
 **#1381 merged**, `29b24d3d`, on 2026-12-29, a `fix` for both retrieval caches. Each key names every option
 the cached search reads, and a test lists all of `RetrievalOptions`, so a new option has to join a key
@@ -122,7 +129,7 @@ closes #1038 and #1069.
 
 **Open work:**
 - gergroen's #1344 and #1345 add public API and need the operator's request before a merge.
-- Features: #1104, #1105, #1107, #1108 and #1235. #1107 and #1108 can reuse #1106's call budgets and
+- Features: #1105, #1107, #1108 and #1235. #1107 and #1108 can reuse #1106's call budgets and
   #1103's `ModelFailureHandling`.
 - Blocked: #1207, remove the simulator's store-certificate override once dotnet/aspnetcore#70027
   ships.

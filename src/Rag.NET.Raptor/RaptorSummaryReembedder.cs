@@ -25,7 +25,9 @@ namespace Rag.NET.Raptor;
 /// <para>
 /// <b>Summaries exist only in the vector store,</b> so they are handed to the run as
 /// <see cref="IReindexWrite.DocumentChunks"/>, whose remarks say when the run overwrites them in
-/// place. When it cannot, it deletes the document first, and a failed write then loses them.
+/// place. When it cannot, it would delete the document first, and a failed write would lose them
+/// while the retry finds none and reports the document as re-indexed. A document with summaries is
+/// therefore refused there, before anything is embedded or written, and has to be re-ingested (#1386).
 /// </para>
 /// <para>
 /// <b>The corpus tree of <see cref="RaptorTreeScope.Corpus"/> and the leaves</b> belong to no document
@@ -91,6 +93,14 @@ internal sealed partial class RaptorSummaryReembedder(
             return null;
         }
 
+        // The run replaces everything under the document's id with these chunks, and any that another
+        // participant adds.
+        var indices = new SortedSet<int>(leaves.Concat(summaries).Select(c => c.ChunkIndex));
+        if (!DocumentReplacement.WritesFirst(store, ReplacedDocument.Whole(documentId), indices))
+        {
+            throw new InvalidOperationException(DeletesFirstMessage());
+        }
+
         var vectors = await embedding.EmbedDocumentsAsync([.. summaries.Select(s => s.Text)], cancellationToken)
             .ConfigureAwait(false);
         var embedded = new List<EmbeddedChunk>(summaries.Count);
@@ -110,6 +120,11 @@ internal sealed partial class RaptorSummaryReembedder(
                 + $"key. It does not implement {nameof(IChunkLookup)}, or its "
                 + $"{nameof(IChunkLookup.SupportsLookupOfEveryChunk)} is false. The document is left as it is rather than "
                 + "stored without its summaries. Re-ingest it instead.";
+
+    private string DeletesFirstMessage() =>
+        $"RAPTOR's summaries cannot be re-embedded in place: {store.GetType().Name} cannot delete a range of chunk indices, "
+        + "or holds sparse vectors it can neither clear nor replace, so the document would have to be deleted first, and a "
+        + "failed write would lose the summaries. The document is left as it is. Re-ingest it instead.";
 
     /// <summary>
     /// The summaries of the tree over <paramref name="leaves"/>, without the tail of an older one.

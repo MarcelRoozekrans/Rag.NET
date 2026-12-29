@@ -90,17 +90,14 @@ internal static class DocumentReplacement
         IReadOnlyList<ReplacedDocument> replaced,
         CancellationToken cancellationToken)
     {
-        // A dense write leaves the previous sparse vectors on the rewritten indices unless it
-        // replaces the whole chunk; only then is there something to clear after writing first.
-        var clearsSparse = HoldsSparseVectors(store) && !DenseWriteReplacesSparseVectors(store);
-        var canWriteFirst = !clearsSparse || SupportsDeleteSparseVectors(store);
+        var clearsSparse = LeavesSparseVectors(store);
         var indices = IndicesByDocument(chunks, replaced);
 
         var writtenFirst = new List<ReplacedDocument>(replaced.Count);
         var deletedFirst = new Dictionary<string, List<EmbeddedChunk>>(StringComparer.Ordinal);
         foreach (var document in replaced)
         {
-            if (canWriteFirst && CanTrimAfterWrite(store, document, indices[document.DocumentId]))
+            if (WritesFirst(store, document, indices[document.DocumentId]))
                 writtenFirst.Add(document);
             else
                 deletedFirst.Add(document.DocumentId, []);
@@ -129,6 +126,24 @@ internal static class DocumentReplacement
                 await store.StoreAsync(own, cancellationToken).ConfigureAwait(false);
         }
     }
+
+    /// <summary>
+    /// Whether <see cref="StoreReplacingAsync(IVectorStore, IReadOnlyList{EmbeddedChunk}, IReadOnlyList{ReplacedDocument}, CancellationToken)"/>
+    /// writes the document before it removes anything of it. When it does not, a failed write loses
+    /// what was stored, so a caller whose chunks exist nowhere else asks this first (#1386).
+    /// </summary>
+    /// <param name="store">The store written to.</param>
+    /// <param name="document">The document to replace, with the range that is replaced.</param>
+    /// <param name="indices">The chunk indices of the document's new version.</param>
+    internal static bool WritesFirst(IVectorStore store, ReplacedDocument document, SortedSet<int> indices) =>
+        (!LeavesSparseVectors(store) || SupportsDeleteSparseVectors(store)) && CanTrimAfterWrite(store, document, indices);
+
+    /// <summary>
+    /// Whether a dense write leaves the previous sparse vectors on the rewritten indices, so that
+    /// they have to be cleared after writing first.
+    /// </summary>
+    private static bool LeavesSparseVectors(IVectorStore store) =>
+        HoldsSparseVectors(store) && !DenseWriteReplacesSparseVectors(store);
 
     /// <summary>
     /// Removes the document's chunks in its range, or the whole document on a store that cannot

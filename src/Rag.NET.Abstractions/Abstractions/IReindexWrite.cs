@@ -22,7 +22,10 @@ public interface IReindexWrite
     /// <see cref="IVectorStore.SupportsDeleteChunkIndexRange"/>, and when a store that holds sparse
     /// vectors can clear them, <see cref="ISparseSearchable.SupportsDeleteSparseVectors"/>, or
     /// replaces them on a dense write, <see cref="ISparseSearchable.DenseWriteReplacesSparseVectors"/>.
-    /// Otherwise it deletes the document first, and a failed write can lose them.
+    /// Otherwise it deletes the document first, and a failed write can lose them. A participant that
+    /// could not tell afterwards that they are gone throws from
+    /// <see cref="IReindexParticipant.PrepareDocumentAsync"/> instead, as RAPTOR does for its
+    /// summaries (#1386): the document then fails with nothing changed.
     /// </para>
     /// </remarks>
     IReadOnlyList<EmbeddedChunk> DocumentChunks => [];

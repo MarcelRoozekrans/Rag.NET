@@ -492,8 +492,15 @@ cancelled leaves the summaries in the store, and the next run finishes the docum
 a vector store that can delete a range of chunk indices and, if it holds sparse vectors, can clear or
 replace those, as every bundled store can.
 
-Otherwise the document is deleted first, and a write that fails after that loses its summaries:
-re-ingest it.
+**On any other store the run leaves a document with summaries alone.** It would have to delete the
+document first, and a failed write would lose the summaries. The document is listed in `Failed` with a
+message to re-ingest it, and nothing about it changes: it keeps its vectors and its old stamp, so every
+run on the new model lists it until you re-ingest it. When that ingest fails, repeat it before the next
+re-index: it can have deleted the summaries, and the re-index then stores the leaves alone. A document
+without summaries is re-indexed as usual.
+
+Earlier releases did delete such a document first. After a write that failed or was cancelled, a later
+run could report it as re-indexed without its summaries (#1386). Re-ingest those documents.
 
 **If you recreate the collection, re-ingest instead.** This holds for per-document trees. A switch to a model with another vector width
 needs a new collection on Qdrant and pgvector, and the summaries go with the old one. The re-index
