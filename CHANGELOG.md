@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.16.1](https://github.com/MarcelRoozekrans/Rag.NET/compare/v3.16.0...v3.16.1) (2026-12-29)
+
+
+### Bug Fixes
+
+* key the retrieval caches on every option, and skip the result cache with guards ([#1381](https://github.com/MarcelRoozekrans/Rag.NET/issues/1381)) ([29b24d3](https://github.com/MarcelRoozekrans/Rag.NET/commit/29b24d3d1f94a420faada5959fa85d6ab7d1cca8))
+
 ## [3.16.0](https://github.com/MarcelRoozekrans/Rag.NET/compare/v3.15.0...v3.16.0) (2026-12-29)
 
 
