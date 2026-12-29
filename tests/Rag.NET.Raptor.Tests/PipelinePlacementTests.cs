@@ -45,7 +45,7 @@ public sealed class PipelinePlacementTests
     }
 
     [Fact]
-    public void UseRaptor_WithNoPipelineDelegates_PlacesRetrievalBehaviourBeforeReranking()
+    public void UseRaptor_WithNoPipelineDelegates_PlacesRetrievalBehaviourInsideReranking()
     {
         // TreeScope = PerDocument: see UseRaptor_WithNoPipelineDelegates_PlacesIngestionBehaviourAfterEmbedding (#331).
         var services = new ServiceCollection();
@@ -55,7 +55,7 @@ public sealed class PipelinePlacementTests
 
         Assert.Contains(typeof(RaptorRetrievalBehavior), types);
         Assert.Equal(
-            types.IndexOf(typeof(RerankingBehavior)) - 1,
+            types.IndexOf(typeof(RerankingBehavior)) + 1,
             types.IndexOf(typeof(RaptorRetrievalBehavior)));
     }
 
@@ -129,13 +129,13 @@ public sealed class PipelinePlacementTests
         services.AddRagNet(rag =>
         {
             rag.UseRaptor(o => o.TreeScope = RaptorTreeScope.PerDocument);
-            rag.ConfigureRetrievalPipeline(p => p.Move<RaptorRetrievalBehavior>(after: typeof(RerankingBehavior)));
+            rag.ConfigureRetrievalPipeline(p => p.Move<RaptorRetrievalBehavior>(before: typeof(RerankingBehavior)));
         });
 
         var retrieval = RetrievalChain(services);
 
         Assert.Equal(1, retrieval.Count(t => t == typeof(RaptorRetrievalBehavior)));
-        Assert.Equal(retrieval.IndexOf(typeof(RerankingBehavior)) + 1, retrieval.IndexOf(typeof(RaptorRetrievalBehavior)));
+        Assert.Equal(retrieval.IndexOf(typeof(RerankingBehavior)) - 1, retrieval.IndexOf(typeof(RaptorRetrievalBehavior)));
     }
 
     /// <summary>

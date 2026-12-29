@@ -1316,7 +1316,7 @@ CRAG scores the relevance of retrieved results using one of two strategies:
 | `CragFallbackMode` | Behaviour when score < threshold |
 |-------------------|----------------------------------|
 | `Replace` (default) | Discards vector results; returns web results only |
-| `Append` | Returns vector results + web results merged |
+| `Append` | Returns vector results + web results merged, ordered by `Score`, best first. With a reranker registered, the reranker then orders them |
 
 The fallback is recorded in `RetrievalContext.Extensions["crag_triggered"]` (`"true"` / `"false"`).
 

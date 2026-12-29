@@ -286,7 +286,7 @@ services.AddSingleton<MyRaptorBehavior>();
 services.AddRagNet(rag => rag
     .UseRaptor(leafStorePath: "raptor-leaves.db")
     .ConfigureIngestionPipeline(p => p.Replace<RaptorIngestionBehavior, MyRaptorBehavior>())
-    .ConfigureRetrievalPipeline(p => p.Move<RaptorRetrievalBehavior>(after: typeof(RerankingBehavior))));
+    .ConfigureRetrievalPipeline(p => p.Move<RaptorRetrievalBehavior>(before: typeof(RerankingBehavior))));
 
 public sealed class MyRaptorBehavior : IIngestionBehavior
 {

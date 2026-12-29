@@ -162,3 +162,17 @@ Each step is one pull request with its failing tests first.
 - Requests that differ in half-life, and hosts that differ in `Mode` or `RankK`, do not share a cached
   result. A request without any of them keeps its old key.
 - With nothing registered the default chain returns what it returned before.
+
+## Amendments
+
+Chosen by the operator on 2026-12-29, while building step 1.
+
+1. **RAPTOR runs inside reranking.** `Boost` sorts by `Score`, and `UseRaptor` placed it outside
+   `RerankingBehavior`, so it undid the reranker as well. Its documentation already said that boosts
+   settle before reranking. `UseRaptor` now places it directly inside. An explicit placement by the
+   host still wins.
+2. **CRAG's `Append` returns its results best first.** Web results came after three times `TopK` local
+   ones and reached the answer only because parent-document retrieval sorted by `Score`. The union is
+   now ordered by `Score`, and a local result wins a tie.
+3. **Compression in retrieval keeps its place for now.** It runs before reranking, not after it as its
+   documentation said. The documentation is corrected; moving the step is #1388.

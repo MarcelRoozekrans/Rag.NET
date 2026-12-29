@@ -33,12 +33,12 @@ such documents apart, and `StampStoredChunksAsync` leaves their chunks alone. Am
 CodeRabbit took two reviews.
 
 **#1105 is in progress,** chosen by the operator on 2026-12-29. [Its design](../plans/2026-12-29-reranker-relevance-time-weighting-design.md)
-is approved, all 13 decisions. No product code exists yet. Three pull requests, in this order:
-1. **Next**, on `feat/1105-reranker-relevance`, which also carries the design: the `fix`.
-   `ParentDocumentRetrievalBehavior` and `FlareAnswerEngine.MergeSources` sort by `Score` and undo the
-   reranker; `RrfMerger.MergeMany` drops `CompressedText`. Scratch tests, since removed, reproduced the
-   first and the last; FLARE is from reading the code. `post-retrieval.md` and the diagram in
-   `architecture.md` have the execution order wrong.
+is approved, all 13 decisions, with three amendments. Three pull requests, in this order:
+1. **In review**, from `feat/1105-reranker-relevance`, which also carries the design: the `fix`.
+   Parent-document retrieval and FLARE keep the rank order, and rank fusion keeps `CompressedText`. By
+   the operator's choice also: `UseRaptor` places its retrieval step inside reranking, and CRAG's
+   `Append` returns its results best first. Compression in retrieval runs before reranking; the docs
+   now say so, and #1388 covers moving it. FLARE's pinned benchmark figure predates the merge by rank.
 2. `feat`: `SearchResult.RelevanceScore` on every surface.
 3. `feat`: `TimeWeightingBehavior` and `RetrievalOptions.TimeWeightingHalfLife`, proto field 31, because
    gergroen's #1345 uses 30. Then add the 4.0.0 default of `TimeWeightedOptions.Mode` to #1157.

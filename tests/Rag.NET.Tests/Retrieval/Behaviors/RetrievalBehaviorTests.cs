@@ -261,6 +261,28 @@ public class RetrievalBehaviorTests
         Assert.Equal("doc-0-0, doc-1-0", string.Join(", ", output.Select(r => r.Chunk.Text)));
     }
 
+    /// <summary>
+    /// CRAG returns its web results in their ranked place, so parent-document retrieval, which keeps the
+    /// first TopK, does not always cut them (#1105).
+    /// </summary>
+    [Fact]
+    public async Task ParentDocument_WhenCragAppendsWebResults_TheyCanStillWinAPlace()
+    {
+        var webSearch = Substitute.For<IWebSearch>();
+        webSearch.SearchAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<IReadOnlyList<SearchResult>>([MakeResult("web", 0, 0.95)]));
+        var crag = new CorrectiveRagBehavior { WebSearch = webSearch };
+        var parents = new ParentDocumentRetrievalBehavior { ParentStore = new InMemoryParentChunkStore() };
+        var local = Enumerable.Range(0, 6).Select(i => MakeResult($"doc-{i}", 0, 0.3 - (i * 0.01))).ToList();
+
+        var output = await parents.HandleAsync(
+            MakeCtx(new RetrievalOptions { TopK = 2, UseCrag = true, CragFallbackMode = CragFallbackMode.Append }),
+            TestContext.Current.CancellationToken,
+            (ctx, ct) => crag.HandleAsync(ctx, ct, NextReturning(local)));
+
+        Assert.Equal("web-0, doc-0-0", string.Join(", ", output.Select(r => r.Chunk.Text)));
+    }
+
     /// <summary>Runs the parent step around the reranking step, as the default chain does.</summary>
     private static async Task<IReadOnlyList<SearchResult>> RetrieveParentsAsync(
         IParentChunkStore store, IReadOnlyList<SearchResult> children, int topK, IReranker? reranker)

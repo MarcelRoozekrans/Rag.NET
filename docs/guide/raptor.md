@@ -159,7 +159,7 @@ which put `raptorcorpus − raptor` at +0.0000 on 50 queries and was simply unde
 services.AddRagNet(rag => rag.UseRaptor(leafStorePath: "raptor-leaves.db"));
 ```
 
-That is the whole registration. `UseRaptor` places `RaptorIngestionBehavior` directly after `EmbeddingBehavior` and `RaptorRetrievalBehavior` directly before `RerankingBehavior` — the two positions described under [Pipeline Positioning](#pipeline-positioning) — so the call enables RAPTOR rather than merely registering it. `leafStorePath` is required here because the default `TreeScope` is `Corpus`; see [Tree Scope](#tree-scope) for what that buys you and how to opt out of it.
+That is the whole registration. `UseRaptor` places `RaptorIngestionBehavior` directly after `EmbeddingBehavior` and `RaptorRetrievalBehavior` directly inside `RerankingBehavior` — the two positions described under [Pipeline Positioning](#pipeline-positioning) — so the call enables RAPTOR rather than merely registering it. `leafStorePath` is required here because the default `TreeScope` is `Corpus`; see [Tree Scope](#tree-scope) for what that buys you and how to opt out of it.
 
 ### Choosing the positions yourself
 
@@ -171,7 +171,7 @@ services.AddRagNet(
     ingestion: pipeline => pipeline
         .Add<RaptorIngestionBehavior>(after: typeof(EmbeddingBehavior)),
     retrieval: pipeline => pipeline
-        .Add<RaptorRetrievalBehavior>(before: typeof(RerankingBehavior))
+        .Add<RaptorRetrievalBehavior>(after: typeof(RerankingBehavior))
 );
 ```
 
@@ -182,10 +182,10 @@ From 4.0 those delegates run after `configure`, and this form stops overriding `
 ```csharp
 services.AddRagNet(rag => rag
     .UseRaptor(leafStorePath: "raptor-leaves.db")
-    .ConfigureRetrievalPipeline(p => p.Move<RaptorRetrievalBehavior>(after: typeof(RerankingBehavior))));
+    .ConfigureRetrievalPipeline(p => p.Move<RaptorRetrievalBehavior>(before: typeof(RerankingBehavior))));
 ```
 
-`Move` places a behaviour that is already in the chain; `Add` would keep the first position. Keep `RaptorRetrievalBehavior` outside `EnsembleBehavior`, which answers hybrid queries without calling the behaviours inside it. Keep `RaptorIngestionBehavior` between `EmbeddingBehavior` and `SparseEmbeddingBehavior`: the summaries it adds need their dense vectors, and `StorageBehavior` stores no sparse vectors for a document whose sparse and dense counts differ. See [Changing the chain](architecture.md#changing-the-chain) for `Replace`, `TryAdd` and the warnings a missing anchor logs.
+`Move` places a behaviour that is already in the chain; `Add` would keep the first position. The position in this example, outside `RerankingBehavior`, is where `UseRaptor` used to place it. There `Boost` sorts by the store's score after reranking, which undoes the reranker's order. Keep `RaptorRetrievalBehavior` outside `EnsembleBehavior`, which answers hybrid queries without calling the behaviours inside it. Keep `RaptorIngestionBehavior` between `EmbeddingBehavior` and `SparseEmbeddingBehavior`: the summaries it adds need their dense vectors, and `StorageBehavior` stores no sparse vectors for a document whose sparse and dense counts differ. See [Changing the chain](architecture.md#changing-the-chain) for `Replace`, `TryAdd` and the warnings a missing anchor logs.
 
 `UseRaptor` throws `InvalidOperationException` if it is called on a `RagBuilder` that did not come from `AddRagNet`, since there is no pipeline to place anything in. It no longer returns quietly having enabled nothing.
 
@@ -352,7 +352,7 @@ Retrieval:  VectorStore → Ensemble → Filter → [RAPTOR] → Rerank → ...
 
 RAPTOR ingestion runs **after** EmbeddingBehavior (needs embeddings) and **before** StorageBehavior (adds summary chunks to the batch).
 
-RAPTOR retrieval runs **before** RerankingBehavior (score adjustments should happen before reranking) and after the vector store returns results.
+RAPTOR retrieval runs after the vector store returns results and **before** reranking: `Boost` and `Filter` decide which candidates the reranker sees, and the reranker decides their order. In the behavior chain, which lists the outermost behavior first, that is directly inside `RerankingBehavior`. With a reranker, `Boost` can therefore bring a summary into the candidates but not above a result the reranker prefers.
 
 These are the positions `UseRaptor` places both behaviours at. Pass the `ingestion:` / `retrieval:` delegates only when you want different ones.
 

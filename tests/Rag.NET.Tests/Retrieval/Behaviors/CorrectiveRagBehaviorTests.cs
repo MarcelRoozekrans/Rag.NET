@@ -126,6 +126,26 @@ public class CorrectiveRagBehaviorTests
         Assert.Equal(2, output.Count);
     }
 
+    [Fact]
+    public async Task HandleAsync_LowRelevance_Append_OrdersByScoreAndLocalWinsATie()
+    {
+        var webSearch = Substitute.For<IWebSearch>();
+        webSearch.SearchAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<IReadOnlyList<SearchResult>>(
+                [MakeResult("web-1", 0, 0.9, "x"), MakeResult("web-2", 0, 0.2, "x")]));
+        var sut = new CorrectiveRagBehavior { WebSearch = webSearch };
+        var ctx = MakeCtx(
+            new RetrievalOptions { UseCrag = true, CragScoreThreshold = 0.5f, CragFallbackMode = CragFallbackMode.Append },
+            query: "specific topic search");
+
+        var output = await sut.HandleAsync(
+            ctx,
+            TestContext.Current.CancellationToken,
+            NextReturning([MakeResult("doc-1", 0, 0.3, text: "y"), MakeResult("doc-2", 0, 0.2, text: "y")]));
+
+        Assert.Equal("web-1, doc-1, doc-2, web-2", string.Join(", ", output.Select(r => r.Chunk.DocumentId.Value)));
+    }
+
     // ── Web search throws: graceful degradation ───────────────────────────────
 
     [Fact]

@@ -1,3 +1,8 @@
+using Microsoft.Extensions.AI;
+using Microsoft.Extensions.DependencyInjection;
+using NSubstitute;
+using Rag.NET.Abstractions;
+using Rag.NET.DependencyInjection;
 using Rag.NET.Models;
 using Rag.NET.Models.Options;
 using Rag.NET.Retrieval;
@@ -281,6 +286,52 @@ public class RaptorRetrievalBehaviorTests
         },
         Score = score,
     };
+
+    /// <summary>
+    /// The boost settles before the reranker sees the candidates, as the guide says. Outside the
+    /// reranker it sorted by the store's score and undid the reranker's order (#1105).
+    /// </summary>
+    [Fact]
+    public async Task UseRaptor_BoostWithAReranker_KeepsTheRerankersOrder()
+    {
+        IReadOnlyList<SearchResult> stored = CreateResults();
+        var store = Substitute.For<IVectorStore>();
+        store.SearchAsync(Arg.Any<ReadOnlyMemory<float>>(), Arg.Any<SearchOptions>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult(stored));
+        var embedder = Substitute.For<IEmbeddingGenerator<string, Embedding<float>>>();
+        embedder.GenerateAsync(Arg.Any<IEnumerable<string>>(), Arg.Any<EmbeddingGenerationOptions?>(), Arg.Any<CancellationToken>())
+            .Returns(new GeneratedEmbeddings<Embedding<float>>([new Embedding<float>(new float[] { 1f, 0f })]));
+
+        var services = new ServiceCollection();
+        services.AddSingleton(store);
+        services.AddSingleton(embedder);
+        services.AddRagNet(rag => rag
+            .UseReranking<ReversingReranker>()
+            .UseRaptor(
+                o => o.TreeScope = RaptorTreeScope.PerDocument,
+                o =>
+                {
+                    o.Mode = RaptorRetrievalMode.Boost;
+                    o.SummaryBoostFactor = 1.01;
+                }));
+        await using var provider = services.BuildServiceProvider();
+
+        var result = await provider.GetRequiredService<IRetriever>().RetrieveAsync(
+            "q", new RetrievalOptions { TopK = 3 }, TestContext.Current.CancellationToken);
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal(
+            "summary level 2, summary level 1, leaf content",
+            string.Join(", ", result.Value.Select(r => r.Chunk.Text)));
+    }
+
+    private sealed class ReversingReranker : IReranker
+    {
+        public Task<IReadOnlyList<RerankResult>> RerankAsync(
+            string query, IReadOnlyList<SearchResult> results, CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<RerankResult>>(
+                [.. results.Select((r, i) => new RerankResult { SearchResult = r, RelevanceScore = i })]);
+    }
 
     private static RetrievalContext CreateContext(int topK) => new()
     {
