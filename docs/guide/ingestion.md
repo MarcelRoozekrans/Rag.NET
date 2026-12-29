@@ -977,13 +977,22 @@ var result = await pipeline.ReindexStaleAsync(serviceProvider, cancellationToken
 // result.Unstamped     — documents with no stamp that this run left alone (needs a data manager)
 ```
 
+To follow a long run, pass an `IProgress<ReindexProgress>`:
+
+```csharp
+var progress = new Progress<ReindexProgress>(p => Console.WriteLine($"{p.Done}/{p.Total} {p.DocumentId}"));
+var tracked = await pipeline.ReindexStaleAsync(serviceProvider, ingestionOptions: null, progress, cancellationToken);
+```
+
+It reports before each document and once after the last, when `DocumentId` is null. `Total` counts the documents the run looks at: the stale ones and, with `IncludeUnstamped`, also those without a stamp and the current ones it checks. Without a data manager it is zero. What a package re-embeds once per run, such as RAPTOR's corpus tree, comes after the last report. A cancelled run can be started again: finished documents carry the new stamp, so it goes on with the others, and only the document it was working on is embedded again.
+
 A document is stale when its stamped model identity differs from the current one, or when its stamped dimension differs from the current model's output dimension (learned by embedding one constant probe text — a single extra embedding call per run, only made when at least one stamp matches the current model id). Stale documents are re-embedded from the chunk text stored by the `IRagDataManager`, the new vectors replace the old ones, anything else stored under the document's id is removed (so surplus stale chunks under higher chunk indices cannot survive), and the stamp is updated. The new vectors are written first and leftovers removed after, so a failed write never leaves the store without the document. This needs a store that can delete a range of chunk indices and, if it holds sparse vectors, can clear or replace those, as every bundled store can. Otherwise the document is deleted first. A document whose run failed can still hold old vectors: they are not comparable with the new model's queries, and a query of another width skips them or fails, until a later run finishes the document. If you go back to the old model after a failed write instead, re-ingest that document, because its old stamp makes it look fresh (#1367). Re-embedding honours `IngestionOptions.EmbedBatchSize`. When a sparse encoder (`ISparseEmbeddingGenerator`) and a sparse-capable store are both registered, sparse vectors are regenerated from the same text; a sparse failure is logged and the dense re-index still succeeds. BM25 needs no re-index (the text is unchanged).
 
 An overload taking explicit dependencies (`versionStore`, `embedder`, `vectorStore`, `dataManager`, options) is available for non-DI composition, mirroring `IngestFromProviderAsync`. It covers the vector store only; to re-embed the stores described below as well, use the overload that also takes `participants`.
 
 ### Which model embedded a chunk
 
-With `UseEmbeddingVersioning` on, each chunk in the vector store carries the model identity that was active when it was stored, in `embedding_model`. It is the identity in the document's stamp, `#purpose=<profile>` included. Summaries from a separate `RaptorOptions.SummaryEmbedder` carry it too, not the summary embedder's own name, so that embedder has to be the same model. Ingestion, `ReindexStaleAsync`, the RAPTOR tree rebuilder, GraphRAG's chunk store and persistent conversation memory all write it, as the container builds them. A `RaptorTreeRebuilder`, `GraphChunkRoutingBehavior` or `PersistentConversationMemory` that you construct yourself does not. No search filters on it by default; you can, with `SearchOptions.MetadataFilter`, on a store that can filter on the key.
+With `UseEmbeddingVersioning` on, each chunk in the vector store carries the model identity that was active when it was stored, in `embedding_model`. It is the identity in the document's stamp, `#purpose=<profile>` included. Summaries from a separate `RaptorOptions.SummaryEmbedder` carry it too, not the summary embedder's own name, so that embedder has to be the same model. Ingestion, `ReindexStaleAsync`, the RAPTOR tree rebuilder, GraphRAG's chunk store and persistent conversation memory all write it, as the container builds them. A `RaptorTreeRebuilder`, `GraphChunkRoutingBehavior` or `PersistentConversationMemory` that you construct yourself does not. No search filters on it by default; [`SearchActiveModelOnly`](#searching-only-the-active-model) makes dense search do so.
 
 Only the vector store's copy of a chunk has the key. The keyword index and the data manager keep the chunk without it, so a keyword hit does not carry it and a dense hit does. The key is reserved: a data provider that sets `embedding_model` itself now fails at ingest, as for every key in `ReservedMetadataKeys`, whether or not versioning is on.
 
@@ -1003,6 +1012,54 @@ ChunkStampResult stamps = await pipeline.StampStoredChunksAsync(serviceProvider,
 - Of a federated store it stamps the primary, the member that ingestion writes to. A graph chunk store of its own is not covered, and neither is RAPTOR's leaf store.
 
 **Where the call cannot stamp a chunk, re-embed it.** With `o.IncludeUnstamped = true` and a data manager, `ReindexStaleAsync` also looks at documents whose own stamp is current. It reads the document's first chunk, its first RAPTOR summary and its first graph chunk in a shared store, and re-indexes the document when one of them has no `embedding_model`. That costs one lookup per document. The document's own stamp is removed just before the first write and set again at the end, so a document that fails halfway counts as unstamped, and the next such run retries it. The store must be able to read back every chunk by key, as every bundled store can; on another the run logs a warning and leaves those documents alone. The corpus RAPTOR tree and the leaves in its leaf store are re-embedded too when they name no model, once per run. Conversation memory has no re-index: an exchange keeps the vector it was stored with.
+
+### Searching only the active model
+
+After a switch of model, dense search compares old vectors with queries of the new model, and those scores mean nothing. Turn on `SearchActiveModelOnly` to leave those chunks out until they are re-embedded:
+
+```csharp
+services.AddRagNet(b => b.UseEmbeddingVersioning(o => o.SearchActiveModelOnly = true));
+```
+
+It is off by default in 3.x, and Rag.NET 4.0 turns it on.
+
+**What it hides.** Dense search then returns only chunks whose `embedding_model` is the active identity. Chunks of another model and chunks without the key are left out. Before you turn it on, stamp older chunks as described [above](#which-model-embedded-a-chunk), or dense search will not find them. After a switch, dense search finds little until `ReindexStaleAsync` has worked through the documents.
+
+**What still finds every chunk.** The keyword and learned sparse halves of a hybrid search, because the embedding model does not make their data. The exception is a store's own hybrid query, on Azure AI Search and Weaviate. It takes one filter for both halves, so there an old chunk is hidden from the keyword half too.
+
+**A filter of your own on `embedding_model`** is combined with it. A request for another model gets no dense results.
+
+**The identity has to resolve.** With the option on and no identity, a dense search fails and names `EmbeddingVersioningOptions.ModelId`, instead of searching without the filter. A query answered only by GraphRAG's own search is not affected.
+
+**The store has to filter on the key:**
+
+- Redis filters only on declared keys, and an existing index cannot gain one. Add `embedding_model` to `filterableMetadataKeys`, recreate the index and ingest again. Until then every dense search fails with a message that names the key.
+- Weaviate compares the whole identity only when the class property was made for that. The store checks this, and a search fails when your own metadata made the property first. See [Weaviate](vector-stores.md#weaviate).
+- pgvector can return fewer than `TopK` results when most candidates belong to another model. See [pgvector](vector-stores.md#postgresql--pgvector).
+
+With multi-query on, a store that refuses the filter gives no results and a warning per query variant instead of a failed search, as for every other store error.
+
+**What it does not cover:**
+
+- Two vector widths under one model name. The filter compares the name, so give the new configuration its own `ModelId`.
+- GraphRAG's own searches and persistent conversation memory. They compare what they hold with the new model's queries, until the graph chunks are re-embedded; memory has no re-index.
+- Code of yours that calls `IVectorStore.SearchAsync` itself.
+- Stores of a federation that another application fills. Their chunks have no `embedding_model`, or another application's name for the model, so the option hides them. Leave it off there.
+
+**Several hosts.** The option and the identity belong to each host, so a host that only searches needs `UseEmbeddingVersioning` with the same `ModelId` and purpose profile as the host that ingests. While some hosts still run the old model, each finds only its own model's chunks, and hosts on the old model find fewer as the re-index proceeds. Move all hosts to the new model before you re-index.
+
+**Going back to an older release.** Releases before 3.15.0 write chunks without `embedding_model`. After you upgrade again, stamp what they wrote.
+
+**Caches.** With the option on, the model is part of the key of both [retrieval caches](retrieval.md#search-result-caching), so results found with the old model are not returned after a switch. A list cached during the re-index keeps missing the documents that were not done yet, until it expires.
+
+### What the log says at startup
+
+`UseEmbeddingVersioning` registers a hosted service that runs once, in the background, when the host starts. It logs:
+
+- a warning with the number of documents per model that is not the active one, or information when there are none;
+- a warning with the number of stored chunks without `embedding_model`, if there are any and the store can count them, as every bundled store can. Of a federation it counts every member.
+
+The documents come from the version store, so the corpus RAPTOR tree is not in the count, and neither is a document that only changed vector width. When the identity does not resolve it logs that instead, as a warning when `SearchActiveModelOnly` is on. A check that fails logs a warning and never stops the host. Weaviate, Chroma, Redis and Pinecone read every chunk's metadata to count, so on a large store that takes as long as one pass over it. A console application without a host does not run the check, and neither does a [named pipeline](architecture.md#named-pipelines).
 
 ### Stores beside the vector store
 
@@ -1035,7 +1092,7 @@ It re-embeds the graph chunks of every document the graph names and the publishe
 - **Chunks are reused verbatim.** Re-indexing re-embeds the stored chunk text; it does not re-parse or re-chunk the source document. If you also changed chunking settings, re-ingest instead.
 - **Report-only without a data manager.** Without an `IRagDataManager` (which stores the chunk text), stale documents land in `ReportedStale` for caller-driven re-ingest from the original source.
 - **Fixed-dimension backends need the collection recreated first.** On Qdrant and pgvector the collection/column dimension is fixed at creation. For a dimension-changing migration, recreate the collection (or column) for the new dimension *before* calling `ReindexStaleAsync` — otherwise every stale document lands in `Failed` with a backend error. Only the in-memory store tolerates mixed dimensions: it skips a stored vector whose width differs from the query. Recreating the collection also deletes chunks that only the vector store holds, such as RAPTOR's summaries and graph chunks kept in the document store. The re-index cannot restore them, and for RAPTOR it cannot tell that there was a tree: re-ingest those documents instead, or call `RaptorTreeRebuilder.RebuildAsync` after the re-index for a `Corpus` tree.
-- **Re-indexing takes the document's lock.** `ReindexStaleAsync` holds the same per-`DocumentId` lock as `IngestAsync` and `DeleteAsync` from the chunk read to the stamp, so a delete of that document waits for the re-index and then removes what it stored, and an ingest of it runs before or after, never in between. A delete that finished after the run read the stamps but before it took the lock is caught too: under the lock the run reads the stamps again. A document whose chunks were removed with it fails on the chunk read and lands in `Failed`, as before; one whose chunks survive and whose stamp is gone is skipped and left out of the result. That check needs the ingestor to have the same `IEmbeddingVersionStore`, which `UseEmbeddingVersioning` arranges, and it covers stamped documents only: a document re-indexed through `IncludeUnstamped` has no stamp to check, so delete it through an ingestor that shares the run's `IRagDataManager`. The extra stamp read happens once per stale document that still has stored chunks. The lock is per process: a re-index and a delete in separate processes are not ordered, so a re-index can write back a document, RAPTOR summaries included, that another process deleted meanwhile. Search results can still transiently mix old- and new-model vectors while a run is in progress — prefer running `ReindexStaleAsync` while ingestion is paused.
+- **Re-indexing takes the document's lock.** `ReindexStaleAsync` holds the same per-`DocumentId` lock as `IngestAsync` and `DeleteAsync` from the chunk read to the stamp, so a delete of that document waits for the re-index and then removes what it stored, and an ingest of it runs before or after, never in between. A delete that finished after the run read the stamps but before it took the lock is caught too: under the lock the run reads the stamps again. A document whose chunks were removed with it fails on the chunk read and lands in `Failed`, as before; one whose chunks survive and whose stamp is gone is skipped and left out of the result. That check needs the ingestor to have the same `IEmbeddingVersionStore`, which `UseEmbeddingVersioning` arranges, and it covers stamped documents only: a document re-indexed through `IncludeUnstamped` has no stamp to check, so delete it through an ingestor that shares the run's `IRagDataManager`. The extra stamp read happens once per stale document that still has stored chunks. The lock is per process: a re-index and a delete in separate processes are not ordered, so a re-index can write back a document, RAPTOR summaries included, that another process deleted meanwhile. Without [`SearchActiveModelOnly`](#searching-only-the-active-model), search results can mix old- and new-model vectors while a run is in progress — prefer running `ReindexStaleAsync` while ingestion is paused.
 - **Documents with no stamp.** Documents ingested before `UseEmbeddingVersioning` was registered have no stamp, so their vectors may come from any model. With an `IRagDataManager`, the run lists them in `Unstamped` and leaves them alone, because a first run on a large corpus would otherwise re-embed all of it. Set `o.IncludeUnstamped = true` in `UseEmbeddingVersioning` to re-index and stamp them in the same run. Without a data manager nothing lists the documents, so re-ingest them once. A document whose stamping failed is in the same state: the failure is logged as a warning and ingestion still succeeds, but until it is stamped it shows up as unstamped.
 - The `ragnet reindex --stale` CLI command ships with the CLI tool (Milestone 3).
 
