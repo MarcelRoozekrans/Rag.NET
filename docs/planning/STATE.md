@@ -1,5 +1,5 @@
-**Last updated:** 2026-12-29. Released: 3.17.0, with #1104 and #1386. **Next:** #1105, on
-`feat/1105-relevance-score`. Finished work is in [STATE-archive.md](STATE-archive.md).
+**Last updated:** 2026-12-30. Released: 3.17.0, with #1104 and #1386. **Next:** #1105, on
+`feat/1105-time-weighting`. Finished work is in [STATE-archive.md](STATE-archive.md).
 
 **Step 2 of #1104 merged** as #1375, `c7b3c809`, on 2026-12-28, a `feat`. Every library writer of the vector
 store puts `embedding_model` on a copy of the chunk through `EmbeddingModelStamp`, GraphRAG's chunks and
@@ -39,10 +39,11 @@ is approved: 13 decisions and four amendments. Three pull requests, in this orde
    operator's choice `UseRaptor` places its retrieval step inside reranking, and CRAG's `Append` returns
    its results best first. Compression in retrieval runs before reranking; #1388 covers moving it. The
    FLARE benchmark arm has no pinned figure until it is measured again. CodeRabbit took four reviews.
-2. **In review**, on `feat/1105-relevance-score`, the `feat`: `SearchResult.RelevanceScore` on every surface,
+2. **Merged** as #1392, `6e88af42`, on 2026-12-29, a `feat`. `SearchResult.RelevanceScore` on every surface,
    by decisions 1, 10, 11 and 12. Null after deep research with sub-queries. FLARE keeps each source's own
    value, as it does for `Score`, so after a lookahead the values can belong to different queries.
-3. **Next**, `feat`: `TimeWeightingBehavior` and `RetrievalOptions.TimeWeightingHalfLife`, proto field 31, because
+   CodeRabbit took four reviews; every finding was about what the guides say of the list order.
+3. **Next**, on `feat/1105-time-weighting`, no code yet, `feat`: `TimeWeightingBehavior` and `RetrievalOptions.TimeWeightingHalfLife`, proto field 31, because
    gergroen's #1345 uses 30. Then add the 4.0.0 default of `TimeWeightedOptions.Mode` to #1157.
    `DocumentedBehaviorOrderTests` fails until the new step is in both guides. A cached result with a
    future date in its pool can go out of date, amendment 4.
