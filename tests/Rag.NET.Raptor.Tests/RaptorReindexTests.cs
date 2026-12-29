@@ -139,7 +139,7 @@ public sealed class RaptorReindexTests : IDisposable
 
             Assert.Equal(DocumentId, Assert.Single(failed.Failed).DocumentId);
             Assert.Equal(before.Select(c => c.ChunkIndex), (await StoredAsync(ct)).Select(c => c.ChunkIndex));
-            Assert.Equal(OldModel, _stamps[DocumentId].ModelId);
+            Assert.Equal(0, _stamps[DocumentId].Dimension);
         }
 
         _store.FailSummaryWrites = false;

@@ -239,3 +239,13 @@ The amendment below comes from step 4, 2026-12-29.
     with `IncludeUnstamped` lists the documents without a stamp before the first document, so the
     total holds them. Weaviate refuses a search that filters on the key when the property is not text
     with `field` tokenization, and answers with nothing while the class has no such property.
+
+The amendment below comes from #1367, 2026-12-29. The operator chose it from options.
+
+14. **A document gets an unfinished stamp before its first write.** It replaces the removal in
+    amendment 8 and closes the gap in amendment 1. The stamp is the run's model with dimension 0,
+    which no model has, so the document is stale for the new model and for the old one until the real
+    stamp is written. It covers every document the run overwrites. Removing the stamp instead was the
+    alternative: a failed or cancelled document would then wait for a run with `IncludeUnstamped`.
+    The startup check counts unfinished documents apart, and `StampStoredChunksAsync` leaves their
+    chunks alone, because the stamp names the new model while a chunk without one is older.

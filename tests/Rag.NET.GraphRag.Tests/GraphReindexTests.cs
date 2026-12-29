@@ -728,7 +728,7 @@ public sealed class GraphReindexTests
         var failure = Assert.Single(second.Failed, f => string.Equals(f.DocumentId, DocumentId, StringComparison.Ordinal));
         Assert.Contains("Re-ingest", failure.Error, StringComparison.Ordinal);
         Assert.DoesNotContain(DocumentId, second.Reindexed, StringComparer.Ordinal);
-        Assert.Equal(ModelA, fixture.Versions.Rows[DocumentId].ModelId);
+        Assert.Equal((ModelB, 0), fixture.Versions.Rows[DocumentId]);
     }
 
     /// <remarks>

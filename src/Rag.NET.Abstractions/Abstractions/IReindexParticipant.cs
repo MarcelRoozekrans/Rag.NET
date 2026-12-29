@@ -24,8 +24,9 @@ namespace Rag.NET.Abstractions;
 /// <see cref="IReindexWrite.WriteAsync"/> on every prepared write, and stamps the document. The
 /// replacement removes whatever else is stored under the document's id. A
 /// participant reads and embeds before it and writes after it, so its data survives
-/// when its store is the document store. A failure in either phase fails the document, which keeps
-/// its old stamp, and the next run retries it.
+/// when its store is the document store. A failure in either phase fails the document, and the next
+/// run retries it: before the replacement the document keeps its old stamp, and from then until the
+/// end it has one that is stale for every model (#1367).
 /// </para>
 /// <para>
 /// <b>Embedding goes through <see cref="ReindexEmbedding"/>.</b> It embeds as

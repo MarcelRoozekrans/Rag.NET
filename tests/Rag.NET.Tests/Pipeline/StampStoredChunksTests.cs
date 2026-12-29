@@ -96,6 +96,26 @@ public sealed class StampStoredChunksTests : IDisposable
         Assert.Equal([$"doc-a/0={first}", "doc-a/1="], await StampsAsync(_store));
     }
 
+    /// <remarks>
+    /// The record names the new model, while a chunk without a stamp is one the re-index did not
+    /// reach, so either way of stamping would name the wrong model (#1367).
+    /// </remarks>
+    [Theory]
+    [InlineData(null)]
+    [InlineData("model-new")]
+    public async Task ADocumentWhoseReindexDidNotFinish_IsLeftAlone(string? unstampedModelId)
+    {
+        Record("doc-a", "model-new", dimension: 0);
+        Record("doc-b", "model-new");
+        await SeedAsync(_store, Chunk("doc-a", 0, stamp: "model-new"), Chunk("doc-a", 1), Chunk("doc-b", 0));
+
+        var result = await StampAsync(_store, unstampedModelId);
+
+        Assert.Equal(1, result.Stamped);
+        Assert.Equal(1, result.Unstamped);
+        Assert.Equal(["doc-a/0=model-new", "doc-a/1=", "doc-b/0=model-new"], await StampsAsync(_store));
+    }
+
     /// <remarks>The version store records what was written, and a federation writes to its primary only.</remarks>
     [Theory]
     [InlineData(false)]
@@ -190,9 +210,9 @@ public sealed class StampStoredChunksTests : IDisposable
             services, unstampedModelId, TestContext.Current.CancellationToken);
     }
 
-    private void Record(string documentId, string modelId) => _recorded.Add(new EmbeddingVersionStamp
+    private void Record(string documentId, string modelId, int dimension = 1) => _recorded.Add(new EmbeddingVersionStamp
     {
-        DocumentId = documentId, ModelId = modelId, Dimension = 1, EmbeddedAt = DateTimeOffset.UnixEpoch,
+        DocumentId = documentId, ModelId = modelId, Dimension = dimension, EmbeddedAt = DateTimeOffset.UnixEpoch,
     });
 
     private static Task SeedAsync(InMemoryVectorStore store, params EmbeddedChunk[] chunks) =>

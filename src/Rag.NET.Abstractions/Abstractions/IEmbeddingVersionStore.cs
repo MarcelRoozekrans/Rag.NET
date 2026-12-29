@@ -17,7 +17,10 @@ public interface IEmbeddingVersionStore
     /// </summary>
     /// <param name="documentId">The document whose vectors were stored.</param>
     /// <param name="modelId">Resolved embedding model identity (e.g. <c>"openai/text-embedding-3-small"</c>).</param>
-    /// <param name="dimension">Dimension of the stored dense vectors.</param>
+    /// <param name="dimension">
+    /// Dimension of the stored dense vectors, or 0 when <c>ReindexStaleAsync</c> is about to replace
+    /// the document. Store the 0 as given: <see cref="EmbeddingVersionStamp.Dimension"/> says what it means.
+    /// </param>
     /// <param name="cancellationToken">Token to cancel the operation.</param>
     Task SetAsync(string documentId, string modelId, int dimension, CancellationToken cancellationToken = default);
 
