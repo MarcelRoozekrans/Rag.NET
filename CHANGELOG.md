@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.16.0](https://github.com/MarcelRoozekrans/Rag.NET/compare/v3.15.0...v3.16.0) (2026-12-29)
+
+
+### Features
+
+* re-embed the corpus RAPTOR tree and its leaves in ReindexStaleAsync ([#1377](https://github.com/MarcelRoozekrans/Rag.NET/issues/1377)) ([3cca401](https://github.com/MarcelRoozekrans/Rag.NET/commit/3cca40185d39c58747d72d19261077e7461ace87)), refs [#1104](https://github.com/MarcelRoozekrans/Rag.NET/issues/1104)
+
 ## [3.15.0](https://github.com/MarcelRoozekrans/Rag.NET/compare/v3.14.2...v3.15.0) (2026-12-28)
 
 
