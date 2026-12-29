@@ -463,6 +463,10 @@ services.AddRagNet(b => b.UseRbac(o => o.Untagged = UntaggedChunks.Deny));
 **Rag.NET 4.0 changes what "not set" means: untagged chunks are denied.** Set `Untagged` explicitly
 now. `Allow` keeps today's behaviour through 4.0; `Deny` is 4.0's behaviour today.
 
+**Caching.** With a retrieval guard registered, `UseCaching()` does not cache final results, because
+they can differ per caller. It still caches the search below the guards, and every request passes
+them. See [Cache levels](retrieval.md#cache-levels).
+
 **The startup check.** Unless `Untagged` is an explicit `Allow`, `UseRbac` and `UseTrustLevelGuard`
 register a hosted service. At host start it counts, in the background, the stored chunks without
 `allowed_roles` or `trust_level` and logs one entry per key: a warning with the count, or information
