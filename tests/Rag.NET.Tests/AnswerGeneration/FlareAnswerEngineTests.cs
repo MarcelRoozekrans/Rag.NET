@@ -250,6 +250,26 @@ public class FlareAnswerEngineTests
         Assert.Equal([0.8, 0.9, 0.4], result.Sources.Select(s => s.Score));
     }
 
+    /// <summary>Like the score, the relevance stays with the instance of the source that is kept.</summary>
+    [Fact]
+    public async Task AskAsync_LookaheadSources_KeepTheRelevanceOfTheKeptInstance()
+    {
+        SearchResult[] sources =
+        [
+            MakeSource("a", "a", 0, 0.5) with { RelevanceScore = 0.7 },
+            MakeSource("b", "b", 0, 0.9) with { RelevanceScore = 0.6 },
+        ];
+        ScriptChat("Fact.", "Fact again.", "<DONE>");
+        _scorer.Script(0.0, 0.9);
+        ScriptRetrieval(
+            MakeSource("a", "a", 0, 0.8) with { RelevanceScore = 0.3 },
+            MakeSource("b", "b", 0, 0.1) with { RelevanceScore = 0.2 });
+
+        var result = await CreateSut().AskAsync("q", sources, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal([0.3, 0.6], result.Sources.Select(s => s.RelevanceScore));
+    }
+
     [Fact]
     public async Task AskAsync_Cancellation_Propagates()
     {

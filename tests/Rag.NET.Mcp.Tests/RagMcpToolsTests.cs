@@ -46,6 +46,21 @@ public sealed class RagMcpToolsTests
     }
 
     [Fact]
+    public async Task RetrieveAsync_TheJsonCarriesTheRelevance()
+    {
+        var chunk = new TextChunk { Text = "hello", DocumentId = new DocumentId("doc-1"), ChunkIndex = 0 };
+        IReadOnlyList<SearchResult> results =
+            [new SearchResult { Chunk = chunk, Score = 0.4, RelevanceScore = 0.9 }, new SearchResult { Chunk = chunk, Score = 0.3 }];
+        _pipeline.RetrieveAsync(Arg.Any<string>(), Arg.Any<RetrievalOptions>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult(Result<IReadOnlyList<SearchResult>, RagError>.Success(results)));
+
+        using var doc = JsonDocument.Parse(await _sut.RetrieveAsync("q"));
+
+        Assert.Equal(0.9, doc.RootElement[0].GetProperty("RelevanceScore").GetDouble());
+        Assert.Equal(JsonValueKind.Null, doc.RootElement[1].GetProperty("RelevanceScore").ValueKind);
+    }
+
+    [Fact]
     public async Task RetrieveAsync_WithDefaultArgs_UsesTopK5AndHybridTrue()
     {
         _pipeline.RetrieveAsync(

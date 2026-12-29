@@ -201,7 +201,7 @@ Search the knowledge base and return ranked chunks.
 | `topK` | int | 5 | Maximum number of results |
 | `useHybrid` | bool | true | Hybrid retrieval. **Not always BM25** — see the note below |
 
-Returns a JSON array of `SearchResult` objects with `Chunk.Text`, `Chunk.DocumentId`, `Chunk.ChunkIndex`, `Score`, and `Chunk.Metadata`.
+Returns a JSON array of `SearchResult` objects with `Chunk.Text`, `Chunk.DocumentId`, `Chunk.ChunkIndex`, `Score`, `RelevanceScore`, and `Chunk.Metadata`. `RelevanceScore` is [the reranker's number](retrieval.md#reading-the-relevance), or `null` without one.
 
 ### `rag_ask`
 

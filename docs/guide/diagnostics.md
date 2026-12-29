@@ -52,7 +52,7 @@ Two things about that call:
 | The `Activity` trace id the execution ran under | `RagTrace.TraceId` |
 | When it started | `RagTrace.StartedAt` |
 | A SHA-256 of the query — so repeated questions are identifiable without retaining any of them | `RagTrace.QueryHash` |
-| Which chunks came back, from which document, at which index, and what they scored | `RagTrace.Chunks` — `DocumentId`, `ChunkIndex`, `Score` |
+| Which chunks came back, from which document, at which index, what they scored, and the reranker's relevance if there was one | `RagTrace.Chunks` — `DocumentId`, `ChunkIndex`, `Score`, `RelevanceScore` |
 | Which stages ran and how long each took | `RagTrace.Stages` — `ragnet.query`, `ragnet.retrieve`, `ragnet.ask`, and the ingestion spans |
 | Which guards and sanitisers ran, how many results or characters went in and came out, and whether anything changed | `RagTrace.GuardActions` — `Component`, `InputCount`, `OutputCount`, `Changed` |
 
@@ -249,7 +249,7 @@ Mapping without `AddRagDiagnostics` is not an error: the list route answers with
 | Content flags | `CaptureQueryText` / `CaptureAnswerText` … | `AuditLogOptions.LogQueryText` / `LogAnswerText` |
 | Reachable over HTTP | Only if you map the endpoint | No |
 
-The flag names are parallel on purpose — one concept under two prefixes rather than three unrelated words — and `TraceChunk` mirrors `AuditChunkRef`'s field names (`DocumentId`, `ChunkIndex`, `Score`) for the same reason. The **types** are not shared and neither is the assembly: `Rag.NET.Diagnostics` does not reference `Rag.NET.Security`, so a team that wants a debugger and has never enabled auditing is not handed SQLite and its native binaries, the ML tokenizers and their data file, Polly and protobuf to get one.
+The flag names are parallel on purpose — one concept under two prefixes rather than three unrelated words — and `TraceChunk` mirrors `AuditChunkRef`'s field names (`DocumentId`, `ChunkIndex`, `Score`, `RelevanceScore`) for the same reason. The **types** are not shared and neither is the assembly: `Rag.NET.Diagnostics` does not reference `Rag.NET.Security`, so a team that wants a debugger and has never enabled auditing is not handed SQLite and its native binaries, the ML tokenizers and their data file, Polly and protobuf to get one.
 
 An audit log that developers toggle at will and read over an HTTP endpoint has stopped being an audit log. If you need both, register both.
 

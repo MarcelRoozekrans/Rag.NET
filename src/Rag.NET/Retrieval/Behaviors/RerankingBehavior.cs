@@ -28,7 +28,7 @@ public sealed class RerankingBehavior : IRetrievalBehavior
             var results = reranked
                 .OrderByDescending(r => r.RelevanceScore)
                 .Take(ctx.Options.TopK)
-                .Select(r => r.SearchResult)
+                .Select(WithRelevance)
                 .ToList()
                 .AsReadOnly();
 
@@ -58,4 +58,15 @@ public sealed class RerankingBehavior : IRetrievalBehavior
                 : searchResults.Take(ctx.Options.TopK).ToList().AsReadOnly();
         }
     }
+
+    /// <summary>
+    /// The result with the reranker's relevance beside its own score. A value that is not finite, such as
+    /// negative infinity to reject a result, has done its work in the order and is left out: JSON cannot
+    /// hold it, so the result cache could not store the list.
+    /// </summary>
+    private static SearchResult WithRelevance(RerankResult reranked) =>
+        reranked.SearchResult with
+        {
+            RelevanceScore = double.IsFinite(reranked.RelevanceScore) ? reranked.RelevanceScore : null,
+        };
 }

@@ -39,6 +39,25 @@ public class AuditRetrievalBehaviorTests
     }
 
     [Fact]
+    public async Task HandleAsync_RecordsTheRelevanceBesideTheScore()
+    {
+        var auditLog = Substitute.For<IAuditLog>();
+        var callerCtx = Substitute.For<ICallerContext>();
+        callerCtx.GetRoles().Returns([]);
+        AuditRetrievalEvent? logged = null;
+        await auditLog.LogRetrievalAsync(Arg.Do<AuditRetrievalEvent>(e => logged = e), Arg.Any<CancellationToken>());
+        var sut = new AuditRetrievalBehavior(auditLog, callerCtx, new AuditLogOptions(), NullLogger<AuditRetrievalBehavior>.Instance);
+
+        await sut.HandleAsync(
+            MakeCtx(), TestContext.Current.CancellationToken,
+            NextReturning([MakeResult("doc-1") with { RelevanceScore = 0.2 }, MakeResult("doc-2")]));
+
+        Assert.NotNull(logged);
+        Assert.Equal([0.2, null], logged.Chunks.Select(c => c.RelevanceScore));
+        Assert.All(logged.Chunks, c => Assert.Equal(0.9, c.Score));
+    }
+
+    [Fact]
     public async Task HandleAsync_LogQueryTextFalse_QueryIsNull()
     {
         var auditLog = Substitute.For<IAuditLog>();

@@ -169,6 +169,9 @@ internal sealed class RagGrpcService(
             ChunkIndex = r.Chunk.ChunkIndex,
             Score = r.Score
         };
+        if (r.RelevanceScore is { } relevance)
+            proto.RelevanceScore = relevance;
+
         // The gRPC wire format still carries metadata as strings (ToString is lossless as text
         // but drops the kind); a typed proto map is follow-up work tracked with the
         // typed-metadata change.

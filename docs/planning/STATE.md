@@ -39,11 +39,10 @@ is approved: 13 decisions and four amendments. Three pull requests, in this orde
    operator's choice `UseRaptor` places its retrieval step inside reranking, and CRAG's `Append` returns
    its results best first. Compression in retrieval runs before reranking; #1388 covers moving it. The
    FLARE benchmark arm has no pinned figure until it is measured again. CodeRabbit took four reviews.
-2. **Next**, on `feat/1105-relevance-score`, the `feat`: `SearchResult.RelevanceScore` on every surface,
-   by decisions 1, 11 and 12. `ParentDocumentRetrievalBehavior`, `RrfMerger` and `FederatedVectorStore`
-   copy results with `with`, so a new property survives them; decision 10 wants it null after deep
-   research with sub-queries.
-3. `feat`: `TimeWeightingBehavior` and `RetrievalOptions.TimeWeightingHalfLife`, proto field 31, because
+2. **In review**, on `feat/1105-relevance-score`, the `feat`: `SearchResult.RelevanceScore` on every surface,
+   by decisions 1, 10, 11 and 12. Null after deep research with sub-queries. FLARE keeps each source's own
+   value, as it does for `Score`, so after a lookahead the values can belong to different queries.
+3. **Next**, `feat`: `TimeWeightingBehavior` and `RetrievalOptions.TimeWeightingHalfLife`, proto field 31, because
    gergroen's #1345 uses 30. Then add the 4.0.0 default of `TimeWeightedOptions.Mode` to #1157.
    `DocumentedBehaviorOrderTests` fails until the new step is in both guides. A cached result with a
    future date in its pool can go out of date, amendment 4.

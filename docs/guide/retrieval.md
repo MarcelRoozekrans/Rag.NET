@@ -79,13 +79,15 @@ if (result.IsSuccess)
         Console.WriteLine($"[{r.Score:F2}] {r.Chunk.Text}");
 ```
 
-Results are ordered by relevance (descending) unless Lost-in-the-Middle reordering is enabled.
+The list order is the ranking, best first, unless Lost-in-the-Middle reordering is enabled.
 
 ```csharp
 public sealed record SearchResult
 {
     public required TextChunk Chunk { get; init; }
     public required double Score    { get; init; }
+    public double? RelevanceScore   { get; init; }
+    public string? CompressedText   { get; init; }
 }
 ```
 
@@ -93,6 +95,8 @@ public sealed record SearchResult
 - **Semantic (pure dense):** cosine similarity in `[0, 1]` (pgvector: `1 - cosine_distance`).
 - **Hybrid via `IHybridSearchable`:** the score comes from the backend (Azure AI Search returns [RRF values](https://learn.microsoft.com/azure/search/hybrid-search-ranking), about `1/60` per fused query; Weaviate returns a relative-score-fusion value in `[0, 1]`).
 - **Hybrid via in-memory BM25 fallback:** Reciprocal Rank Fusion score, typically in `(0, 0.05]`.
+
+`RelevanceScore` is what the registered [reranker](#cross-encoder-reranking) said about the result, and `null` when no reranker scored it. See [Reading the relevance](#reading-the-relevance).
 
 ## Semantic search
 
@@ -543,7 +547,8 @@ If the LLM returns malformed JSON or fails entirely (network error, timeout), th
 Two consequences worth knowing:
 
 - **`SearchResult.Score` on an expanded page is an RRF score, not a similarity.** It is on the same scale hybrid search returns, and is comparable only within the page. Apply `MinScore` through `RetrievalOptions`, where it reaches the store before fusion, rather than filtering the returned scores yourself.
-- **When nothing expands, nothing is rewritten.** If the model calls the first page sufficient, the inner retriever's results are passed straight through with their original scores.
+- **`SearchResult.RelevanceScore` on an expanded page is `null`.** The reranker scored each result against its own query, so the values do not compare.
+- **When nothing expands, nothing is rewritten.** If the model calls the first page sufficient, the inner retriever's results are passed straight through with their original scores and relevance.
 
 ### Error handling
 
@@ -867,6 +872,25 @@ flowchart TD
 ```
 
 If the reranker fails (network error, model issue), the pipeline logs a warning and returns results in their original vector-search order.
+
+### Reading the relevance
+
+Each reranked result carries the reranker's number in `RelevanceScore`, beside the `Score` of the search that found it:
+
+```csharp
+var reranked = await pipeline.RetrieveAsync("what does the warranty cover?");
+if (reranked.IsSuccess)
+    foreach (var r in reranked.Value)
+        Console.WriteLine($"{r.Chunk.DocumentId}: relevance {r.RelevanceScore}, search score {r.Score}");
+```
+
+- **The scale is the reranker's own.** The ONNX and Cohere rerankers return a value between 0 and 1. A custom `IReranker` can return any number, negative ones included. Do not compare the value with `Score`, with the values of another reranker or between queries.
+- **The list order is the ranking.** Steps after reranking, such as MMR and time weighting, can change the order without changing `RelevanceScore`. Do not sort by either number.
+- **It is `null`** when no reranker is registered, when reranking is off for the call or failed, and for a result that a later step added. It is also `null` when the reranker returned a value that is not a finite number, such as negative infinity to reject a result; the order still follows that value.
+- **A parent document** has the relevance of its best child, because the reranker scored the child's text.
+- **[Deep research](#deep-research-loop)** clears it once sub-queries are merged in, because the values then belong to different queries.
+
+The value is also in the REST and gRPC responses and their clients, in the MCP tools' JSON, in [traces](diagnostics.md) and in the [audit log](security.md#audit-log).
 
 ### Disabling per call
 

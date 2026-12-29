@@ -17,6 +17,18 @@ public sealed record SearchResult
     public required double Score { get; init; }
 
     /// <summary>
+    /// The relevance the registered <see cref="Rag.NET.Abstractions.IReranker"/> gave this result, on the
+    /// reranker's own scale: not comparable with <see cref="Score"/>, with another reranker's values, or
+    /// between queries. <see langword="null"/> when no reranker scored the result, when its value was not
+    /// a finite number, and after deep research merged sub-queries.
+    /// </summary>
+    /// <remarks>
+    /// The order of the list is the ranking. Later steps can reorder what the reranker returned, so do not
+    /// sort by this value either.
+    /// </remarks>
+    public double? RelevanceScore { get; init; }
+
+    /// <summary>
     /// Compressed-for-LLM view of <see cref="TextChunk.Text"/>. <see langword="null"/>
     /// when no compression was applied. Answer engines prefer this over
     /// <see cref="TextChunk.Text"/> when non-null.

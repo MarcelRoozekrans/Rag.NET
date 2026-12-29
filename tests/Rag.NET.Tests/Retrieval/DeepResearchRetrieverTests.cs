@@ -90,6 +90,50 @@ public class DeepResearchRetrieverTests
         Assert.Equal("short 1, short 2", string.Join(", ", result.Value.Select(r => r.CompressedText).Order(StringComparer.Ordinal)));
     }
 
+    /// <summary>The relevances of different queries do not compare, so a merged page has none (#1105).</summary>
+    [Fact]
+    public async Task SubQueryResults_LoseTheirRelevance()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var inner = Substitute.For<IRetriever>();
+        var chatClient = Substitute.For<IChatClient>();
+        inner.RetrieveAsync("q", Arg.Any<RetrievalOptions?>(), ct)
+            .Returns(Ok(MakeResult("doc1", 0) with { RelevanceScore = 0.9 }));
+        inner.RetrieveAsync("sub1", Arg.Any<RetrievalOptions?>(), ct)
+            .Returns(Ok(MakeResult("doc2", 0) with { RelevanceScore = 0.8 }));
+        ReturnInsufficientThenSufficient(chatClient, "sub1");
+
+        var sut = new DeepResearchRetriever(inner, chatClient, new DeepResearchOptions());
+        var result = await sut.RetrieveAsync("q", null, ct);
+
+        Assert.Equal(2, result.Value.Count);
+        Assert.All(result.Value, r => Assert.Null(r.RelevanceScore));
+    }
+
+    /// <summary>Without a second ranking the page is the inner retriever's, relevance included.</summary>
+    [Theory]
+    [InlineData(5)]
+    [InlineData(1)]
+    public async Task WhenEverySubQueryFails_TheRelevanceStays(int topK)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var inner = Substitute.For<IRetriever>();
+        var chatClient = Substitute.For<IChatClient>();
+        inner.RetrieveAsync("q", Arg.Any<RetrievalOptions?>(), ct)
+            .Returns(Ok(
+                MakeResult("doc1", 0) with { RelevanceScore = 0.9 },
+                MakeResult("doc2", 0) with { RelevanceScore = 0.8 }));
+        inner.RetrieveAsync("sub1", Arg.Any<RetrievalOptions?>(), ct)
+            .Returns<Task<Result<IReadOnlyList<SearchResult>, RagError>>>(_ => throw new InvalidOperationException("down"));
+        ReturnInsufficientThenSufficient(chatClient, "sub1");
+
+        var sut = new DeepResearchRetriever(inner, chatClient, new DeepResearchOptions());
+        var result = await sut.RetrieveAsync("q", new RetrievalOptions { TopK = topK }, ct);
+
+        double?[] expected = topK == 1 ? [0.9] : [0.9, 0.8];
+        Assert.Equal(expected, result.Value.Select(r => r.RelevanceScore));
+    }
+
     [Fact]
     public async Task MaxDepthReached_StopsLoop_ReturnsAccumulatedChunks()
     {

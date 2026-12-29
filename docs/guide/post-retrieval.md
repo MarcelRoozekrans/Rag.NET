@@ -270,7 +270,7 @@ flowchart TD
 ```
 
 1. **Cross-encoder reranking** scores each (query, passage) pair and orders the candidates by that score. Only active when an `IReranker` is registered, for example with `UseReranking<T>()`, `UseOnnxReranking()` or `UseCohereReranking()`.
-2. **Parent documents** replace each child chunk by its parent. The list keeps the order it arrives in: a parent takes the place and the `Score` of its first child. Only active after `UseParentDocumentRetrieval()`.
+2. **Parent documents** replace each child chunk by its parent. The list keeps the order it arrives in: a parent takes the place, the `Score` and the `RelevanceScore` of its first child. Only active after `UseParentDocumentRetrieval()`.
 3. **Redundancy filter** drops a chunk that is nearly the same as a higher-ranked one, and keeps the order. Opt-in with `UseRedundancyFilter = true`.
 4. **MMR** selects `TopK` diverse, query-relevant results and orders them itself. Opt-in with `UseMmr = true`.
 5. **Context budget** drops chunks that do not fit in `MaxContextTokens`, starting from the best-ranked chunk and keeping each one that fits.
@@ -278,6 +278,6 @@ flowchart TD
 
 A step that has to choose from more results than `TopK` asks the steps before it for more: reranking, parent documents and MMR each ask for three times the `TopK` they are given by default. With several of them on, the store search therefore fetches a multiple of that.
 
-**The list order is the ranking, not `Score`.** `Score` is the number the chunk was found with, and reranking does not change it. After a reranker the scores are usually not in descending order, so do not sort the results by `Score`.
+**The list order is the ranking, not `Score`.** `Score` is the number the chunk was found with, and reranking does not change it. After a reranker the scores are usually not in descending order, so do not sort the results by `Score`. What the reranker said is in [`RelevanceScore`](retrieval.md#reading-the-relevance), and MMR can reorder that too.
 
 The full chain, with the steps before the search, is in [Architecture](architecture.md#retrieval-behavior-chain).

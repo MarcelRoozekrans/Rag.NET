@@ -156,6 +156,11 @@ public sealed class DeepResearchRetriever : IRetriever
     /// the RRF scale for a call that added no information. The inner page is returned with its
     /// scores untouched, trimmed only if the inner retriever itself overshot.
     /// </para>
+    /// <para>
+    /// <b>A fused page carries no <see cref="SearchResult.RelevanceScore"/>.</b> The reranker scored each
+    /// ranking against its own query, so side by side the values would invite a comparison they do not
+    /// support (#1105).
+    /// </para>
     /// </remarks>
     private static IReadOnlyList<SearchResult> BuildPage(
         IReadOnlyList<SearchResult> primary,
@@ -165,7 +170,7 @@ public sealed class DeepResearchRetriever : IRetriever
         if (rankings.Count == 1)
             return primary.Count <= topK ? primary : [.. primary.Take(topK)];
 
-        return RrfMerger.MergeMany(rankings, topK, RrfMerger.DefaultK);
+        return [.. RrfMerger.MergeMany(rankings, topK, RrfMerger.DefaultK).Select(r => r with { RelevanceScore = null })];
     }
 
     private static List<SearchResult> Deduplicate(List<SearchResult> chunks)

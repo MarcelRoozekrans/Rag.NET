@@ -44,6 +44,7 @@ public sealed partial class AuditRetrievalBehavior(
                 DocumentId = r.Chunk.DocumentId.Value,
                 ChunkIndex = r.Chunk.ChunkIndex,
                 Score      = r.Score,
+                RelevanceScore = r.RelevanceScore,
             });
         }
 

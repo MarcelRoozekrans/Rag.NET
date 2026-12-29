@@ -238,6 +238,7 @@ public sealed class HttpRagPipeline : IRagPipeline
         new()
         {
             Score = dto.Score,
+            RelevanceScore = dto.RelevanceScore,
             Chunk = new TextChunk
             {
                 Text = dto.Text,
