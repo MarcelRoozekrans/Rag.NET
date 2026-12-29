@@ -14,7 +14,8 @@
        deliberately narrow — the six packages that implement IDeclaresContentTypes today, the
        Azure Document Intelligence parser package (scanned, though it declares its claims per
        registration instead), plus Rag.NET.Abstractions for the interface and ContentTypeMap
-       themselves — and deliberately exclude Rag.NET.Testing, so this project stays out of the
+       themselves, and Rag.NET for the default chains DocumentedBehaviorOrderTests compares with
+       the guides — and deliberately exclude Rag.NET.Testing, so this project stays out of the
        container-fixture scan in TestProjectTierTests; see the comment there. -->
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
@@ -26,6 +27,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\..\src\Rag.NET\Rag.NET.csproj" />
     <ProjectReference Include="..\..\src\Rag.NET.Abstractions\Rag.NET.Abstractions.csproj" />
     <ProjectReference Include="..\..\src\Rag.NET.Parsers.Audio\Rag.NET.Parsers.Audio.csproj" />
     <ProjectReference Include="..\..\src\Rag.NET.Parsers.AzureDocumentIntelligence\Rag.NET.Parsers.AzureDocumentIntelligence.csproj" />

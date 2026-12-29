@@ -1,4 +1,4 @@
-**Last updated:** 2026-12-29. Released: 3.16.1, with #1381. **Next:** #1105, on
+**Last updated:** 2026-12-29. Released: 3.17.0, with #1104 and #1386. **Next:** #1105, on
 `feat/1105-reranker-relevance`. Finished work is in [STATE-archive.md](STATE-archive.md).
 
 **Step 2 of #1104 merged** as #1375, `c7b3c809`, on 2026-12-28, a `feat`. Every library writer of the vector
@@ -17,15 +17,15 @@ leaves of another model or width, without an LLM call, and lists them as `raptor
 The tree is written in place, never deleted first. CodeRabbit took six reviews; from the third on every
 finding was in the RAPTOR guide, about rollback, width changes and hosts without the sparse encoder.
 
-**Step 4 of #1104, the last, merged** as #1380, `e84c58ef`, on 2026-12-29, a `feat`; #1104 is closed. It is
-in release PR #1383, 3.17.0. `SearchActiveModelOnly`, off in 3.x, limits the dense search of
+**Step 4 of #1104, the last, merged** as #1380, `e84c58ef`, on 2026-12-29, a `feat`; #1104 is closed. Released
+in 3.17.0. `SearchActiveModelOnly`, off in 3.x, limits the dense search of
 `VectorStoreBehavior` and `EnsembleBehavior` to the active model through `ActiveModelFilter`, and puts
 the model in both cache keys. `ActiveModelFilterException` is the refusal that multi-query passes on;
 Weaviate and Redis throw it when they cannot filter on the key. `EmbeddingModelStartupCheck` counts
 documents per other model and chunks without one. `ReindexStaleAsync` reports `ReindexProgress`. 4.0.0
 turns the filter on, #1157. CodeRabbit took four reviews.
 
-**#1367 merged** as #1385, `b4a617b6`, on 2026-12-29, a `fix`; #1367 is closed. It is in release PR #1383. The
+**#1367 merged** as #1385, `b4a617b6`, on 2026-12-29, a `fix`; #1367 is closed. Released in 3.17.0. The
 operator chose the unfinished stamp over removing it: `ReindexStaleAsync` writes the run's model with
 dimension 0 before the first write of every document it overwrites, and the real stamp at the end, so a
 failed or cancelled document is stale for every model and every run retries it. The startup check counts
@@ -34,7 +34,7 @@ CodeRabbit took two reviews.
 
 **#1105 is in progress,** chosen by the operator on 2026-12-29. [Its design](../plans/2026-12-29-reranker-relevance-time-weighting-design.md)
 is approved, all 13 decisions, with three amendments. Three pull requests, in this order:
-1. **In review**, from `feat/1105-reranker-relevance`, which also carries the design: the `fix`.
+1. **In review** as #1389, from `feat/1105-reranker-relevance`, which also carries the design: the `fix`.
    Parent-document retrieval and FLARE keep the rank order, and rank fusion keeps `CompressedText`. By
    the operator's choice also: `UseRaptor` places its retrieval step inside reranking, and CRAG's
    `Append` returns its results best first. Compression in retrieval runs before reranking; the docs
@@ -43,7 +43,7 @@ is approved, all 13 decisions, with three amendments. Three pull requests, in th
 3. `feat`: `TimeWeightingBehavior` and `RetrievalOptions.TimeWeightingHalfLife`, proto field 31, because
    gergroen's #1345 uses 30. Then add the 4.0.0 default of `TimeWeightedOptions.Mode` to #1157.
 
-**#1386 merged** as #1387, `25bc150f`, on 2026-12-29, a `fix`; #1386 is closed. It is in release PR #1383.
+**#1386 merged** as #1387, `25bc150f`, on 2026-12-29, a `fix`; #1386 is closed. Released in 3.17.0.
 The operator chose the refusal. `RaptorSummaryReembedder` fails a document that has per-document
 summaries when `DocumentReplacement.WritesFirst` says the store would delete it first, before anything
 is embedded, stamped or deleted, with a message to re-ingest it. Only custom stores are affected.
