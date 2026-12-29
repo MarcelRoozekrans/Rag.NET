@@ -43,8 +43,10 @@ is approved: 13 decisions and four amendments. Three pull requests, in this orde
    by decisions 1, 10, 11 and 12. Null after deep research with sub-queries. FLARE keeps each source's own
    value, as it does for `Score`, so after a lookahead the values can belong to different queries.
    CodeRabbit took four reviews; every finding was about what the guides say of the list order.
-3. **Next**, on `feat/1105-time-weighting`, no code yet, `feat`: `TimeWeightingBehavior` and `RetrievalOptions.TimeWeightingHalfLife`, proto field 31, because
-   gergroen's #1345 uses 30. Then add the 4.0.0 default of `TimeWeightedOptions.Mode` to #1157.
+3. **Next**, on `feat/1105-time-weighting`, no code yet, the `feat`: `TimeWeightingBehavior` and
+   `RetrievalOptions.TimeWeightingHalfLife`, proto field 31, because gergroen's #1345 uses 30. The guide
+   describes the order of the results once, under `SearchResult` in `retrieval.md`, and its time weighting
+   line covers `Score` mode only, so extend it. Then add the 4.0.0 default of `TimeWeightedOptions.Mode` to #1157.
    `DocumentedBehaviorOrderTests` fails until the new step is in both guides. A cached result with a
    future date in its pool can go out of date, amendment 4.
 
