@@ -58,7 +58,7 @@ public class CacheRespectsOptionsTests
         nameof(RetrievalOptions.Filter), // cannot be keyed: a request with one skips both caches
         nameof(RetrievalOptions.UseCacheEmbedding), // decides whether the cache is read at all
         nameof(RetrievalOptions.UseCacheResult),
-        nameof(RetrievalOptions.UseSelfQuery), // read outside both caches, which see the rewritten request
+        nameof(RetrievalOptions.UseSelfQuery), // read outside both caches; its rewrite is in both keys
         nameof(RetrievalOptions.UseTagRetrieval),
         nameof(RetrievalOptions.UseTimeWeighting),
     ];
@@ -150,6 +150,16 @@ public class CacheRespectsOptionsTests
         var options = new RetrievalOptions { UseHybridSearch = true, EmbeddingTextOverride = "hypothesis" };
 
         Assert.Equal(2, await SearchesAsync(EmbeddingCache(), ("first", options), ("second", options)));
+    }
+
+    /// <remarks>Self-query runs outside both caches and hands its rewritten query on as the text to embed.</remarks>
+    [Fact]
+    public async Task ARewrittenQuery_IsNotAnsweredFromTheOriginals_OrTheReverse()
+    {
+        var rewritten = new RetrievalOptions { EmbeddingTextOverride = "rewritten" };
+
+        Assert.Equal(2, await SearchesAsync(ResultCache(), ("q", new RetrievalOptions()), ("q", rewritten), ("q", rewritten)));
+        Assert.Equal(2, await SearchesAsync(EmbeddingCache(), ("q", new RetrievalOptions()), ("q", rewritten), ("q", rewritten)));
     }
 
     [Fact]

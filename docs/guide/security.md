@@ -464,8 +464,12 @@ services.AddRagNet(b => b.UseRbac(o => o.Untagged = UntaggedChunks.Deny));
 now. `Allow` keeps today's behaviour through 4.0; `Deny` is 4.0's behaviour today.
 
 **Caching.** With a retrieval guard registered, `UseCaching()` does not cache final results, because
-they can differ per caller. It still caches the search below the guards, and every request passes
-them. See [Cache levels](retrieval.md#cache-levels).
+they can differ per caller. It still caches the search below the guards, and in the default chain
+every request passes them. If you move behaviours, keep `EmbeddingCacheBehavior` inside
+`RetrievalGuardBehavior`. The guards read a cached chunk's metadata as it was when it was cached. After
+you change `allowed_roles` or `trust_level` on stored chunks, for example with
+`ragnet tag --overwrite`, the old value can still apply until `EmbeddingTtl` passes, 30 minutes by
+default. A caller's roles are read on every request. See [Cache levels](retrieval.md#cache-levels).
 
 **The startup check.** Unless `Untagged` is an explicit `Allow`, `UseRbac` and `UseTrustLevelGuard`
 register a hosted service. At host start it counts, in the background, the stored chunks without

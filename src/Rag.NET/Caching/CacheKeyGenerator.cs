@@ -43,6 +43,7 @@ internal static class CacheKeyGenerator
     {
         var sb = new StringBuilder();
         AppendText(sb, query);
+        AppendText(sb, options.EmbeddingTextOverride); // self-query rewrites the query outside this cache
         AppendSearchOptions(sb, options);
         Append(sb, options.UseLostInTheMiddleReordering);
         Append(sb, options.UseRedundancyFilter);

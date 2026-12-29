@@ -400,7 +400,7 @@ The embedding cache sits just above `VectorStoreBehavior` — on cache hit, it s
 
 Some requests are not cached:
 
-- With any `IRetrievalGuard` registered, by `UseRbac`, `UseTrustLevelGuard` or yourself, the result cache is not used. It wraps the guards, and what a guard lets through can depend on the caller. The embedding cache sits inside the guards, so it still works and every request passes them.
+- With any `IRetrievalGuard` registered, by `UseRbac`, `UseTrustLevelGuard` or yourself, the result cache is not used. It wraps the guards, and what a guard lets through can depend on the caller. In the default chain the embedding cache sits inside the guards, so it still works and every request passes them. If you change the chain, keep it there: a cache outside `RetrievalGuardBehavior` hands one caller's results to another.
 - A request with `RetrievalOptions.Filter` uses neither cache, because a specification is code and cannot be part of a key.
 
 ### Disabling per call
