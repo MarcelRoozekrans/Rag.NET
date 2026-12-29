@@ -760,7 +760,7 @@ services.AddRagNet(b => b
 
 **Ingestion:** When `UseParentDocumentRetrieval()` is registered, `ParentDocumentIngestionBehavior` performs a dual chunking pass. The document is chunked at the normal (small) granularity for embedding and vector store storage. In parallel, the same document is chunked at `ParentChunkSize` / `ParentOverlap` and the resulting parent chunks are stored in `InMemoryParentChunkStore`, keyed by `DocumentId` and chunk index. **The stream passed to `IngestAsync` must be seekable** (e.g., `MemoryStream`) — the second pass resets the stream position to zero. Wrap non-seekable streams (HTTP response bodies, compressed streams) in a `MemoryStream` before calling `IngestAsync` when this feature is active.
 
-**Retrieval:** `ParentDocumentRetrievalBehavior` calls the next behavior in the chain to obtain child `SearchResult` objects, then maps each child chunk to its parent via the store. If every child lookup succeeds, the parent chunks replace the children in the returned list. If a lookup fails (e.g., the store was not yet populated after a restart), the behavior logs a warning and returns the original child chunks unmodified.
+**Retrieval:** `ParentDocumentRetrievalBehavior` calls the next behavior in the chain to obtain child `SearchResult` objects, then maps each child chunk to its parent via the store. The list keeps the order the children arrive in, which is the reranker's when one is registered: a parent takes the place and the `Score` of its first child, and later children of the same parent are dropped. A child whose parent is not in the store (e.g., the store was not yet populated after a restart) stays in the list as it is. If the store throws, the behavior logs a warning and returns the first `TopK` child chunks.
 
 ```mermaid
 flowchart TD
@@ -858,9 +858,9 @@ When a reranker is registered, the pipeline over-fetches candidates from the vec
 
 ```mermaid
 flowchart TD
-    VS["Vector store search<br>fetches CandidateCount results"] --> RF["[optional]<br>RedundancyFilter"]
-    RF --> RERANK["IReranker.RerankAsync()<br>score each (query, passage) pair<br>sort by relevance desc<br>take TopK"]
-    RERANK --> LITM["[optional]<br>LostInTheMiddleReorderer"]
+    VS["Vector store search<br>fetches CandidateCount results"] --> RERANK["IReranker.RerankAsync()<br>score each (query, passage) pair<br>sort by relevance desc<br>take TopK"]
+    RERANK --> RF["[optional]<br>RedundancyFilter"]
+    RF --> LITM["[optional]<br>LostInTheMiddleReorderer"]
     LITM --> OUT["Final IReadOnlyList&lt;SearchResult&gt;"]
 
     style RERANK fill:#e8f4fd,stroke:#4a90d9

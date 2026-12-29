@@ -107,4 +107,16 @@ public class RrfMergerManyTests
         Assert.Single(merged);
         Assert.Same(denseChunk.Chunk, merged[0].Chunk);
     }
+
+    [Fact]
+    public void MergeMany_KeepsTheCompressedTextOfTheFirstResult()
+    {
+        var first = MakeResult("A", 0) with { CompressedText = "first" };
+        var second = MakeResult("A", 0) with { CompressedText = "second" };
+
+        var merged = Assert.Single(RrfMerger.MergeMany([(new[] { first }, 1.0), (new[] { second }, 1.0)], topK: 5, k: 60));
+
+        Assert.Equal("first", merged.CompressedText);
+        Assert.Equal(2.0 / 61, merged.Score, precision: 10);
+    }
 }

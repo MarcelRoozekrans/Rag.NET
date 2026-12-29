@@ -216,6 +216,40 @@ public class FlareAnswerEngineTests
         Assert.Equal(0.8, doc1.Score);
     }
 
+    /// <summary>
+    /// The context and the lookahead each arrive ranked, after a reranker often in another order than
+    /// their scores, so they merge by place. The context wins a tie (#1105).
+    /// </summary>
+    [Fact]
+    public async Task AskAsync_LookaheadSources_MergeByRankNotByScore()
+    {
+        SearchResult[] sources = [MakeSource("a", "a", 0, 0.2), MakeSource("b", "b", 0, 0.9)];
+        ScriptChat("Fact.", "Fact again.", "<DONE>");
+        _scorer.Script(0.0, 0.9);
+        ScriptRetrieval(
+            MakeSource("c", "c", 0, 0.1), MakeSource("d", "d", 0, 0.95), MakeSource("e", "e", 0, 0.5));
+
+        var result = await CreateSut().AskAsync("q", sources, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal("a, c, b, d, e", string.Join(", ", result.Sources.Select(s => s.Chunk.DocumentId.Value)));
+    }
+
+    /// <summary>A source in both lists takes its best place, and keeps the instance with the higher score.</summary>
+    [Fact]
+    public async Task AskAsync_SourceInBothLists_TakesItsBestPlaceAndTheHigherScore()
+    {
+        SearchResult[] sources =
+            [MakeSource("a", "a", 0, 0.5), MakeSource("b", "b", 0, 0.4), MakeSource("c", "c", 0, 0.9)];
+        ScriptChat("Fact.", "Fact again.", "<DONE>");
+        _scorer.Script(0.0, 0.9);
+        ScriptRetrieval(MakeSource("c", "c", 0, 0.3), MakeSource("a", "a", 0, 0.8));
+
+        var result = await CreateSut().AskAsync("q", sources, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal("a, c, b", string.Join(", ", result.Sources.Select(s => s.Chunk.DocumentId.Value)));
+        Assert.Equal([0.8, 0.9, 0.4], result.Sources.Select(s => s.Score));
+    }
+
     [Fact]
     public async Task AskAsync_Cancellation_Propagates()
     {

@@ -263,27 +263,40 @@ public sealed class FlareAnswerEngine : IAnswerEngine
     }
 
     /// <summary>
-    /// Merges retrieved results into the current context, deduplicating by
-    /// <c>(DocumentId, ChunkIndex)</c> and keeping the highest-scoring instance,
-    /// ordered by score descending (same semantics as <c>DeepResearchRetriever</c>).
+    /// Merges retrieved results into the current context by rank: a source takes its best place in
+    /// either list, and the context wins a tie. Duplicates, by <c>(DocumentId, ChunkIndex)</c>, keep the
+    /// instance with the higher score.
     /// </summary>
+    /// <remarks>
+    /// Not ordered by score: both lists arrive ranked, by a reranker when one is registered, and a
+    /// reranker leaves <see cref="SearchResult.Score"/> alone. The scores also belong to two different
+    /// queries, so they do not compare (#1105).
+    /// </remarks>
     private static IReadOnlyList<SearchResult> MergeSources(
         IReadOnlyList<SearchResult> context,
         IReadOnlyList<SearchResult> retrieved)
     {
         var merged = new List<SearchResult>(context.Count + retrieved.Count);
-        merged.AddRange(context);
-        merged.AddRange(retrieved);
+        var places = new Dictionary<(string, int), int>();
 
-        var seen = new Dictionary<(string, int), SearchResult>();
-        foreach (ref readonly var r in CollectionsMarshal.AsSpan(merged))
+        for (var rank = 0; rank < Math.Max(context.Count, retrieved.Count); rank++)
         {
-            var key = (r.Chunk.DocumentId.Value, r.Chunk.ChunkIndex);
-            if (!seen.TryGetValue(key, out var existing) || r.Score > existing.Score)
-                seen[key] = r;
+            if (rank < context.Count)
+                AddOrKeepHigherScore(context[rank]);
+            if (rank < retrieved.Count)
+                AddOrKeepHigherScore(retrieved[rank]);
         }
 
-        return [.. seen.Values.OrderByDescending(r => r.Score)];
+        return merged;
+
+        void AddOrKeepHigherScore(SearchResult source)
+        {
+            var key = (source.Chunk.DocumentId.Value, source.Chunk.ChunkIndex);
+            if (places.TryAdd(key, merged.Count))
+                merged.Add(source);
+            else if (source.Score > merged[places[key]].Score)
+                merged[places[key]] = source;
+        }
     }
 
     /// <summary>

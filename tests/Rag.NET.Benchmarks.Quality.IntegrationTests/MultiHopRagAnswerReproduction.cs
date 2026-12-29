@@ -329,7 +329,10 @@ internal static class MultiHopRagAnswerReproduction
             "figure** -- the FLARE arms receive a post-loop formatting call that applies the " +
             "extraction contract to the assembled answer, which no other arm gets, and the " +
             "apparatus cannot separate that second pass from the mechanism. The +0.0075 above is " +
-            "unaffected, because both FLARE arms receive it."),
+            "unaffected, because both FLARE arms receive it. " +
+            "**Measured with the lookahead's sources merged by score.** Since #1105 they merge by " +
+            "rank, so a query whose lookahead fired sends a different prompt, misses the answer " +
+            "cache, and needs new completions before this figure can be compared again."),
         new(
             "multihop-rag",
             AnswerArm.FlareFixed,

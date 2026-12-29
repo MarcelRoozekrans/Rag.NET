@@ -37,9 +37,9 @@ internal static class RrfMerger
 
     /// <summary>
     /// N-way weighted RRF: each ranking contributes <c>weight / (k + rank + 1)</c> per hit
-    /// (1-based ranks); contributions accumulate by <c>(DocumentId, ChunkIndex)</c>, the chunk
-    /// instance comes from the first ranking containing it, and the merged
-    /// <see cref="SearchResult.Score"/> is the RRF score. <paramref name="k"/> is clamped to
+    /// (1-based ranks); contributions accumulate by <c>(DocumentId, ChunkIndex)</c>, the result
+    /// comes from the first ranking containing it, compressed text included, and its
+    /// <see cref="SearchResult.Score"/> is replaced by the RRF score. <paramref name="k"/> is clamped to
     /// at least 1.
     /// </summary>
     internal static IReadOnlyList<SearchResult> MergeMany(
@@ -51,7 +51,7 @@ internal static class RrfMerger
         var rankConstant = Math.Max(1, k);
 
         var rrfScores = new Dictionary<(string docId, int chunkIndex), double>();
-        var chunkLookup = new Dictionary<(string docId, int chunkIndex), TextChunk>();
+        var firstHits = new Dictionary<(string docId, int chunkIndex), SearchResult>();
 
         for (var r = 0; r < rankings.Count; r++)
         {
@@ -62,20 +62,20 @@ internal static class RrfMerger
                 var key = (chunk.DocumentId, chunk.ChunkIndex);
                 var contrib = weight / (rankConstant + rank + 1);
                 rrfScores[key] = rrfScores.TryGetValue(key, out var s) ? s + contrib : contrib;
-                chunkLookup.TryAdd(key, chunk);
+                firstHits.TryAdd(key, hits[rank]);
             }
         }
 
-        var sorted = new List<(double score, TextChunk chunk)>(rrfScores.Count);
+        var sorted = new List<(double score, SearchResult hit)>(rrfScores.Count);
         foreach (var (key, score) in rrfScores)
-            sorted.Add((score, chunkLookup[key]));
+            sorted.Add((score, firstHits[key]));
 
         sorted.Sort(static (a, b) => b.score.CompareTo(a.score));
 
         var count = Math.Min(topK, sorted.Count);
         var result = new List<SearchResult>(count);
         for (int i = 0; i < count; i++)
-            result.Add(new SearchResult { Chunk = sorted[i].chunk, Score = sorted[i].score });
+            result.Add(sorted[i].hit with { Score = sorted[i].score });
 
         return result;
     }

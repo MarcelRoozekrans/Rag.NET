@@ -25,43 +25,28 @@ public sealed class ParentDocumentRetrievalBehavior : IRetrievalBehavior
 
         try
         {
-            var parentGroups = new Dictionary<string, (SearchResult best, double maxScore)>(StringComparer.Ordinal);
-            var noParentResults = new List<SearchResult>();
+            // The incoming order is the ranking: the reranker's when one ran, the search's otherwise.
+            // Sorting by Score here would undo the reranker, which leaves Score alone (#1105). So the
+            // first child of a parent is its best one, and the parent takes that child's place.
+            var topK = ctx.Options.TopK;
+            var seenParents = new HashSet<string>(StringComparer.Ordinal);
+            var results = new List<SearchResult>(Math.Min(topK, childResults.Count));
 
-            foreach (var result in childResults)
+            foreach (var child in childResults)
             {
-                if (!result.Chunk.Metadata.TryGetValue(ParentChunkKeyHelper.ParentKeyMetadata, out var parentKeyValue))
+                if (results.Count >= topK)
+                    break;
+
+                if (!child.Chunk.Metadata.TryGetValue(ParentChunkKeyHelper.ParentKeyMetadata, out var parentKeyValue))
                 {
-                    noParentResults.Add(result);
+                    results.Add(child);
                     continue;
                 }
+
                 var parentKey = parentKeyValue.ToString();
-                if (!parentGroups.TryGetValue(parentKey, out var existing) || result.Score > existing.maxScore)
-                    parentGroups[parentKey] = (result, result.Score);
+                if (seenParents.Add(parentKey))
+                    results.Add(ToParent(ParentStore, parentKey, child));
             }
-
-            var results = new List<SearchResult>(parentGroups.Count + noParentResults.Count);
-
-            foreach (var (parentKey, (best, maxScore)) in parentGroups)
-            {
-                var parts = parentKey.Split(':');
-                if (parts.Length == 2
-                    && int.TryParse(parts[1], System.Globalization.NumberStyles.Integer,
-                        System.Globalization.CultureInfo.InvariantCulture, out var pIdx)
-                    && ParentStore.TryGet(parts[0], pIdx, out var parentText))
-                {
-                    results.Add(new SearchResult { Chunk = best.Chunk with { Text = parentText! }, Score = maxScore });
-                }
-                else
-                {
-                    results.Add(best);
-                }
-            }
-
-            results.AddRange(noParentResults);
-            results.Sort(static (a, b) => b.Score.CompareTo(a.Score));
-            if (results.Count > ctx.Options.TopK)
-                results.RemoveRange(ctx.Options.TopK, results.Count - ctx.Options.TopK);
 
             return results;
         }
@@ -69,7 +54,21 @@ public sealed class ParentDocumentRetrievalBehavior : IRetrievalBehavior
         catch (Exception ex)
         {
             RagPipelineLog.ParentDocumentFailed(ctx.Logger, ctx.Query, ex);
-            return childResults;
+
+            // At most TopK: the children were over-fetched, and a failure must not widen the request.
+            return childResults.Count <= ctx.Options.TopK
+                ? childResults
+                : childResults.Take(ctx.Options.TopK).ToList().AsReadOnly();
         }
     }
+
+    /// <summary>
+    /// The child's result with the parent's text, or the child itself when the store has no such parent.
+    /// A compressed text is dropped with the child's text, because it is a view of that text.
+    /// </summary>
+    private static SearchResult ToParent(IParentChunkStore store, string parentKey, SearchResult child) =>
+        ParentChunkKeyHelper.TryParseParentKey(parentKey, out var documentId, out var parentIndex)
+        && store.TryGet(documentId, parentIndex, out var parentText)
+            ? child with { Chunk = child.Chunk with { Text = parentText! }, CompressedText = null }
+            : child;
 }
