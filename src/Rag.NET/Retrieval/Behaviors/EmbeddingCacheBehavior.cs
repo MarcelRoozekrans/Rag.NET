@@ -1,4 +1,5 @@
 using System.Runtime.ExceptionServices;
+using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Caching.Hybrid;
 using Rag.NET.Caching;
 using Rag.NET.Logging;
@@ -15,6 +16,10 @@ public sealed class EmbeddingCacheBehavior : IRetrievalBehavior
     [Inject(Required = false)] public CachingOptions? CachingOptions { get; set; }
     /// <summary>The purpose hook; with one, the key tells a query from a HyDE override (#888).</summary>
     [Inject(Required = false)] public EmbeddingPurposeOptions? EmbeddingPurposeOptions { get; set; }
+    /// <summary>With <c>SearchActiveModelOnly</c> on, the active model is part of the key (#1104).</summary>
+    [Inject(Required = false)] public EmbeddingVersioningOptions? VersioningOptions { get; set; }
+    /// <summary>Names the active model.</summary>
+    [Inject(Required = false)] public IEmbeddingGenerator<string, Embedding<float>>? Embedder { get; set; }
 
     public async ValueTask<IReadOnlyList<SearchResult>> HandleAsync(
         RetrievalContext ctx, CancellationToken ct,
@@ -32,7 +37,12 @@ public sealed class EmbeddingCacheBehavior : IRetrievalBehavior
         var (textToEmbed, purpose) = ctx.Options.EmbeddingTextOverride is { } hypothetical
             ? (hypothetical, EmbeddingPurpose.Document)
             : (ctx.Query, EmbeddingPurpose.Query);
-        var cacheKey = CacheKeyGenerator.ForEmbedding(textToEmbed, purpose, EmbeddingPurposeOptions);
+        if (!CacheKeyGenerator.TryAddActiveModel(
+                CacheKeyGenerator.ForEmbedding(textToEmbed, purpose, EmbeddingPurposeOptions),
+                VersioningOptions, Embedder, EmbeddingPurposeOptions, out var cacheKey))
+        {
+            return await next(ctx, ct).ConfigureAwait(false);
+        }
 
         try
         {

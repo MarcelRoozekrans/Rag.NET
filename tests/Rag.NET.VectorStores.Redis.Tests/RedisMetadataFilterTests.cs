@@ -27,7 +27,7 @@ public sealed class RedisMetadataFilterTests : IAsyncLifetime
         await _container.StartAsync();
         _connection = await ConnectionMultiplexer.ConnectAsync(_container.GetConnectionString());
         _store = new RedisVectorStore(
-            _connection, "filter-idx", Dimensions, filterableMetadataKeys: ["tenant", "page"]);
+            _connection, "filter-idx", Dimensions, filterableMetadataKeys: ["tenant", "page", "embedding_model"]);
         await _store.InitializeAsync(TestContext.Current.CancellationToken);
     }
 
@@ -499,5 +499,48 @@ public sealed class RedisMetadataFilterTests : IAsyncLifetime
 
         Assert.Contains("tenant", error.Message, StringComparison.Ordinal);
         Assert.Contains("legacy-idx", error.Message, StringComparison.Ordinal);
+    }
+
+    /// <remarks>
+    /// The filter of <c>SearchActiveModelOnly</c> (#1104): the identities share a prefix and hold the
+    /// characters real ones do, and a chunk stored before chunks named a model has no key at all.
+    /// </remarks>
+    [Fact]
+    public async Task AFilterOnTheEmbeddingModel_MatchesTheWholeIdentity_AndNoUnstampedChunk()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await _store.StoreAsync(
+            [
+                Stamped("doc-active", "onnx/bge-small#purpose=onnx", new float[] { 0.9f, 0.1f, 0f, 0f }),
+                Stamped("doc-other", "onnx/bge-small", new float[] { 1f, 0f, 0f, 0f }),
+                Stamped("doc-unstamped", null, new float[] { 1f, 0f, 0f, 0f }),
+            ],
+            ct);
+
+        var hits = await _store.SearchAsync(
+            new float[] { 1f, 0f, 0f, 0f },
+            new SearchOptions
+            {
+                TopK = 1,
+                MetadataFilter = new Dictionary<string, MetadataValue>(StringComparer.Ordinal)
+                {
+                    ["embedding_model"] = "onnx/bge-small#purpose=onnx",
+                },
+            },
+            ct);
+
+        Assert.Equal("doc-active", Assert.Single(hits).Chunk.DocumentId.Value);
+    }
+
+    private static EmbeddedChunk Stamped(string documentId, string? model, float[] embedding)
+    {
+        var metadata = new Dictionary<string, MetadataValue>(StringComparer.Ordinal);
+        if (model is not null)
+            metadata["embedding_model"] = model;
+        return new EmbeddedChunk
+        {
+            Chunk = new TextChunk { Text = documentId, DocumentId = new DocumentId(documentId), ChunkIndex = 0, Metadata = metadata },
+            Embedding = embedding,
+        };
     }
 }

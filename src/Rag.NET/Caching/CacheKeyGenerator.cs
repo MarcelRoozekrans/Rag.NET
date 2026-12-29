@@ -1,7 +1,10 @@
 using System.Security.Cryptography;
 using System.Text;
+using Microsoft.Extensions.AI;
+using Rag.NET.Ingestion;
 using Rag.NET.Models;
 using Rag.NET.Models.Options;
+using Rag.NET.Retrieval;
 
 namespace Rag.NET.Caching;
 
@@ -57,6 +60,34 @@ internal static class CacheKeyGenerator
         }
 
         return "rag:result:" + Hash(sb.ToString());
+    }
+
+    /// <summary>
+    /// Adds the active embedding model to <paramref name="key"/> when
+    /// <see cref="EmbeddingVersioningOptions.SearchActiveModelOnly"/> is on, so results of the model
+    /// before a switch do not answer a request after it (#1104). With the option off the key is
+    /// unchanged and existing entries stay valid.
+    /// </summary>
+    /// <returns>
+    /// <see langword="false"/> when the model has no identity: nothing may be read from the cache,
+    /// and the search reports what is wrong.
+    /// </returns>
+    internal static bool TryAddActiveModel(
+        string key,
+        EmbeddingVersioningOptions? versioning,
+        IEmbeddingGenerator<string, Embedding<float>>? embedder,
+        EmbeddingPurposeOptions? embeddingPurpose,
+        out string keyWithModel)
+    {
+        keyWithModel = key;
+        if (!ActiveModelFilter.IsOn(versioning))
+            return true;
+
+        if (EmbeddingModelIdentity.Resolve(embedder, versioning, embeddingPurpose) is not { } model)
+            return false;
+
+        keyWithModel = key + ":model:" + Hash(model);
+        return true;
     }
 
     private static string Hash(string input)

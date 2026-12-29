@@ -133,6 +133,87 @@ public sealed class WeaviateTransportTests
         Assert.Contains(requests, IsBatch);
     }
 
+    /// <remarks>
+    /// A host's own metadata can have made the property by auto-schema, tokenized by word, before
+    /// Rag.NET used the key. A filter on one model then also matches another that shares its words.
+    /// </remarks>
+    [Theory]
+    [InlineData("""{"name":"meta_embedding_model","dataType":["text"],"tokenization":"word"}""", false)]
+    [InlineData("""{"name":"meta_embedding_model","dataType":["text"],"tokenization":"word"}""", true)]
+    [InlineData("""{"name":"meta_embedding_model","dataType":["number"]}""", false)]
+    public async Task AFilterOnTheModel_IsRefused_WhenThePropertyDoesNotCompareTheWholeValue(string property, bool hybrid)
+    {
+        var requests = new List<string>();
+        using var http = Schema(requests, exists: true, present: true, property: property);
+        using var sut = CreateStore(http);
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => SearchAsync(sut, hybrid, "embedding_model"));
+
+        Assert.Contains("meta_embedding_model", error.Message, StringComparison.Ordinal);
+        Assert.Contains("recreate the class", error.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(requests, IsSearch);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AFilterOnTheModel_MatchesNothing_WhileNoChunkNamesOne(bool hybrid)
+    {
+        var requests = new List<string>();
+        using var http = Schema(requests, exists: true);
+        using var sut = CreateStore(http);
+
+        Assert.Empty(await SearchAsync(sut, hybrid, "embedding_model"));
+
+        Assert.DoesNotContain(requests, IsSearch);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AFilterOnTheModel_ReadsTheSchemaOnce_WhenThePropertyIsExact(bool hybrid)
+    {
+        var requests = new List<string>();
+        using var http = Schema(requests, exists: true, present: true);
+        using var sut = CreateStore(http);
+        await sut.InitializeAsync(TestContext.Current.CancellationToken);
+        requests.Clear();
+
+        _ = await SearchAsync(sut, hybrid, "embedding_model");
+        _ = await SearchAsync(sut, hybrid, "embedding_model");
+
+        Assert.Single(requests, r => r.StartsWith("GET /v1/schema/Docs", StringComparison.Ordinal));
+        Assert.Equal(2, requests.Count(IsSearch));
+    }
+
+    [Fact]
+    public async Task AFilterOnAnotherKey_DoesNotReadTheSchema()
+    {
+        var requests = new List<string>();
+        using var http = Schema(requests, exists: true);
+        using var sut = CreateStore(http);
+        await sut.InitializeAsync(TestContext.Current.CancellationToken);
+        requests.Clear();
+
+        _ = await SearchAsync(sut, hybrid: false, "tenant");
+
+        Assert.True(IsSearch(Assert.Single(requests)));
+    }
+
+    private static Task<IReadOnlyList<SearchResult>> SearchAsync(WeaviateVectorStore sut, bool hybrid, string key)
+    {
+        var options = new SearchOptions
+        {
+            MetadataFilter = new Dictionary<string, MetadataValue>(StringComparer.Ordinal) { [key] = "provider/model-a" },
+        };
+        var ct = TestContext.Current.CancellationToken;
+        return hybrid
+            ? sut.HybridSearchAsync("text", new float[] { 1f }, options, ct)
+            : sut.SearchAsync(new float[] { 1f }, options, ct);
+    }
+
+    private static bool IsSearch(string request) => request.StartsWith("POST /v1/graphql ", StringComparison.Ordinal);
+
     private const string ModelProperty = """{"name":"meta_embedding_model","dataType":["text"],"tokenization":"field"}""";
 
     private static bool IsAddProperty(string request) =>
@@ -149,7 +230,8 @@ public sealed class WeaviateTransportTests
 
     /// <summary>A server that keeps "METHOD path body" per request and knows one class.</summary>
     private static HttpClient Schema(
-        List<string> requests, bool exists, bool present = false, bool refuseProperty = false, bool presentAfterRefusal = false)
+        List<string> requests, bool exists, bool present = false, bool refuseProperty = false, bool presentAfterRefusal = false,
+        string property = ModelProperty)
     {
         return RestStubHandler.Client(async (request, ct) =>
         {
@@ -158,6 +240,8 @@ public sealed class WeaviateTransportTests
             requests.Add($"{request.Method} {path} {body}");
             if (path.EndsWith("/batch/objects", StringComparison.Ordinal))
                 return RestStubHandler.Json("[]");
+            if (path.EndsWith("/graphql", StringComparison.Ordinal))
+                return RestStubHandler.Json("""{"data":{"Get":{"Docs":[]}}}""");
             if (path.EndsWith("/properties", StringComparison.Ordinal))
             {
                 present = refuseProperty ? presentAfterRefusal : true;
@@ -168,7 +252,7 @@ public sealed class WeaviateTransportTests
 
             if (request.Method == HttpMethod.Get && !exists)
                 return new HttpResponseMessage(System.Net.HttpStatusCode.NotFound);
-            return RestStubHandler.Json(present ? $$"""{"class":"Docs","properties":[{{ModelProperty}}]}""" : """{"class":"Docs"}""");
+            return RestStubHandler.Json(present ? $$"""{"class":"Docs","properties":[{{property}}]}""" : """{"class":"Docs"}""");
         });
     }
 

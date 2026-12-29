@@ -146,6 +146,32 @@ public class WeaviateVectorStoreTests
         Assert.Equal("doc-a", Assert.Single(hits).Chunk.DocumentId.Value);
     }
 
+    /// <remarks>A class whose property a host's own metadata made by auto-schema, tokenized by word.</remarks>
+    [Fact]
+    public async Task Search_ByEmbeddingModel_IsRefused_WhenAutoSchemaMadeTheProperty()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var className = UniqueClassName();
+        using var http = new HttpClient { BaseAddress = _fixture.Endpoint };
+        using var schema = new StringContent(
+            $$"""{"class":"{{className}}","vectorizer":"none"}""", System.Text.Encoding.UTF8, "application/json");
+        using var created = await http.PostAsync(new Uri("/v1/schema", UriKind.Relative), schema, ct);
+        created.EnsureSuccessStatusCode();
+        using var body = new StringContent(
+            $$"""{"class":"{{className}}","properties":{"meta_embedding_model":"onnx/bge-small"},"vector":[1,0,0]}""",
+            System.Text.Encoding.UTF8, "application/json");
+        using var added = await http.PostAsync(new Uri("/v1/objects", UriKind.Relative), body, ct);
+        added.EnsureSuccessStatusCode();
+        using var store = CreateStore(className);
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => store.SearchAsync(
+            new float[] { 1.0f, 0.0f, 0.0f },
+            new SearchOptions { TopK = 10, MetadataFilter = Meta(("embedding_model", "onnx/bge-small")) },
+            ct));
+
+        Assert.Contains("'word'", error.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task HybridSearch_FusesKeywordAndVectorArms()
     {

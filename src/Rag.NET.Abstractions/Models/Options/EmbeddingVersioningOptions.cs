@@ -28,4 +28,25 @@ public sealed class EmbeddingVersioningOptions
     /// and needs a store that can read back every chunk by key; on any other the run logs a warning.
     /// </remarks>
     public bool IncludeUnstamped { get; set; }
+
+    /// <summary>
+    /// Whether the dense search of <c>RetrieveAsync</c> and <c>AskAsync</c> returns only chunks
+    /// that the active embedding model embedded, by their
+    /// <see cref="ReservedMetadataKeys.EmbeddingModel"/> (#1104). Off by default in 3.x; Rag.NET 4.0
+    /// turns it on. After a switch of model, chunks of the old one and chunks without a model are
+    /// then absent from dense results until <c>ReindexStaleAsync</c> has re-embedded them.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Keyword and learned sparse search still find chunks of every model, except in a store's own
+    /// hybrid query, which takes one filter for both halves. Combined with a request's own filter on
+    /// the same key, a request that asks for another model gets no dense results.
+    /// </para>
+    /// <para>
+    /// When the active model's identity cannot be resolved, a dense search fails instead of running
+    /// without the filter; set <see cref="ModelId"/>. The store must be able to filter on the key. On
+    /// Redis that means declaring it in <c>filterableMetadataKeys</c> before the index is created.
+    /// </para>
+    /// </remarks>
+    public bool SearchActiveModelOnly { get; set; }
 }
