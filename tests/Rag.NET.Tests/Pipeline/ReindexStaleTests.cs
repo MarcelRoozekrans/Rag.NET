@@ -50,6 +50,8 @@ public partial class ReindexStaleTests
     {
         public List<IReadOnlyList<string>> Calls { get; } = [];
 
+        public Action? OnCall { get; init; }
+
         public Task<GeneratedEmbeddings<Embedding<float>>> GenerateAsync(
             IEnumerable<string> values,
             EmbeddingGenerationOptions? options = null,
@@ -57,6 +59,7 @@ public partial class ReindexStaleTests
         {
             var list = values.ToList();
             Calls.Add(list);
+            OnCall?.Invoke();
             return Task.FromResult(new GeneratedEmbeddings<Embedding<float>>(
                 list.Select(_ => new Embedding<float>(new float[dimension])).ToList()));
         }

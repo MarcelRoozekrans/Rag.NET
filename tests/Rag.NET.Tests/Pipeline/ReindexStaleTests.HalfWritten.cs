@@ -91,6 +91,25 @@ public partial class ReindexStaleTests
         Assert.Equal(["doc-1"], onTheNew.ReportedStale);
     }
 
+    /// <remarks>
+    /// The embedder returns its vectors all the same, and a version store need not look at the token,
+    /// so the run has to look before it writes the unfinished stamp.
+    /// </remarks>
+    [Fact]
+    public async Task ARunCancelledDuringTheEmbedding_KeepsTheStamp()
+    {
+        using var store = new InMemoryVectorStore();
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        var versions = new FakeVersionStore();
+        versions.Rows["doc-1"] = (OldModel, 3);
+        using var embedder = new FakeEmbedder("openai", "text-embedding-3-small", 3) { OnCall = cancel.Cancel };
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Pipeline().ReindexStaleAsync(
+            versions, embedder, store, MakeDataManager(("doc-1", ["a"])), cancellationToken: cancel.Token));
+
+        Assert.Equal((OldModel, 3), versions.Rows["doc-1"]);
+    }
+
     /// <remarks>Nothing was written, so after a switch back the document is as fresh as it was.</remarks>
     [Fact]
     public async Task AStaleDocumentWhoseReindexFailsBeforeTheWrite_KeepsItsStamp()

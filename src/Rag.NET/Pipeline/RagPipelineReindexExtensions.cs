@@ -721,6 +721,10 @@ public static class RagPipelineReindexExtensions
 
         // A participant's chunk was read back from the store with the stamp of its old model.
         var stamped = EmbeddingModelStamp.Apply(embedded, embedding.ModelId);
+
+        // An embedder or a version store need not look at the token, and a run cancelled by now has
+        // changed nothing, so the document keeps its stamp.
+        ct.ThrowIfCancellationRequested();
         await beforeWrite(ct).ConfigureAwait(false);
         await DocumentReplacement.StoreReplacingAsync(vectorStore, stamped, [documentId], ct).ConfigureAwait(false);
         await RegenerateSparseAsync(vectorStore, sparseGenerator, [.. stamped.Take(withSparse)], documentId, logger, ct).ConfigureAwait(false);
