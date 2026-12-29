@@ -1,7 +1,7 @@
 # The reranker's relevance on results, and time weighting that keeps its order (#1105)
 
 **Date:** 2026-12-29 · **Issue:** #1105, building on #1102 · **Release:** 3.x minors ·
-**Status:** draft, waiting for the operator's approval
+**Approved by the operator:** 2026-12-29
 
 ## Intent
 
@@ -50,7 +50,8 @@ in either order.
 
 ## Decisions
 
-Decisions 1 to 4 were put to the operator with options and chosen on 2026-12-29.
+Decisions 1 to 4 were put to the operator with options and chosen on 2026-12-29. The rest were
+approved with this record.
 
 1. **A new property holds the relevance.** `SearchResult.RelevanceScore`, a `double?`, is set by
    `RerankingBehavior` and is null when no reranker scored the result. `Score` stays the score of the

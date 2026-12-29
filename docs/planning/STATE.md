@@ -32,9 +32,16 @@ failed or cancelled document is stale for every model and every run retries it. 
 such documents apart, and `StampStoredChunksAsync` leaves their chunks alone. Amendment 14 of the design.
 CodeRabbit took two reviews.
 
-**#1105, chosen by the operator as the next work** on 2026-12-29: surface the reranker's relevance and
-make time weighting composable with reranking. It starts with a design in `docs/plans/` that the
-operator approves before any code.
+**#1105 is in progress,** chosen by the operator on 2026-12-29. [Its design](../plans/2026-12-29-reranker-relevance-time-weighting-design.md)
+is approved, all 13 decisions. No product code exists yet. Three pull requests, in this order:
+1. **Next**, on `feat/1105-reranker-relevance`, which also carries the design: the `fix`.
+   `ParentDocumentRetrievalBehavior` and `FlareAnswerEngine.MergeSources` sort by `Score` and undo the
+   reranker; `RrfMerger.MergeMany` drops `CompressedText`. Scratch tests, since removed, reproduced the
+   first and the last; FLARE is from reading the code. `post-retrieval.md` and the diagram in
+   `architecture.md` have the execution order wrong.
+2. `feat`: `SearchResult.RelevanceScore` on every surface.
+3. `feat`: `TimeWeightingBehavior` and `RetrievalOptions.TimeWeightingHalfLife`, proto field 31, because
+   gergroen's #1345 uses 30. Then add the 4.0.0 default of `TimeWeightedOptions.Mode` to #1157.
 
 **#1386 merged** as #1387, `25bc150f`, on 2026-12-29, a `fix`; #1386 is closed. It is in release PR #1383.
 The operator chose the refusal. `RaptorSummaryReembedder` fails a document that has per-document
