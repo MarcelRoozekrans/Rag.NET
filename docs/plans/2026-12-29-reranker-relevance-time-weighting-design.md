@@ -50,22 +50,22 @@ in either order.
 
 ## Decisions
 
-Decisions 1 to 4 are the open choices, written as the proposal.
+Decisions 1 to 4 were put to the operator with options and chosen on 2026-12-29.
 
 1. **A new property holds the relevance.** `SearchResult.RelevanceScore`, a `double?`, is set by
    `RerankingBehavior` and is null when no reranker scored the result. `Score` stays the score of the
-   search that found the chunk, in 3.x and in 4.0.0. Alternatives: overwrite `Score`, which changes its
-   scale for every caller with a threshold; or a metadata key, which writes a per-query value into
+   search that found the chunk, in 3.x and in 4.0.0. Rejected: overwriting `Score`, now or in 4.0.0, which
+   changes its scale for every caller with a threshold; and a metadata key, which writes a per-query value into
    the chunk that the in-memory store also holds, and is untyped.
 
 2. **Rank-based time weighting is a mode of the existing feature.** `TimeWeightedOptions.Mode` is
    `Score`, today's behaviour, or `Rank`. Unset means `Score` in 3.x, with one log line that names the
    option when `UseTimeWeighting` is registered. 4.0.0 makes `Rank` the default, added to #1157.
-   Alternatives: `Rank` as an opt-in for good, or a separate feature with its own `Use*` call.
+   Rejected: `Rank` as an opt-in for good, and a separate feature with its own `Use*` call.
 
 3. **It runs outside every step that re-selects.** A new default step, `TimeWeightingBehavior`, sits
    directly outside `MmrBehavior` and inside `ContextBudgetBehavior`. It therefore also holds with MMR
-   and parent documents on. Alternative: directly outside `RerankingBehavior`, where MMR overrules it.
+   and parent documents on. Rejected: directly outside `RerankingBehavior`, where MMR overrules it.
 
 4. **`RankK` is 10 by default.** The weight is `decay(age) / (RankK + rank)`. One half-life of age
    moves the first result behind the fresh ones down to about rank `RankK + 2`. With 60, the constant of rank
