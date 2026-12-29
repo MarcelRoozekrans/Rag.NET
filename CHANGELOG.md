@@ -1,5 +1,18 @@
 # Changelog
 
+## [3.17.0](https://github.com/MarcelRoozekrans/Rag.NET/compare/v3.16.1...v3.17.0) (2026-12-29)
+
+
+### Features
+
+* search only chunks of the active embedding model, and report re-index progress ([#1380](https://github.com/MarcelRoozekrans/Rag.NET/issues/1380)) ([e84c58e](https://github.com/MarcelRoozekrans/Rag.NET/commit/e84c58ef2e4a3693675405848ffe8a40465febc3)), refs [#1104](https://github.com/MarcelRoozekrans/Rag.NET/issues/1104)
+
+
+### Bug Fixes
+
+* keep a half-written re-index stale for every embedding model ([#1385](https://github.com/MarcelRoozekrans/Rag.NET/issues/1385)) ([b4a617b](https://github.com/MarcelRoozekrans/Rag.NET/commit/b4a617b6447a36a3983152ef6c223a71feb52ee7)), refs [#1367](https://github.com/MarcelRoozekrans/Rag.NET/issues/1367)
+* refuse to re-index a document whose RAPTOR summaries a store would delete first ([#1387](https://github.com/MarcelRoozekrans/Rag.NET/issues/1387)) ([25bc150](https://github.com/MarcelRoozekrans/Rag.NET/commit/25bc150f8af68e5e2a3881d5a430079ffb5c61dd)), refs [#1386](https://github.com/MarcelRoozekrans/Rag.NET/issues/1386)
+
 ## [3.16.1](https://github.com/MarcelRoozekrans/Rag.NET/compare/v3.16.0...v3.16.1) (2026-12-29)
 
 
