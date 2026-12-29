@@ -49,6 +49,32 @@ public interface IRaptorLeafStore : IAsyncDisposable, Rag.NET.Abstractions.IDocu
     /// <returns>The number of stored leaves.</returns>
     Task<int> CountAsync(CancellationToken cancellationToken = default);
 
+    /// <summary>Whether <see cref="UpdateEmbeddingsAsync"/> is implemented by this instance.</summary>
+    /// <remarks>
+    /// <see langword="false"/> by default, so a store written before the member existed keeps
+    /// compiling and is never asked for it. <c>ReindexStaleAsync</c> cannot re-embed the leaves of
+    /// such a store. A store that returns <see langword="true"/> also keeps
+    /// <see cref="RaptorLeaf.EmbeddingModel"/>.
+    /// </remarks>
+    bool SupportsUpdateEmbeddings => false;
+
+    /// <summary>
+    /// Replaces the vector and the <see cref="RaptorLeaf.EmbeddingModel"/> of each given leaf that is
+    /// still stored with the same text, and leaves every other leaf alone.
+    /// </summary>
+    /// <remarks>
+    /// The text is compared because a re-index embeds leaves it read earlier (#1104). A leaf that
+    /// was deleted meanwhile must not come back, and one that a new version of the document replaced
+    /// must not get the old text's vector. The check and the write are one atomic step per leaf.
+    /// </remarks>
+    /// <param name="leaves">The leaves, with their new vectors and the model that made them.</param>
+    /// <param name="cancellationToken">Cancels the write.</param>
+    /// <returns>A task that completes when the new vectors are durable.</returns>
+    /// <exception cref="NotSupportedException">The store does not implement the method.</exception>
+    Task UpdateEmbeddingsAsync(IReadOnlyList<RaptorLeaf> leaves, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException(
+            $"{GetType().Name} cannot update embeddings; check {nameof(SupportsUpdateEmbeddings)} first.");
+
     /// <summary>Removes every leaf stored for a document.</summary>
     /// <param name="documentId">The document whose leaves are removed.</param>
     /// <param name="cancellationToken">Cancels the delete.</param>

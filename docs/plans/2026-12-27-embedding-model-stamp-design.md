@@ -206,3 +206,23 @@ The amendments below come from step 2, 2026-12-28. The operator chose 7 and 8 fr
    write. Otherwise a failure halfway would leave a document that looks finished. In a shared store
    GraphRAG hands its chunks to the run as `DocumentChunks`, as RAPTOR does, because the run used to
    remove them before GraphRAG wrote the new ones.
+
+The amendments below come from step 3, 2026-12-28. The operator chose 10 and 11 from options.
+
+10. **Decision 11, the leaf store has an id of its own in the result.** The run lists it under
+    `raptor://corpus-leaves` and the tree under `raptor://corpus-tree`, so one can fail or lack a
+    stamp without hiding the other.
+11. **Decision 11, a corpus summary records its vector width.** One model name can cover two widths.
+    A leaf's vector shows its width, but a store returns the tree's chunks without vectors, so each
+    corpus summary gets the metadata key `raptor_embedding_dimension`. A tree without the key is
+    judged by its model only.
+12. **Decision 11, details settled while building.** Leaves are updated only while they still have
+    the text that was embedded, through the new `IRaptorLeafStore.UpdateEmbeddingsAsync`, so a
+    document deleted meanwhile, or replaced with other text, also by another host, is safe without its lock. A store
+    without that method fails with a message. Known stale leaves are re-embedded even when others have
+    no model, and the id then stays in `Unstamped`. The tree is read and written under the lock a
+    rebuild uses, and its writes ignore cancellation, because the summaries name the new model from
+    the first write on. The tree is written in place and never deleted first, unlike a document in
+    amendment 1: the same keys get the same text, so nothing has to go. A store that can delete no
+    tail does not promise to replace by key, so there the tree fails and stays. The tree is looked for under either scope. `SqliteRaptorLeafStore` now
+    serialises its calls: its one connection could already collide under concurrent ingests.

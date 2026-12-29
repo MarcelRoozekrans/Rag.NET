@@ -1,5 +1,25 @@
-**Last updated:** 2026-12-28. **Next:** merge step 2 of #1104, `feat/1104-embedding-model-stamp`, then step 3. Finished work
+**Last updated:** 2026-12-28. Released: 3.15.0, with step 2. **Next:** merge step 3 of #1104, `feat/1104-raptor-corpus-reindex`, then step 4. Finished work
 is in [STATE-archive.md](STATE-archive.md).
+
+**Step 2 of #1104 merged** as #1375, `c7b3c809`, on 2026-12-28, a `feat`. Every library writer of the vector
+store puts `embedding_model` on a copy of the chunk through `EmbeddingModelStamp`, GraphRAG's chunks and
+conversation memory included, by the operator's choice in amendments 7 and 8 of the design. Writers
+outside `StorageBehavior` get the identity from `ActiveEmbeddingModel`. `StampStoredChunksAsync` stamps
+older chunks, and `IncludeUnstamped` finds those it cannot; it removes a current document's own stamp
+before the first write. In a shared store GraphRAG hands its chunks to the run as `DocumentChunks`,
+and it reads from the write target. CodeRabbit took four reviews.
+
+**Step 3 of #1104** is built on `feat/1104-raptor-corpus-reindex`, a `feat`, by decision 11 and amendments
+10 to 12 of the design. `RaptorSummaryReembedder.ReindexCorpusAsync` re-embeds the corpus tree and the
+leaves of another model or width, without an LLM call, and lists them as `raptor://corpus-tree` and
+`raptor://corpus-leaves`. `RaptorLeaf.EmbeddingModel` is the leaf store's new nullable column, and
+`IRaptorLeafStore.UpdateEmbeddingsAsync` writes a vector only while the leaf still has the same text.
+
+**Step left in #1104:** 4, `SearchActiveModelOnly`, the startup check and progress, corrected by
+amendments 5 and 6; a comment on #1104 adds a Weaviate property check. #1367
+waits for a decision: a half-written document counts as fresh after a switch back to the old model.
+Step 2 removes the document's stamp before the write for current documents only, which would also
+solve #1367 for stale ones.
 
 **#1368 merged** as #1371, `8ebce46f`, on 2026-12-28, a `fix`, by [its design](../plans/2026-12-27-ingest-surplus-chunks-design.md);
 #1368 is closed. An ingest writes the new version first and trims what it no longer has; a store that
@@ -16,13 +36,6 @@ document in place through `DocumentReplacement`: write first, remove leftovers a
 `IReindexWrite.DocumentChunks`, `ReplacesDocumentsOwnChunks` and `IReindexParticipant.DocumentStore`
 are the seam. `IWriteTargetLookup` reads chunks from the store the write reaches, a federation's
 primary. A copy of the summaries in memory for a retry was tried and dropped: it went stale.
-
-**Step 2 of #1104** is built on `feat/1104-embedding-model-stamp`: every library writer of the vector
-store puts `embedding_model` on a copy of the chunk, GraphRAG's chunks and conversation memory included,
-by the operator's choice in amendments 7 and 8 of the design. `StampStoredChunksAsync` stamps older chunks,
-and `IncludeUnstamped` finds the ones it cannot. **Steps left:** 3, the corpus RAPTOR tree and the leaf
-store; 4, `SearchActiveModelOnly`, the startup check and progress, corrected by amendments 5 and 6. #1367 waits for a decision: a half-written
-document counts as fresh after a switch back to the old model.
 
 **#1352 merged** as #1365, `b20aa79d`, on 2026-12-26, tests only; #1352 is closed. In record mode `WireMockServerFixture`
 disposed its server and rebound the same port, which another process could take in between. The

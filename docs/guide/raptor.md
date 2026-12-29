@@ -33,6 +33,7 @@ Each summary chunk carries metadata:
 - `raptor_level` — tree depth (1 = first summary, 2 = summary of summaries, etc.)
 - `raptor_cluster_id` — which cluster within the level
 - `raptor_child_ids` — comma-separated chunk indices of children
+- `raptor_embedding_dimension` — the width of the summary's vector, on corpus-tree summaries only
 
 ### Retrieval
 
@@ -494,7 +495,7 @@ replace those, as every bundled store can.
 Otherwise the document is deleted first, and a write that fails after that loses its summaries:
 re-ingest it.
 
-**If you recreate the collection, re-ingest instead.** A switch to a model with another vector width
+**If you recreate the collection, re-ingest instead.** This holds for per-document trees. A switch to a model with another vector width
 needs a new collection on Qdrant and pgvector, and the summaries go with the old one. The re-index
 then stores the leaves alone and reports the document as re-indexed.
 
@@ -516,9 +517,76 @@ current all the same, so `ReindexStaleAsync` skips it until the model changes, a
 old top summary whose children still exist by index (#1368). Ingest the document once more to remove
 them, or delete it when its source is empty now.
 
-The corpus tree and the leaf store are not covered. After a model switch under `Corpus` scope,
-re-ingest the documents, which replaces their leaves, and then call
-`RaptorTreeRebuilder.RebuildAsync`.
+### The corpus tree and its leaves
+
+After the documents, `ReindexStaleAsync` re-embeds the leaves in the leaf store and the corpus tree in
+the vector store from their stored text, without an LLM call. The result lists them under two ids:
+
+| Id | What it is | Stale when |
+|---|---|---|
+| `raptor://corpus-leaves` | The leaves in the leaf store | A leaf names another model, or its vector has another width |
+| `raptor://corpus-tree` | The summaries in the vector store | A summary names another model, or `raptor_embedding_dimension` differs |
+
+A tree stored before this release has no `raptor_embedding_dimension` and is judged by its model only. If
+you change the width under the same model name, call `RaptorTreeRebuilder.RebuildAsync` for such a tree.
+
+**The tree keeps its shape.** The run embeds the summaries' text again and does not cluster the leaves
+again. Call `RaptorTreeRebuilder.RebuildAsync` after the run if you want a tree clustered on the new
+vectors; that makes the usual LLM calls.
+
+**Leaves are embedded twice** in such a run, once as a document chunk and once in the leaf store, unless
+an embedding cache answers the second call.
+
+**Run it before you ingest with the new model.** A corpus build in between clusters leaves of both
+models together, and it can fail when their widths differ.
+
+**Leaves stored before this release name no model.** So do leaves and trees stored without
+`UseEmbeddingVersioning`. The run lists them in `Unstamped` and leaves them alone. After a model
+switch, set `IncludeUnstamped` to re-embed them, with a data manager registered. `StampStoredChunksAsync`
+can stamp the tree but does not reach the leaf store. While one leaf has no model, `raptor://corpus-leaves`
+stays in `Unstamped`, also when the run re-embedded the stale leaves beside it.
+
+**What it needs:**
+
+- The vector store must read back every chunk by key, as every bundled store does. On another store the
+  tree stays as it is. Under `Corpus` scope it is then listed in `Failed`: call `RebuildAsync` instead.
+  Under `PerDocument` scope an old corpus tree is not listed at all.
+- The vector store must also support `SupportsDeleteChunkIndexRange` or `SupportsDeleteFromChunkIndex`, as
+  every bundled store does. On another store a stale tree stays as it is and is listed in `Failed`, under
+  either scope.
+- A leaf store of your own must implement `IRaptorLeafStore.UpdateEmbeddingsAsync` and keep
+  `RaptorLeaf.EmbeddingModel`. Without that the run cannot re-embed its leaves and lists them in
+  `Unstamped` or `Failed`.
+  `SqliteRaptorLeafStore` does both, and adds the column to an existing file when it opens it.
+
+**When it fails or is cancelled.** Leaves are written in groups of 256, and the next run continues with
+the rest. The tree is written over the old one and never deleted first, so a failed write does not lose
+it. Once that write starts, a cancellation waits for it.
+
+**Sparse vectors.** When the sparse model fails or its vectors cannot be stored, a warning is logged and
+the tree still counts as re-embedded. It then keeps its old sparse vectors, or has none on a store whose
+dense write replaces the whole record, such as Qdrant and Pinecone. Two cases stop before the tree is
+written and leave it as it was: a refused call, `CallRefusedException`, lists the tree in `Failed`, and a
+cancellation ends the run. Run the re-index on a host that registers the same `ISparseEmbeddingGenerator`
+as the others. Without one, nothing is logged, and on Qdrant and Pinecone the tree loses its sparse
+vectors. `RebuildAsync` on a host with the generator restores them.
+
+**On several hosts,** a leaf that another host deletes, or replaces with other text, during the run is
+left alone. If another host stores the same text again with another model meanwhile, this run's vector
+and model can replace the newer ones; the next run on the newer model corrects that. The tree is only
+protected within one process, so do not run a rebuild or an ingest on another host at the same time.
+
+**Before you go back to an older release and the old model,** first switch the model back on this release
+and run the re-index again. Older releases do not re-embed the tree or the leaves, so they would keep the
+new model's vectors. If the old model has another vector width, follow the next paragraph too, before
+you install the older release.
+
+**If the vector width changes on Qdrant or pgvector,** the collection has to be
+[recreated for the new width](ingestion.md#limitations) first. The tree goes with it, but the leaves do
+not: recreate the collection, run the re-index, then call `RebuildAsync`. The re-index skips a document
+that an earlier run already stamped with this model and width, although recreating the collection again
+removed its chunks. Re-ingest those documents before `RebuildAsync`, without `IngestionOptions.Overwrite`;
+if you do not know which they are, re-ingest them all.
 
 ## Known Limitations
 

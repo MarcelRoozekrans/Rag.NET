@@ -73,6 +73,12 @@ public sealed partial class RaptorIngestionBehavior(
     private readonly ILogger _logger = NullLogger.Instance;
 
     /// <summary>
+    /// The model named on each leaf (#1104). <c>UseRaptor</c> sets it; a behaviour made with a
+    /// constructor stores leaves without a model.
+    /// </summary>
+    internal ActiveEmbeddingModel? StampModel { get; init; }
+
+    /// <summary>
     /// Creates the behaviour with the embedding purpose hook (#888). Cluster summaries are stored
     /// and searched, so they embed as <see cref="EmbeddingPurpose.Document"/>, also through
     /// <see cref="RaptorOptions.SummaryEmbedder"/> when one is set: its vectors share the store with
@@ -665,7 +671,7 @@ public sealed partial class RaptorIngestionBehavior(
         if (ctx.EmbeddedChunks.Count == 0)
             return;
 
-        var leaves = BuildLeaves(ctx.EmbeddedChunks);
+        var leaves = BuildLeaves(ctx.EmbeddedChunks, StampModel?.Id);
         await leafStore.AddLeavesAsync(leaves, ct).ConfigureAwait(false);
     }
 
@@ -673,7 +679,7 @@ public sealed partial class RaptorIngestionBehavior(
     // CollectionsMarshal.AsSpan inline) because that method is async: a Span<T> local is not
     // allowed to be live across an await point, and the analyzer flags one even when the actual
     // await happens after the span goes out of scope. Kept synchronous, so the span is safe here.
-    private static List<RaptorLeaf> BuildLeaves(List<EmbeddedChunk> chunks)
+    private static List<RaptorLeaf> BuildLeaves(List<EmbeddedChunk> chunks, string? modelId)
     {
         var span = CollectionsMarshal.AsSpan(chunks);
         var leaves = new List<RaptorLeaf>(span.Length);
@@ -683,7 +689,10 @@ public sealed partial class RaptorIngestionBehavior(
                 chunk.Chunk.DocumentId.Value,
                 chunk.Chunk.ChunkIndex,
                 chunk.Chunk.Text,
-                chunk.Embedding.ToArray()));
+                chunk.Embedding.ToArray())
+            {
+                EmbeddingModel = modelId,
+            });
         }
 
         return leaves;
@@ -942,6 +951,10 @@ public sealed partial class RaptorIngestionBehavior(
         var summaryText = await SummarizeAsync(client, prompt, clusterId, level, ct).ConfigureAwait(false);
         summaryText = Sanitise(summaryText, metadata);
         var summaryEmbeddings = await EmbedSummaryAsync(emb, summaryText, clusterId, level, ct).ConfigureAwait(false);
+
+        // A corpus summary belongs to no document whose stamp records the width (#1104).
+        if (string.Equals(summaryDocumentId.Value, RaptorCorpusDocumentId.Value, StringComparison.Ordinal))
+            metadata[RaptorTreeDimension.Key] = RaptorTreeDimension.Format(summaryEmbeddings[0].Vector.Length);
 
         return new EmbeddedChunk
         {
