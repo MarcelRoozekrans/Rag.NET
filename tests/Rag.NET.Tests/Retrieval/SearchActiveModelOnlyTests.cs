@@ -125,6 +125,26 @@ public sealed class SearchActiveModelOnlyTests : IDisposable
         Assert.Equal(0, _embedder.Calls);
     }
 
+    /// <remarks>A host with the option off can share the cache with one that has it on.</remarks>
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task WithoutAResolvableModel_AnAnswerCachedWithoutTheFilter_IsNotReturned(bool embeddingCache, bool resultCache)
+    {
+        var options = new RetrievalOptions { UseCacheEmbedding = embeddingCache, UseCacheResult = resultCache };
+        _options.SearchActiveModelOnly = false;
+        await using var sp = Build(cached: true);
+        await IngestAsync(sp, "old");
+        Assert.Equal(["old"], await SearchAsync(sp, options));
+
+        _options.SearchActiveModelOnly = true;
+        _embedder.ModelId = null;
+        var result = await sp.GetRequiredService<IRetriever>().RetrieveAsync(
+            Question, options, TestContext.Current.CancellationToken);
+
+        Assert.False(result.IsSuccess);
+    }
+
     [Fact]
     public async Task WithTheOptionOff_AnUnresolvableModelChangesNothing()
     {
