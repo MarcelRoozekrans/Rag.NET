@@ -278,6 +278,6 @@ flowchart TD
 
 A step that has to choose from more results than `TopK` asks the steps before it for more: reranking, parent documents and MMR each ask for three times the `TopK` they are given by default. With several of them on, the store search therefore fetches a multiple of that.
 
-**The list order is the ranking, not `Score`,** until Lost-in-the-Middle reordering puts the best results at both ends. `Score` is the number the chunk was found with, and reranking does not change it. After a reranker the scores are usually not in descending order, so do not sort the results by `Score`. What the reranker said is in [`RelevanceScore`](retrieval.md#reading-the-relevance), and MMR can reorder that too.
+**`Score` is not the ranking.** It is the number the chunk was found with, and reranking does not change it. After a reranker the scores are usually not in descending order, so do not sort the results by `Score`. What the reranker said is in [`RelevanceScore`](retrieval.md#reading-the-relevance), and MMR can reorder that too. [What the order of the returned list means](retrieval.md#searchresult) lists the features that order it after this chain.
 
 The full chain, with the steps before the search, is in [Architecture](architecture.md#retrieval-behavior-chain).

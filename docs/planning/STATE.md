@@ -149,6 +149,8 @@ closes #1038 and #1069.
   #1103's `ModelFailureHandling`.
 - The docs site's lockfile has 18 open npm alerts on 2026-12-29, one critical: websocket-driver,
   domutils, parse5 and css-what. No NuGet package is affected.
+- #1393: deep research, FLARE and time weighting order the results after Lost-in-the-Middle has placed
+  them, and the first two read its positions as ranks. Needs a decision on where the placement belongs.
 - Blocked: #1207, remove the simulator's store-certificate override once dotnet/aspnetcore#70027
   ships.
 - 4.0.0: every breaking change waits for #1157. Each one ships first as a non-breaking 3.x step.
