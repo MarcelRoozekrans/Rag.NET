@@ -23,8 +23,10 @@ public sealed record SearchResult
     /// a finite number, and after deep research merged sub-queries.
     /// </summary>
     /// <remarks>
-    /// The order of the list is the ranking. Later steps can reorder what the reranker returned, so do not
-    /// sort by this value either.
+    /// The order of the list is the ranking, unless
+    /// <see cref="Rag.NET.Models.Options.RetrievalOptions.UseLostInTheMiddleReordering"/> puts the best
+    /// results at both ends. Later steps can reorder what the reranker returned, so do not sort by this
+    /// value either.
     /// </remarks>
     public double? RelevanceScore { get; init; }
 

@@ -99,7 +99,8 @@ Clients and servers must be upgraded together.
 ### Results
 
 `/rag/retrieve` answers with `results` and `/rag/ask` with `answer` and `sources`. Both lists hold the
-same objects, in ranking order:
+same objects, best first. With `useLostInTheMiddleReordering` on, the best results are at both ends of
+the list instead:
 
 ```json
 {

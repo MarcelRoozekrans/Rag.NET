@@ -885,7 +885,7 @@ if (reranked.IsSuccess)
 ```
 
 - **The scale is the reranker's own.** The ONNX and Cohere rerankers return a value between 0 and 1. A custom `IReranker` can return any number, negative ones included. Do not compare the value with `Score`, with the values of another reranker or between queries.
-- **The list order is the ranking.** Steps after reranking, such as MMR and time weighting, can change the order without changing `RelevanceScore`. Do not sort by either number.
+- **The list order is the ranking,** unless [Lost-in-the-Middle reordering](post-retrieval.md) is on, which puts the best results at both ends. Steps after reranking, such as MMR and time weighting, can change the order without changing `RelevanceScore`. Do not sort by either number.
 - **It is `null`** when no reranker is registered, when reranking is off for the call or failed, and for a result that a later step added. It is also `null` when the reranker returned a value that is not a finite number, such as negative infinity to reject a result; the order still follows that value.
 - **A parent document** has the relevance of its best child, because the reranker scored the child's text.
 - **[Deep research](#deep-research-loop)** clears it once sub-queries are merged in, because the values then belong to different queries.
