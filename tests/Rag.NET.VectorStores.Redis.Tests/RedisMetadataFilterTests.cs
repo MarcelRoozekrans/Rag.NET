@@ -552,6 +552,29 @@ public sealed class RedisMetadataFilterTests : IAsyncLifetime
         Assert.Contains("filterableMetadataKeys", error.Message, StringComparison.Ordinal);
     }
 
+    /// <remarks>
+    /// The key was declared after the index was made. The first search initialises the store, so the
+    /// refusal comes from there. With another key missing too, the model still decides the type.
+    /// </remarks>
+    [Theory]
+    [InlineData("old-model-idx", "embedding_model")]
+    [InlineData("old-model-idx-2", "tenant", "embedding_model")]
+    public async Task ASearchOnAnIndexMadeBeforeTheModelWasDeclared_ThrowsTheTypeThatSearchesPassOn(
+        string index, params string[] declared)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using (var before = new RedisVectorStore(_connection, index, Dimensions))
+            await before.InitializeAsync(ct);
+        using var store = new RedisVectorStore(_connection, index, Dimensions, filterableMetadataKeys: declared);
+
+        var error = await Assert.ThrowsAnyAsync<InvalidOperationException>(
+            () => store.SearchAsync(new[] { 1f, 0f, 0f, 0f }, new SearchOptions(), ct));
+
+        Assert.Equal("ActiveModelFilterException", error.GetType().Name);
+        Assert.Contains("md_embedding_model", error.Message, StringComparison.Ordinal);
+        Assert.Contains("recreate", error.Message, StringComparison.Ordinal);
+    }
+
     private static EmbeddedChunk Stamped(string documentId, string? model, float[] embedding)
     {
         var metadata = new Dictionary<string, MetadataValue>(StringComparer.Ordinal);
