@@ -583,7 +583,10 @@ you install the older release.
 
 **If the vector width changes on Qdrant or pgvector,** the collection has to be
 [recreated for the new width](ingestion.md#limitations) first. The tree goes with it, but the leaves do
-not: recreate the collection, run the re-index, then call `RebuildAsync`.
+not: recreate the collection, run the re-index, then call `RebuildAsync`. The re-index skips a document
+that an earlier run already stamped with this model and width, although recreating the collection again
+removed its chunks. Re-ingest those documents before `RebuildAsync`, without `IngestionOptions.Overwrite`;
+if you do not know which they are, re-ingest them all.
 
 ## Known Limitations
 
