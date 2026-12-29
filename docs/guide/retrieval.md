@@ -84,9 +84,10 @@ The list is in ranking order, best first. Do not sort it by a score. Some featur
 - **[Lost-in-the-Middle reordering](post-retrieval.md)** puts the best results at both ends of the list.
 - **[Deep research](#deep-research-loop)** orders the list by the fused rank once sub-queries are merged in.
 - **Time weighting** sorts by the decayed `Score`.
-- **[FLARE](../answer-engines.md)** interleaves the sources of an answer with those of each lookahead, by rank.
 
-The last three run after Lost-in-the-Middle reordering and do not keep its placement. Deep research and FLARE also read the rearranged positions as ranks, so do not combine them with it ([#1393](https://github.com/MarcelRoozekrans/Rag.NET/issues/1393)).
+The last two run after Lost-in-the-Middle reordering and do not keep its placement. Deep research also reads the rearranged positions as ranks, so do not combine it with that option ([#1393](https://github.com/MarcelRoozekrans/Rag.NET/issues/1393)).
+
+`RagResponse.Sources` has the order of the retrieval behind the answer. Only [FLARE](../answer-engines.md) changes it: it interleaves those sources with the results of each lookahead, by rank. It reads rearranged positions as ranks too, so the same warning applies to it.
 
 ```csharp
 public sealed record SearchResult
