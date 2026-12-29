@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using Rag.NET.DependencyInjection;
+using Rag.NET.Retrieval.Behaviors;
 using Xunit;
 
 namespace Rag.NET.RepoConventions.Tests;
@@ -25,20 +26,20 @@ public sealed partial class DocumentedBehaviorOrderTests
             Names(new IngestionPipelineBuilder().GetBehaviorTypes()),
             BehaviorsIn("architecture.md", "### Ingestion behavior chain", "```", "```"));
 
-    /// <summary>The page draws the steps in the order they run, the reverse of the chain's outermost first.</summary>
+    /// <summary>
+    /// The page draws every step from reranking outwards, in the order they run: the reverse of the chain,
+    /// which lists the outermost first.
+    /// </summary>
     [Fact]
     public void PostRetrievalGuide_DrawsItsStepsInTheOrderTheyRun()
     {
-        var documented = BehaviorsAlongTheArrows(
-            Block("post-retrieval.md", "## Execution order", "```mermaid", "```"));
+        var chain = new RetrievalPipelineBuilder().GetBehaviorTypes().ToList();
+        var outermost = chain.IndexOf(typeof(LostInTheMiddleBehavior));
+        var innermost = chain.IndexOf(typeof(RerankingBehavior));
 
-        var expected = Names(new RetrievalPipelineBuilder().GetBehaviorTypes())
-            .Reverse()
-            .Where(name => documented.Contains(name, StringComparer.Ordinal))
-            .ToArray();
-
-        Assert.NotEmpty(documented);
-        Assert.Equal(expected, documented);
+        Assert.Equal(
+            Names(chain.GetRange(outermost, innermost - outermost + 1)).Reverse().ToArray(),
+            BehaviorsAlongTheArrows(Block("post-retrieval.md", "## Execution order", "```mermaid", "```")));
     }
 
     private static string[] Names(IEnumerable<Type> behaviors) => [.. behaviors.Select(type => type.Name)];
@@ -47,36 +48,32 @@ public sealed partial class DocumentedBehaviorOrderTests
     private static string[] BehaviorsIn(string page, string heading, string open, string close) =>
         [.. BehaviorName().Matches(Block(page, heading, open, close)).Select(match => match.Value)];
 
-    /// <summary>
-    /// The behavior names along the arrows of a diagram, which decide the drawn order. The order in which
-    /// the nodes are declared does not. Fails unless the arrows form one path.
-    /// </summary>
+    /// <summary>The behavior names along the arrows of a diagram, which decide the drawn order.</summary>
+    /// <remarks>
+    /// Reads one form only, and fails on anything else rather than skip it: nodes as <c>ID["label"]</c>,
+    /// each on its own line, and all arrows on one line that names each node once.
+    /// </remarks>
     private static string[] BehaviorsAlongTheArrows(string diagram)
     {
-        var next = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var line in diagram.Split('\n').Where(line => line.Contains("-->", StringComparison.Ordinal)))
+        var labels = new Dictionary<string, string>(StringComparer.Ordinal);
+        var arrows = new List<string>();
+
+        foreach (var line in diagram.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
         {
-            var ids = line.Split("-->", StringSplitOptions.TrimEntries);
-            for (var i = 1; i < ids.Length; i++)
-                Assert.True(next.TryAdd(ids[i - 1], ids[i]), $"'{ids[i - 1]}' has more than one arrow out of it.");
+            if (line.StartsWith("flowchart ", StringComparison.Ordinal) || line.StartsWith("style ", StringComparison.Ordinal))
+                continue;
+
+            var node = Node().Match(line);
+            if (node.Success)
+                labels.Add(node.Groups["id"].Value, node.Groups["label"].Value);
+            else
+                arrows.Add(line);
         }
 
-        var labels = NodeWithBehavior().Matches(diagram)
-            .ToDictionary(match => match.Groups["id"].Value, match => match.Groups["name"].Value, StringComparer.Ordinal);
+        var path = Assert.Single(arrows).Split(" --> ");
+        Assert.Equal(labels.Keys.Order(StringComparer.Ordinal), path.Order(StringComparer.Ordinal));
 
-        var path = new List<string>();
-        var node = Assert.Single(next.Keys.Except(next.Values, StringComparer.Ordinal));
-        for (var steps = 0; steps <= next.Count; steps++)
-        {
-            path.Add(node);
-            if (!next.TryGetValue(node, out var following))
-                break;
-            node = following;
-        }
-
-        Assert.Equal(next.Count + 1, path.Count);
-        Assert.All(labels.Keys, id => Assert.Contains(id, path, StringComparer.Ordinal));
-        return [.. path.Where(labels.ContainsKey).Select(id => labels[id])];
+        return [.. path.SelectMany(id => BehaviorName().Matches(labels[id])).Select(match => match.Value)];
     }
 
     /// <summary>The text of the first fenced block after a heading.</summary>
@@ -100,6 +97,6 @@ public sealed partial class DocumentedBehaviorOrderTests
     [GeneratedRegex(@"\b\w+Behavior\b", RegexOptions.ExplicitCapture, matchTimeoutMilliseconds: 1000)]
     private static partial Regex BehaviorName();
 
-    [GeneratedRegex(@"^\s*(?<id>\w+)\[""(?<name>\w+Behavior)\b", RegexOptions.ExplicitCapture | RegexOptions.Multiline, matchTimeoutMilliseconds: 1000)]
-    private static partial Regex NodeWithBehavior();
+    [GeneratedRegex(@"^(?<id>\w+)\[""(?<label>[^""]*)""\]$", RegexOptions.ExplicitCapture, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex Node();
 }
