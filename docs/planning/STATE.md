@@ -1,5 +1,5 @@
-**Last updated:** 2026-12-29. Released: 3.16.1, with #1381. **Next:** #1386, on
-`fix/1386-lost-raptor-summaries`. Finished work is in [STATE-archive.md](STATE-archive.md).
+**Last updated:** 2026-12-29. Released: 3.16.1, with #1381. **Next:** #1105, on
+`feat/1105-reranker-relevance`. Finished work is in [STATE-archive.md](STATE-archive.md).
 
 **Step 2 of #1104 merged** as #1375, `c7b3c809`, on 2026-12-28, a `feat`. Every library writer of the vector
 store puts `embedding_model` on a copy of the chunk through `EmbeddingModelStamp`, GraphRAG's chunks and
@@ -32,11 +32,16 @@ failed or cancelled document is stale for every model and every run retries it. 
 such documents apart, and `StampStoredChunksAsync` leaves their chunks alone. Amendment 14 of the design.
 CodeRabbit took two reviews.
 
-**#1386 is in review**, a `fix` on `fix/1386-lost-raptor-summaries`. The operator chose the refusal on
-2026-12-29. `RaptorSummaryReembedder` fails a document that has per-document summaries when
-`DocumentReplacement.WritesFirst` says the store would delete it first, before anything is embedded,
-stamped or deleted, with a message to re-ingest it. Only custom stores are affected. GraphRAG needs no
-refusal: its retry already fails through the graph's contributions. Amendment 15 of the design.
+**#1105, chosen by the operator as the next work** on 2026-12-29: surface the reranker's relevance and
+make time weighting composable with reranking. It starts with a design in `docs/plans/` that the
+operator approves before any code.
+
+**#1386 merged** as #1387, `25bc150f`, on 2026-12-29, a `fix`; #1386 is closed. It is in release PR #1383.
+The operator chose the refusal. `RaptorSummaryReembedder` fails a document that has per-document
+summaries when `DocumentReplacement.WritesFirst` says the store would delete it first, before anything
+is embedded, stamped or deleted, with a message to re-ingest it. Only custom stores are affected.
+GraphRAG needs no refusal: its retry already fails through the graph's contributions. Amendment 15 of
+the design. CodeRabbit approved the first review without findings.
 
 **#1381 merged**, `29b24d3d`, on 2026-12-29, a `fix` for both retrieval caches. Each key names every option
 the cached search reads, and a test lists all of `RetrievalOptions`, so a new option has to join a key
@@ -129,8 +134,10 @@ closes #1038 and #1069.
 
 **Open work:**
 - gergroen's #1344 and #1345 add public API and need the operator's request before a merge.
-- Features: #1105, #1107, #1108 and #1235. #1107 and #1108 can reuse #1106's call budgets and
+- Features: #1107, #1108 and #1235, after #1105. #1107 and #1108 can reuse #1106's call budgets and
   #1103's `ModelFailureHandling`.
+- The docs site's lockfile has 18 open npm alerts on 2026-12-29, one critical: websocket-driver,
+  domutils, parse5 and css-what. No NuGet package is affected.
 - Blocked: #1207, remove the simulator's store-certificate override once dotnet/aspnetcore#70027
   ships.
 - 4.0.0: every breaking change waits for #1157. Each one ships first as a non-breaking 3.x step.
