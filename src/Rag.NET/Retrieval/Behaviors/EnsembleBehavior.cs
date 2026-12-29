@@ -32,6 +32,8 @@ public sealed class EnsembleBehavior : IRetrievalBehavior
     [Inject] public IEmbeddingGenerator<string, Embedding<float>> Embedder { get; set; } = null!;
     /// <summary>Turns the purpose of each embedding call into options; none when not registered (#888).</summary>
     [Inject(Required = false)] public EmbeddingPurposeOptions? EmbeddingPurposeOptions { get; set; }
+    /// <summary>Says whether dense search is limited to chunks of the active model (#1104).</summary>
+    [Inject(Required = false)] public EmbeddingVersioningOptions? VersioningOptions { get; set; }
     [Inject] public IBm25Index Bm25Index { get; set; } = null!;
     [Inject(Required = false)] public ISparseEmbeddingGenerator? SparseGenerator { get; set; }
 
@@ -55,6 +57,14 @@ public sealed class EnsembleBehavior : IRetrievalBehavior
             MetadataFilter = opts.MetadataFilter,
         };
 
+        // Only the dense vectors are the active model's, so the BM25 and sparse arms keep the
+        // request's own filter (#1104). A store's own hybrid query takes one filter for both halves.
+        var denseCanMatch = ActiveModelFilter.TryApply(
+            opts.MetadataFilter, VersioningOptions, Embedder, EmbeddingPurposeOptions, out var denseFilter);
+        var denseOptions = denseCanMatch
+            ? new SearchOptions { TopK = opts.TopK, MinScore = opts.MinScore, MetadataFilter = denseFilter }
+            : null;
+
         var queryVector = await QueryVectorResolver.ResolveAsync(opts, ctx.Query, Embedder, EmbeddingPurposeOptions, ct).ConfigureAwait(false);
 
         if (VectorStore is IHybridSearchable nativeStore && CanDispatchNatively(opts))
@@ -64,11 +74,13 @@ public sealed class EnsembleBehavior : IRetrievalBehavior
             // The text side searches the raw query (like the BM25 arm below) even when HyDE
             // resolved the dense vector from a hypothesis — lexical matching wants the user's
             // actual terms.
-            return await nativeStore.HybridSearchAsync(ctx.Query, queryVector, searchOptions, ct).ConfigureAwait(false);
+            return denseOptions is null
+                ? []
+                : await nativeStore.HybridSearchAsync(ctx.Query, queryVector, denseOptions, ct).ConfigureAwait(false);
         }
 
         Activity.Current?.SetRagNetTag("ragnet.retrieval.hybrid.path", "client");
-        return await FuseClientSideAsync(ctx, searchOptions, queryVector, ct).ConfigureAwait(false);
+        return await FuseClientSideAsync(ctx, searchOptions, denseOptions, queryVector, ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -201,35 +213,25 @@ public sealed class EnsembleBehavior : IRetrievalBehavior
 
     /// <summary>
     /// The client-side ensemble: dense, BM25, and (when <see cref="SparseArmWouldRun"/>) sparse
-    /// arms run concurrently and are merged by weighted Reciprocal Rank Fusion.
+    /// arms run concurrently and are merged by weighted Reciprocal Rank Fusion. Without
+    /// <paramref name="denseOptions"/> the dense arm can match nothing and does not run.
     /// </summary>
     private async ValueTask<IReadOnlyList<SearchResult>> FuseClientSideAsync(
-        RetrievalContext ctx, SearchOptions searchOptions, ReadOnlyMemory<float> queryVector, CancellationToken ct)
+        RetrievalContext ctx, SearchOptions searchOptions, SearchOptions? denseOptions, ReadOnlyMemory<float> queryVector,
+        CancellationToken ct)
     {
         var opts = ctx.Options;
         var ensembleOpts = opts.EnsembleOptions ?? new EnsembleOptions();
 
-        var denseTask = VectorStore.SearchAsync(queryVector, searchOptions, ct);
+        var denseTask = denseOptions is null
+            ? Task.FromResult<IReadOnlyList<SearchResult>>([])
+            : VectorStore.SearchAsync(queryVector, denseOptions, ct);
 
         Task<IReadOnlyList<SearchResult>?>? sparseTask = null;
         if (SparseArmWouldRun(opts) && VectorStore is ISparseSearchable sparseStore)
             sparseTask = SearchSparseSafeAsync(sparseStore, ctx, searchOptions, ct);
 
-        IReadOnlyList<(TextChunk chunk, double score)>? bm25Hits;
-        try
-        {
-            bm25Hits = Bm25Index.Search(
-                ctx.Query, topK: searchOptions.TopK, metadataFilter: searchOptions.MetadataFilter);
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            RagPipelineLog.EnsembleBm25Failed(ctx.Logger, ex);
-            bm25Hits = null;
-        }
+        var bm25Hits = SearchBm25Safe(ctx, searchOptions);
 
         IReadOnlyList<SearchResult> denseResults;
         try
@@ -265,6 +267,27 @@ public sealed class EnsembleBehavior : IRetrievalBehavior
             rankings.Add((sparseResults, ensembleOpts.SparseWeight));
 
         return RrfMerger.MergeMany(rankings, opts.TopK, ensembleOpts.K);
+    }
+
+    /// <summary>
+    /// Runs the keyword search; a failure other than cancellation is logged and yields
+    /// <see langword="null"/>, so the remaining arms still serve the request.
+    /// </summary>
+    private IReadOnlyList<(TextChunk chunk, double score)>? SearchBm25Safe(RetrievalContext ctx, SearchOptions searchOptions)
+    {
+        try
+        {
+            return Bm25Index.Search(ctx.Query, topK: searchOptions.TopK, metadataFilter: searchOptions.MetadataFilter);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            RagPipelineLog.EnsembleBm25Failed(ctx.Logger, ex);
+            return null;
+        }
     }
 
     /// <summary>

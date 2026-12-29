@@ -27,7 +27,7 @@ public sealed class RedisMetadataFilterTests : IAsyncLifetime
         await _container.StartAsync();
         _connection = await ConnectionMultiplexer.ConnectAsync(_container.GetConnectionString());
         _store = new RedisVectorStore(
-            _connection, "filter-idx", Dimensions, filterableMetadataKeys: ["tenant", "page"]);
+            _connection, "filter-idx", Dimensions, filterableMetadataKeys: ["tenant", "page", "embedding_model"]);
         await _store.InitializeAsync(TestContext.Current.CancellationToken);
     }
 
@@ -499,5 +499,91 @@ public sealed class RedisMetadataFilterTests : IAsyncLifetime
 
         Assert.Contains("tenant", error.Message, StringComparison.Ordinal);
         Assert.Contains("legacy-idx", error.Message, StringComparison.Ordinal);
+    }
+
+    /// <remarks>
+    /// The filter of <c>SearchActiveModelOnly</c> (#1104): the identities share a prefix and hold the
+    /// characters real ones do, and a chunk stored before chunks named a model has no key at all.
+    /// </remarks>
+    [Fact]
+    public async Task AFilterOnTheEmbeddingModel_MatchesTheWholeIdentity_AndNoUnstampedChunk()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await _store.StoreAsync(
+            [
+                Stamped("doc-active", "onnx/bge-small#purpose=onnx", new float[] { 0.9f, 0.1f, 0f, 0f }),
+                Stamped("doc-other", "onnx/bge-small", new float[] { 1f, 0f, 0f, 0f }),
+                Stamped("doc-unstamped", null, new float[] { 1f, 0f, 0f, 0f }),
+            ],
+            ct);
+
+        var hits = await _store.SearchAsync(
+            new float[] { 1f, 0f, 0f, 0f },
+            new SearchOptions
+            {
+                TopK = 1,
+                MetadataFilter = new Dictionary<string, MetadataValue>(StringComparer.Ordinal)
+                {
+                    ["embedding_model"] = "onnx/bge-small#purpose=onnx",
+                },
+            },
+            ct);
+
+        Assert.Equal("doc-active", Assert.Single(hits).Chunk.DocumentId.Value);
+    }
+
+    /// <remarks>Multi-query passes this type on instead of reporting that nothing was found.</remarks>
+    [Fact]
+    public async Task AFilterOnTheEmbeddingModel_WhenItIsNotDeclared_ThrowsTheTypeThatSearchesPassOn()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var store = new RedisVectorStore(_connection, "undeclared-model-idx", Dimensions);
+        await store.InitializeAsync(ct);
+
+        var error = await Assert.ThrowsAnyAsync<InvalidOperationException>(() => store.SearchAsync(
+            new[] { 1f, 0f, 0f, 0f },
+            new SearchOptions
+            {
+                MetadataFilter = new Dictionary<string, MetadataValue>(StringComparer.Ordinal) { ["embedding_model"] = "m" },
+            },
+            ct));
+
+        Assert.Equal("ActiveModelFilterException", error.GetType().Name);
+        Assert.Contains("filterableMetadataKeys", error.Message, StringComparison.Ordinal);
+    }
+
+    /// <remarks>
+    /// The key was declared after the index was made. The first search initialises the store, so the
+    /// refusal comes from there. With another key missing too, the model still decides the type.
+    /// </remarks>
+    [Theory]
+    [InlineData("old-model-idx", "embedding_model")]
+    [InlineData("old-model-idx-2", "tenant", "embedding_model")]
+    public async Task ASearchOnAnIndexMadeBeforeTheModelWasDeclared_ThrowsTheTypeThatSearchesPassOn(
+        string index, params string[] declared)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using (var before = new RedisVectorStore(_connection, index, Dimensions))
+            await before.InitializeAsync(ct);
+        using var store = new RedisVectorStore(_connection, index, Dimensions, filterableMetadataKeys: declared);
+
+        var error = await Assert.ThrowsAnyAsync<InvalidOperationException>(
+            () => store.SearchAsync(new[] { 1f, 0f, 0f, 0f }, new SearchOptions(), ct));
+
+        Assert.Equal("ActiveModelFilterException", error.GetType().Name);
+        Assert.Contains("md_embedding_model", error.Message, StringComparison.Ordinal);
+        Assert.Contains("recreate", error.Message, StringComparison.Ordinal);
+    }
+
+    private static EmbeddedChunk Stamped(string documentId, string? model, float[] embedding)
+    {
+        var metadata = new Dictionary<string, MetadataValue>(StringComparer.Ordinal);
+        if (model is not null)
+            metadata["embedding_model"] = model;
+        return new EmbeddedChunk
+        {
+            Chunk = new TextChunk { Text = documentId, DocumentId = new DocumentId(documentId), ChunkIndex = 0, Metadata = metadata },
+            Embedding = embedding,
+        };
     }
 }

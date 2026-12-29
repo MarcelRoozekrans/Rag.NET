@@ -226,3 +226,16 @@ The amendments below come from step 3, 2026-12-28. The operator chose 10 and 11 
     amendment 1: the same keys get the same text, so nothing has to go. A store that can delete no
     tail does not promise to replace by key, so there the tree fails and stays. The tree is looked for under either scope. `SqliteRaptorLeafStore` now
     serialises its calls: its one connection could already collide under concurrent ingests.
+
+The amendment below comes from step 4, 2026-12-29.
+
+13. **Decisions 6, 7, 9 and 10, details settled while building.** Both retrieval caches hold search
+    results, so with the filter on the active model joins their keys. Multi-query skips a variant
+    whose search fails, which would report a wrong configuration as no results, so it rethrows an
+    unresolvable identity and a store's refusal to filter on the key. The filter needs an identity but no version store: a host that only searches has nothing to
+    record. The startup check resolves its services in the background, because the SQLite version
+    store opens its file in its constructor. It logs one warning for the documents and one for the
+    chunks. Progress has an overload on the container and one on the explicit dependencies. A run
+    with `IncludeUnstamped` lists the documents without a stamp before the first document, so the
+    total holds them. Weaviate refuses a search that filters on the key when the property is not text
+    with `field` tokenization, and answers with nothing while the class has no such property.

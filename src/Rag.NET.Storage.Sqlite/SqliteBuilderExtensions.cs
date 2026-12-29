@@ -67,6 +67,12 @@ public static class SqliteBuilderExtensions
     /// is available, stamping is disabled with a one-time warning. Idempotent: options
     /// and store use <c>TryAdd</c>, so the first registration wins.
     /// </summary>
+    /// <remarks>
+    /// It also registers a hosted service that logs, once in the background after host start, how many
+    /// documents another model embedded and how many stored chunks name none (#1104). Set
+    /// <see cref="EmbeddingVersioningOptions.SearchActiveModelOnly"/> to keep both out of dense
+    /// search.
+    /// </remarks>
     /// <param name="builder">The RAG builder.</param>
     /// <param name="configure">Configures the <see cref="EmbeddingVersioningOptions"/>.</param>
     /// <exception cref="ArgumentException">
@@ -90,6 +96,7 @@ public static class SqliteBuilderExtensions
         builder.Services.TryAddSingleton(opts);
         builder.Services.TryAddSingleton<IEmbeddingVersionStore>(
             sp => new SqliteEmbeddingVersionStore(sp.GetRequiredService<EmbeddingVersioningOptions>().DatabasePath));
+        EmbeddingModelStartupCheck.Register(builder.Services);
         return builder;
     }
 

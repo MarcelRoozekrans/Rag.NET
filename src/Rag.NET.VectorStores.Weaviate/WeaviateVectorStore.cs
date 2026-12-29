@@ -41,6 +41,7 @@ public sealed class WeaviateVectorStore
     private readonly SemaphoreSlim _initLock = new(1, 1);
     private volatile bool _initialized;
     private volatile bool _modelPropertyReady;
+    private volatile bool _modelPropertyExact;
 
     /// <summary>
     /// Objects per cursor page of <see cref="CountChunksMissingKeyAsync"/>. Internal so the
@@ -117,6 +118,8 @@ public sealed class WeaviateVectorStore
     {
         ArgumentNullException.ThrowIfNull(options);
         await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
+        if (!await CanMatchModelAsync(options, cancellationToken).ConfigureAwait(false))
+            return [];
 
         using var activity = RagTelemetrySource.ActivitySource.StartActivity("ragnet.vectorstore.search");
         activity?.SetRagNetTag("ragnet.vector.store", GetType().Name);
@@ -157,6 +160,8 @@ public sealed class WeaviateVectorStore
     {
         ArgumentNullException.ThrowIfNull(options);
         await EnsureInitializedAsync(cancellationToken).ConfigureAwait(false);
+        if (!await CanMatchModelAsync(options, cancellationToken).ConfigureAwait(false))
+            return [];
 
         using var activity = RagTelemetrySource.ActivitySource.StartActivity("ragnet.vectorstore.search");
         activity?.SetRagNetTag("ragnet.vector.store", GetType().Name);
@@ -326,6 +331,7 @@ public sealed class WeaviateVectorStore
         {
             _initialized = false;
             _modelPropertyReady = false;
+            _modelPropertyExact = false;
         }
     }
 
@@ -432,11 +438,44 @@ public sealed class WeaviateVectorStore
         }
     }
 
-    private async Task<bool> HasModelPropertyAsync(CancellationToken cancellationToken)
+    private async Task<bool> HasModelPropertyAsync(CancellationToken cancellationToken) =>
+        await FindModelPropertyAsync(cancellationToken).ConfigureAwait(false) is not null;
+
+    private async Task<WeaviateProperty?> FindModelPropertyAsync(CancellationToken cancellationToken)
     {
         var result = await _api.GetClassAsync(_options.ClassName, cancellationToken).ConfigureAwait(false);
         return Unwrap(result, $"read class '{_options.ClassName}'").Properties?
-            .Any(p => string.Equals(p.Name, ModelPropertyName, StringComparison.Ordinal)) == true;
+            .FirstOrDefault(p => string.Equals(p.Name, ModelPropertyName, StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// Checks a search that filters on the embedding model before it runs (#1104). Without the
+    /// property no chunk names a model, so nothing can match, and Weaviate would refuse the filter.
+    /// </summary>
+    /// <returns>Whether a chunk can match the filter.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// The property compares words instead of the whole identity, so a filter on one model would also
+    /// return chunks of another whose identity shares its words.
+    /// </exception>
+    private async Task<bool> CanMatchModelAsync(SearchOptions options, CancellationToken cancellationToken)
+    {
+        if (_modelPropertyExact || options.MetadataFilter?.ContainsKey(ReservedMetadataKeys.EmbeddingModel) != true)
+            return true;
+
+        if (await FindModelPropertyAsync(cancellationToken).ConfigureAwait(false) is not { } property)
+            return false;
+
+        if (property.DataType is not ["text"] || !string.Equals(property.Tokenization, "field", StringComparison.Ordinal))
+        {
+            throw new ActiveModelFilterException(
+                $"Weaviate class '{_options.ClassName}' cannot be filtered on '{ReservedMetadataKeys.EmbeddingModel}': its " +
+                $"property '{ModelPropertyName}' has type '{string.Join(", ", property.DataType)}' and tokenization " +
+                $"'{property.Tokenization}', not 'text' and 'field', so a filter on one model can match another. Weaviate " +
+                "cannot change that on an existing property; recreate the class and re-ingest.");
+        }
+
+        _modelPropertyExact = true;
+        return true;
     }
 
     private static WeaviateProperty ModelProperty() =>

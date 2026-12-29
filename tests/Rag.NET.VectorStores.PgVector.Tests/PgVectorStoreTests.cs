@@ -783,4 +783,47 @@ public class PgVectorStoreTests : IAsyncLifetime
         var result = await cmd.ExecuteScalarAsync(TestContext.Current.CancellationToken);
         return result is T typed ? typed : default;
     }
+
+    /// <remarks>
+    /// The filter of <c>SearchActiveModelOnly</c> (#1104): the identities share a prefix and hold the
+    /// characters real ones do, and a chunk stored before chunks named a model has no key at all.
+    /// </remarks>
+    [Fact]
+    public async Task AFilterOnTheEmbeddingModel_MatchesTheWholeIdentity_AndNoUnstampedChunk()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await _sut.StoreAsync(
+            [
+                Stamped("doc-active", "onnx/bge-small#purpose=onnx", new float[] { 0.9f, 0.1f, 0f }),
+                Stamped("doc-other", "onnx/bge-small", new float[] { 1f, 0f, 0f }),
+                Stamped("doc-unstamped", null, new float[] { 1f, 0f, 0f }),
+            ],
+            ct);
+
+        var hits = await _sut.SearchAsync(
+            new float[] { 1f, 0f, 0f },
+            new SearchOptions
+            {
+                TopK = 1,
+                MetadataFilter = new Dictionary<string, MetadataValue>(StringComparer.Ordinal)
+                {
+                    ["embedding_model"] = "onnx/bge-small#purpose=onnx",
+                },
+            },
+            ct);
+
+        Assert.Equal("doc-active", Assert.Single(hits).Chunk.DocumentId.Value);
+    }
+
+    private static EmbeddedChunk Stamped(string documentId, string? model, float[] embedding)
+    {
+        var metadata = new Dictionary<string, MetadataValue>(StringComparer.Ordinal);
+        if (model is not null)
+            metadata["embedding_model"] = model;
+        return new EmbeddedChunk
+        {
+            Chunk = new TextChunk { Text = documentId, DocumentId = new DocumentId(documentId), ChunkIndex = 0, Metadata = metadata },
+            Embedding = embedding,
+        };
+    }
 }

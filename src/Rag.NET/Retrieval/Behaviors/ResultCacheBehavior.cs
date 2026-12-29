@@ -1,4 +1,5 @@
 using System.Runtime.ExceptionServices;
+using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Caching.Hybrid;
 using Rag.NET.Abstractions;
 using Rag.NET.Caching;
@@ -14,6 +15,12 @@ public sealed class ResultCacheBehavior : IRetrievalBehavior
 {
     [Inject(Required = false)] public HybridCache? Cache { get; set; }
     [Inject(Required = false)] public CachingOptions? CachingOptions { get; set; }
+    /// <summary>With <c>SearchActiveModelOnly</c> on, the active model is part of the key (#1104).</summary>
+    [Inject(Required = false)] public EmbeddingVersioningOptions? VersioningOptions { get; set; }
+    /// <summary>Names the active model.</summary>
+    [Inject(Required = false)] public IEmbeddingGenerator<string, Embedding<float>>? Embedder { get; set; }
+    /// <summary>The purpose hook, whose profile is part of the model's identity.</summary>
+    [Inject(Required = false)] public EmbeddingPurposeOptions? EmbeddingPurposeOptions { get; set; }
 
     /// <summary>
     /// The guards that run inside this cache. What they let through can depend on the caller, which
@@ -30,7 +37,12 @@ public sealed class ResultCacheBehavior : IRetrievalBehavior
             || ctx.Options.Filter is not null || Guards.Any())
             return await next(ctx, ct).ConfigureAwait(false);
 
-        var cacheKey = CacheKeyGenerator.ForResult(ctx.Query, ctx.Options);
+        if (!CacheKeyGenerator.TryAddActiveModel(
+                CacheKeyGenerator.ForResult(ctx.Query, ctx.Options),
+                VersioningOptions, Embedder, EmbeddingPurposeOptions, out var cacheKey))
+        {
+            return await next(ctx, ct).ConfigureAwait(false);
+        }
 
         try
         {

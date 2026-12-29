@@ -250,18 +250,30 @@ public sealed class RedisVectorStore
                 _ = declared.Add(value.ToString());
         }
 
-        foreach (var key in _filterableKeys)
+        // The model first: its refusal must not be hidden behind that of another key.
+        foreach (var key in _filterableKeys.OrderBy(k => IsModelKey(k) ? 0 : 1))
         {
             var field = MetadataFieldName(key);
             if (!declared.Contains(field))
             {
-                throw new InvalidOperationException(
+                throw CannotFilter(
+                    key,
                     $"Redis index '{_indexName}' does not declare the attribute '{field}', so " +
                     $"filtering on metadata key '{key}' cannot work. The index predates this " +
                     $"configuration; recreate it and re-ingest.");
             }
         }
     }
+
+    private static bool IsModelKey(string key) =>
+        string.Equals(key, ReservedMetadataKeys.EmbeddingModel, StringComparison.Ordinal);
+
+    /// <summary>
+    /// The refusal of a filter on <paramref name="key"/>. For the embedding model it has a type that
+    /// multi-query passes on, so the refusal is not reported as "nothing found" (#1104).
+    /// </summary>
+    private static InvalidOperationException CannotFilter(string key, string message) =>
+        IsModelKey(key) ? new ActiveModelFilterException(message) : new InvalidOperationException(message);
 
     /// <inheritdoc />
     public async Task CreateCollectionAsync(
@@ -495,11 +507,12 @@ public sealed class RedisVectorStore
 
         var clause = new StringBuilder("(");
         var first = true;
-        foreach (var pair in filter)
+        foreach (var pair in filter.OrderBy(p => IsModelKey(p.Key) ? 0 : 1))
         {
             if (!_filterableKeys.Contains(pair.Key, StringComparer.Ordinal))
             {
-                throw new InvalidOperationException(
+                throw CannotFilter(
+                    pair.Key,
                     $"Metadata key '{pair.Key}' is not filterable on this Redis index. RediSearch " +
                     $"filters only on attributes the schema declares, so filterable keys are fixed " +
                     $"when the index is created. Declared: " +

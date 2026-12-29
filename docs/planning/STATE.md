@@ -1,5 +1,5 @@
-**Last updated:** 2026-12-28. Released: 3.15.0, with step 2. **Next:** merge step 3 of #1104, `feat/1104-raptor-corpus-reindex`, then step 4. Finished work
-is in [STATE-archive.md](STATE-archive.md).
+**Last updated:** 2026-12-29. Released: 3.16.0, with step 3 of #1104. **Next:** merge step 4 of
+#1104, on `feat/1104-search-active-model`. Finished work is in [STATE-archive.md](STATE-archive.md).
 
 **Step 2 of #1104 merged** as #1375, `c7b3c809`, on 2026-12-28, a `feat`. Every library writer of the vector
 store puts `embedding_model` on a copy of the chunk through `EmbeddingModelStamp`, GraphRAG's chunks and
@@ -9,17 +9,27 @@ older chunks, and `IncludeUnstamped` finds those it cannot; it removes a current
 before the first write. In a shared store GraphRAG hands its chunks to the run as `DocumentChunks`,
 and it reads from the write target. CodeRabbit took four reviews.
 
-**Step 3 of #1104** is built on `feat/1104-raptor-corpus-reindex`, a `feat`, by decision 11 and amendments
+**Step 3 of #1104 merged** as #1377, `3cca4018`, on 2026-12-29, a `feat`, by decision 11 and amendments
 10 to 12 of the design. `RaptorSummaryReembedder.ReindexCorpusAsync` re-embeds the corpus tree and the
 leaves of another model or width, without an LLM call, and lists them as `raptor://corpus-tree` and
 `raptor://corpus-leaves`. `RaptorLeaf.EmbeddingModel` is the leaf store's new nullable column, and
 `IRaptorLeafStore.UpdateEmbeddingsAsync` writes a vector only while the leaf still has the same text.
+The tree is written in place, never deleted first. CodeRabbit took six reviews; from the third on every
+finding was in the RAPTOR guide, about rollback, width changes and hosts without the sparse encoder.
 
-**Step left in #1104:** 4, `SearchActiveModelOnly`, the startup check and progress, corrected by
-amendments 5 and 6; a comment on #1104 adds a Weaviate property check. #1367
-waits for a decision: a half-written document counts as fresh after a switch back to the old model.
-Step 2 removes the document's stamp before the write for current documents only, which would also
-solve #1367 for stale ones.
+**Step 4 of #1104, the last, is built** on `feat/1104-search-active-model`, a `feat`, by decisions 6, 7, 9, 10
+and amendment 13 of the design; its merge closes #1104. `SearchActiveModelOnly`, off in 3.x, limits the
+dense search of `VectorStoreBehavior` and `EnsembleBehavior` to the active model through
+`ActiveModelFilter`, and puts the model in both cache keys. `EmbeddingModelStartupCheck` counts documents
+per other model and chunks without one. `ReindexStaleAsync` reports `ReindexProgress`. Weaviate refuses
+the filter on a property that compares words. 4.0.0 turns the filter on, #1157. #1367 waits for a
+decision: a half-written document counts as fresh after a switch back to the old model. Step 2 removes
+the document's stamp before the write for current documents only, which would also solve #1367 for
+stale ones.
+
+**#1381 merged**, `29b24d3d`, on 2026-12-29, a `fix` for both retrieval caches. Each key names every option
+the cached search reads, and a test lists all of `RetrievalOptions`, so a new option has to join a key
+or be exempted. The result cache is off when an `IRetrievalGuard` is registered. It is not in 3.16.0.
 
 **#1368 merged** as #1371, `8ebce46f`, on 2026-12-28, a `fix`, by [its design](../plans/2026-12-27-ingest-surplus-chunks-design.md);
 #1368 is closed. An ingest writes the new version first and trims what it no longer has; a store that

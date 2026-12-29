@@ -150,6 +150,51 @@ public static class RagPipelineReindexExtensions
     /// <see cref="EmbeddingGeneratorMetadata"/> with a model id and no
     /// <see cref="EmbeddingVersioningOptions.ModelId"/> override).
     /// </exception>
+    public static Task<ReindexResult> ReindexStaleAsync(
+        this IRagPipeline pipeline,
+        IEmbeddingVersionStore versionStore,
+        IEmbeddingGenerator<string, Embedding<float>> embedder,
+        IVectorStore vectorStore,
+        EmbeddingPurposeOptions? embeddingPurpose,
+        IEnumerable<IReindexParticipant> participants,
+        IRagDataManager? dataManager,
+        EmbeddingVersioningOptions? options,
+        IngestionOptions? ingestionOptions,
+        ISparseEmbeddingGenerator? sparseGenerator,
+        ILogger? logger,
+        CancellationToken cancellationToken) =>
+        pipeline.ReindexStaleAsync(
+            versionStore, embedder, vectorStore, embeddingPurpose, participants, dataManager, options,
+            ingestionOptions, sparseGenerator, logger, progress: null, cancellationToken);
+
+    /// <summary>
+    /// Re-indexes every stale document as the overload without <paramref name="progress"/> does, and
+    /// reports how far it is (#1104).
+    /// </summary>
+    /// <remarks>
+    /// Reported on the run's own path before each document and once after the last, so an exception
+    /// from <paramref name="progress"/> ends the run. A cancelled run throws; the documents it
+    /// finished keep their new stamp, so the next run starts at the first unfinished one. Every
+    /// parameter is required so that no existing call becomes ambiguous.
+    /// </remarks>
+    /// <param name="pipeline">The pipeline being re-indexed.</param>
+    /// <param name="versionStore">The embedding version stamps.</param>
+    /// <param name="embedder">The current dense embedding generator.</param>
+    /// <param name="vectorStore">The store the re-embedded chunks go to.</param>
+    /// <param name="embeddingPurpose">The purpose hook; <see langword="null"/> passes no options.</param>
+    /// <param name="participants">The stores re-embedded with the documents.</param>
+    /// <param name="dataManager">Reads the stored chunk text; without it stale documents are only reported.</param>
+    /// <param name="options">The versioning options, if any.</param>
+    /// <param name="ingestionOptions">Sets the re-embedding batch size, if any.</param>
+    /// <param name="sparseGenerator">Regenerates sparse vectors, if any.</param>
+    /// <param name="logger">The logger, if any.</param>
+    /// <param name="progress">Receives the progress, if any.</param>
+    /// <param name="cancellationToken">Cancels the run.</param>
+    /// <exception cref="InvalidOperationException">
+    /// The current embedding model identity is unresolvable (no
+    /// <see cref="EmbeddingGeneratorMetadata"/> with a model id and no
+    /// <see cref="EmbeddingVersioningOptions.ModelId"/> override).
+    /// </exception>
     public static async Task<ReindexResult> ReindexStaleAsync(
         this IRagPipeline pipeline,
         IEmbeddingVersionStore versionStore,
@@ -162,6 +207,7 @@ public static class RagPipelineReindexExtensions
         IngestionOptions? ingestionOptions,
         ISparseEmbeddingGenerator? sparseGenerator,
         ILogger? logger,
+        IProgress<ReindexProgress>? progress,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(pipeline);
@@ -180,8 +226,21 @@ public static class RagPipelineReindexExtensions
             embedder, modelId, embeddingPurpose, (ingestionOptions ?? new IngestionOptions()).EmbedBatchSize);
         var run = new ReindexRun(
             versionStore, embedding, vectorStore, [.. participants], dataManager, sparseGenerator,
-            options?.IncludeUnstamped == true, logger ?? NullLogger.Instance);
+            options?.IncludeUnstamped == true, progress, logger ?? NullLogger.Instance);
         return await run.ExecuteAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Why a run looks at a document.</summary>
+    private enum DocumentWork
+    {
+        /// <summary>Its stamp names another model or width.</summary>
+        Stale,
+
+        /// <summary>Its stamp is current, but a chunk of it may name no model.</summary>
+        CheckChunks,
+
+        /// <summary>It has no stamp.</summary>
+        Unstamped,
     }
 
     /// <summary>The state of one <c>ReindexStaleAsync</c> run: what it reads, and what it collects.</summary>
@@ -193,6 +252,7 @@ public static class RagPipelineReindexExtensions
         IRagDataManager? dataManager,
         ISparseEmbeddingGenerator? sparseGenerator,
         bool includeUnstamped,
+        IProgress<ReindexProgress>? progress,
         ILogger log)
     {
         private readonly List<string> _reindexed = [];
@@ -204,13 +264,23 @@ public static class RagPipelineReindexExtensions
         public async Task<ReindexResult> ExecuteAsync(CancellationToken ct)
         {
             var entries = await versionStore.GetAllAsync(ct).ConfigureAwait(false);
-            await ReindexStampedAsync(entries, ct).ConfigureAwait(false);
+            var work = await SelectStampedAsync(entries, ct).ConfigureAwait(false);
+
+            // Listed before the first document when the run re-indexes them, so that the total counts
+            // them.
+            if (dataManager is not null && includeUnstamped)
+            {
+                foreach (var documentId in await ListUnstampedAsync(dataManager, entries, ct).ConfigureAwait(false))
+                    work.Add((documentId, DocumentWork.Unstamped));
+            }
+
+            await ReindexDocumentsAsync(work, ct).ConfigureAwait(false);
 
             // A document ingested before versioning was on has no stamp, so the pass above never
             // saw it. Only the data manager knows which documents exist; without one there is
             // nothing to list (#1114).
-            if (dataManager is not null)
-                await ReindexUnstampedAsync(dataManager, entries, ct).ConfigureAwait(false);
+            if (dataManager is not null && !includeUnstamped)
+                _unstamped.AddRange(await ListUnstampedAsync(dataManager, entries, ct).ConfigureAwait(false));
 
             await ReindexCorpusAsync(ct).ConfigureAwait(false);
 
@@ -223,28 +293,54 @@ public static class RagPipelineReindexExtensions
             };
         }
 
-        private async Task ReindexStampedAsync(IReadOnlyList<EmbeddingVersionStamp> entries, CancellationToken ct)
+        /// <summary>
+        /// The documents with a stamp that the run has to look at: the stale ones and, with
+        /// <c>IncludeUnstamped</c>, the current ones. Without a data manager it lists the stale ones
+        /// as reported and selects none.
+        /// </summary>
+        private async Task<List<(string DocumentId, DocumentWork Work)>> SelectStampedAsync(
+            IReadOnlyList<EmbeddingVersionStamp> entries, CancellationToken ct)
         {
+            var work = new List<(string DocumentId, DocumentWork Work)>();
             foreach (var entry in entries)
             {
                 ct.ThrowIfCancellationRequested();
 
-                if (string.Equals(entry.ModelId, embedding.ModelId, StringComparison.Ordinal)
-                    && entry.Dimension == await embedding.GetDimensionAsync(ct).ConfigureAwait(false))
-                {
-                    if (includeUnstamped && dataManager is not null)
-                        await ReindexIfChunksLackStampAsync(dataManager, entry.DocumentId, ct).ConfigureAwait(false);
-                    continue; // fresh
-                }
-
+                var current = string.Equals(entry.ModelId, embedding.ModelId, StringComparison.Ordinal)
+                    && entry.Dimension == await embedding.GetDimensionAsync(ct).ConfigureAwait(false);
                 if (dataManager is null)
                 {
-                    _reportedStale.Add(entry.DocumentId);
-                    continue;
+                    if (!current)
+                        _reportedStale.Add(entry.DocumentId);
                 }
-
-                await TryReindexAsync(dataManager, entry.DocumentId, requireStamp: true, ct).ConfigureAwait(false);
+                else if (!current)
+                {
+                    work.Add((entry.DocumentId, DocumentWork.Stale));
+                }
+                else if (includeUnstamped)
+                {
+                    work.Add((entry.DocumentId, DocumentWork.CheckChunks));
+                }
             }
+
+            return work;
+        }
+
+        private async Task ReindexDocumentsAsync(List<(string DocumentId, DocumentWork Work)> work, CancellationToken ct)
+        {
+            for (var done = 0; done < work.Count; done++)
+            {
+                var (documentId, kind) = work[done];
+                progress?.Report(new ReindexProgress { Done = done, Total = work.Count, DocumentId = documentId });
+                ct.ThrowIfCancellationRequested();
+
+                if (kind == DocumentWork.CheckChunks)
+                    await ReindexIfChunksLackStampAsync(dataManager!, documentId, ct).ConfigureAwait(false);
+                else
+                    await TryReindexAsync(dataManager!, documentId, requireStamp: kind == DocumentWork.Stale, ct).ConfigureAwait(false);
+            }
+
+            progress?.Report(new ReindexProgress { Done = work.Count, Total = work.Count });
         }
 
         /// <summary>
@@ -307,24 +403,18 @@ public static class RagPipelineReindexExtensions
             return stored.Any(c => !EmbeddingModelStamp.IsStamped(c));
         }
 
-        private async Task ReindexUnstampedAsync(
+        /// <summary>The documents the data manager holds that have no stamp.</summary>
+        private static async Task<IReadOnlyList<string>> ListUnstampedAsync(
             IRagDataManager manager, IReadOnlyList<EmbeddingVersionStamp> entries, CancellationToken ct)
         {
             var stamped = new HashSet<string>(entries.Select(e => e.DocumentId), StringComparer.Ordinal);
             var documents = await manager.GetDocumentsAsync(ct).ConfigureAwait(false);
-            foreach (var document in documents ?? [])
-            {
-                ct.ThrowIfCancellationRequested();
+            IReadOnlyList<string> unstamped =
+                [.. (documents ?? []).Select(d => d.DocumentId.Value).Where(id => !stamped.Contains(id))];
 
-                var documentId = document.DocumentId.Value;
-                if (stamped.Contains(documentId))
-                    continue;
-
-                if (includeUnstamped)
-                    await TryReindexAsync(manager, documentId, requireStamp: false, ct).ConfigureAwait(false);
-                else
-                    _unstamped.Add(documentId);
-            }
+            // A manager need not look at the token itself, and a run without participants ends here.
+            ct.ThrowIfCancellationRequested();
+            return unstamped;
         }
 
         private async Task TryReindexAsync(
@@ -486,7 +576,33 @@ public static class RagPipelineReindexExtensions
         this IRagPipeline pipeline,
         IServiceProvider services,
         IngestionOptions? ingestionOptions = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        pipeline.ReindexStaleAsync(services, ingestionOptions, progress: null, cancellationToken);
+
+    /// <summary>
+    /// Re-indexes every stale document as the <see cref="IServiceProvider"/> overload without
+    /// <paramref name="progress"/> does, and reports how far it is (#1104).
+    /// </summary>
+    /// <remarks>
+    /// Reported on the run's own path before each document and once after the last, so an exception
+    /// from <paramref name="progress"/> ends the run. A cancelled run throws; the documents it
+    /// finished keep their new stamp, so the next run starts at the first unfinished one. Every
+    /// parameter is required so that no existing call becomes ambiguous.
+    /// </remarks>
+    /// <param name="pipeline">The pipeline being re-indexed.</param>
+    /// <param name="services">The container with the stores, the embedder and the participants.</param>
+    /// <param name="ingestionOptions">Sets the re-embedding batch size, if any.</param>
+    /// <param name="progress">Receives the progress, if any.</param>
+    /// <param name="cancellationToken">Cancels the run.</param>
+    /// <exception cref="InvalidOperationException">
+    /// No <see cref="IEmbeddingVersionStore"/> is registered, or the embedding model identity is unresolvable.
+    /// </exception>
+    public static Task<ReindexResult> ReindexStaleAsync(
+        this IRagPipeline pipeline,
+        IServiceProvider services,
+        IngestionOptions? ingestionOptions,
+        IProgress<ReindexProgress>? progress,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(pipeline);
         ArgumentNullException.ThrowIfNull(services);
@@ -506,6 +622,7 @@ public static class RagPipelineReindexExtensions
             ingestionOptions,
             services.GetService<ISparseEmbeddingGenerator>(),
             services.GetService<ILoggerFactory>()?.CreateLogger(typeof(RagPipelineReindexExtensions)),
+            progress,
             cancellationToken);
     }
 
