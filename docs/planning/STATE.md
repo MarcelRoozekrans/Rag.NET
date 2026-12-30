@@ -1,4 +1,4 @@
-**Last updated:** 2026-12-30. Released: 3.17.0, with #1104 and #1386. **Next:** the operator chooses, from
+**Last updated:** 2026-12-30. Released: 3.18.0, with #1105. **Next:** the operator chooses, from
 the open work at the end; nothing is in progress. Finished work is in [STATE-archive.md](STATE-archive.md).
 
 **Step 2 of #1104 merged** as #1375, `c7b3c809`, on 2026-12-28, a `feat`. Every library writer of the vector
@@ -33,7 +33,7 @@ such documents apart, and `StampStoredChunksAsync` leaves their chunks alone. Am
 CodeRabbit took two reviews.
 
 **#1105 is done** and closed, in three pull requests by [its design](../plans/2026-12-29-reranker-relevance-time-weighting-design.md),
-six amendments included. None is released yet; all are for 3.18.0, release PR #1390.
+six amendments included. Released in 3.18.0.
 1. #1389, `2d35792a`, on 2026-12-29, a `fix`. Parent-document retrieval and FLARE keep the
    rank order, and rank fusion keeps the result it found first, `CompressedText` included. By the
    operator's choice `UseRaptor` places its retrieval step inside reranking, and CRAG's `Append` returns
