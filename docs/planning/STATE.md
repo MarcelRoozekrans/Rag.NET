@@ -1,5 +1,5 @@
-**Last updated:** 2026-12-30. Released: 3.17.0, with #1104 and #1386. **Next:** #1105, on
-`feat/1105-time-weighting`. Finished work is in [STATE-archive.md](STATE-archive.md).
+**Last updated:** 2026-12-30. Released: 3.18.0, with #1105. **Next:** the operator chooses, from
+the open work at the end; nothing is in progress. Finished work is in [STATE-archive.md](STATE-archive.md).
 
 **Step 2 of #1104 merged** as #1375, `c7b3c809`, on 2026-12-28, a `feat`. Every library writer of the vector
 store puts `embedding_model` on a copy of the chunk through `EmbeddingModelStamp`, GraphRAG's chunks and
@@ -32,23 +32,22 @@ failed or cancelled document is stale for every model and every run retries it. 
 such documents apart, and `StampStoredChunksAsync` leaves their chunks alone. Amendment 14 of the design.
 CodeRabbit took two reviews.
 
-**#1105 is in progress,** chosen by the operator on 2026-12-29. [Its design](../plans/2026-12-29-reranker-relevance-time-weighting-design.md)
-is approved: 13 decisions and four amendments. Three pull requests, in this order:
-1. **Merged** as #1389, `2d35792a`, on 2026-12-29, a `fix`. Parent-document retrieval and FLARE keep the
+**#1105 is done** and closed, in three pull requests by [its design](../plans/2026-12-29-reranker-relevance-time-weighting-design.md),
+six amendments included. Released in 3.18.0.
+1. #1389, `2d35792a`, on 2026-12-29, a `fix`. Parent-document retrieval and FLARE keep the
    rank order, and rank fusion keeps the result it found first, `CompressedText` included. By the
    operator's choice `UseRaptor` places its retrieval step inside reranking, and CRAG's `Append` returns
    its results best first. Compression in retrieval runs before reranking; #1388 covers moving it. The
-   FLARE benchmark arm has no pinned figure until it is measured again. CodeRabbit took four reviews.
-2. **Merged** as #1392, `6e88af42`, on 2026-12-29, a `feat`. `SearchResult.RelevanceScore` on every surface,
-   by decisions 1, 10, 11 and 12. Null after deep research with sub-queries. FLARE keeps each source's own
-   value, as it does for `Score`, so after a lookahead the values can belong to different queries.
-   CodeRabbit took four reviews; every finding was about what the guides say of the list order.
-3. **In review**, on `feat/1105-time-weighting`, a `feat` that closes #1105: `TimeWeightingBehavior`,
-   `TimeWeightedOptions.Mode`, `RankK` and `HalfLife`, and `RetrievalOptions.TimeWeightingHalfLife`, proto
-   field 31, because gergroen's #1345 uses 30. `RankTimeWeighting.For` is the one place that decides
-   whether a call is weighted by rank. Amendments 5 and 6 of the design: the candidate count with parent
-   documents, and `FallbackMetadataKeys` in the cache key. After the merge: the 4.0.0 default of `Mode`,
-   `Rank`, goes on #1157, and #1393 gets a comment that rank mode runs inside Lost-in-the-Middle.
+   FLARE benchmark arm has no pinned figure until it is measured again.
+2. #1392, `6e88af42`, on 2026-12-29, a `feat`. `SearchResult.RelevanceScore` on every surface.
+   Null after deep research with sub-queries. FLARE keeps each source's own value, as it does for
+   `Score`, so after a lookahead the values can belong to different queries.
+3. #1396, `b7486413`, on 2026-12-30, a `feat`. `TimeWeightingBehavior`, `TimeWeightedOptions.Mode`, `RankK`
+   and `HalfLife`, and `RetrievalOptions.TimeWeightingHalfLife`, proto field 31, because gergroen's #1345
+   uses 30. `RankTimeWeighting.For` is the one place that decides whether a call is weighted by rank.
+   From the review: the ask endpoints answer 422 or `InvalidArgument` for options the retrieval rejects,
+   through the internal `RetrievalValidationException`, and `MmrSelector` keeps running maxima, which
+   gergroen's #1344 may conflict with. CodeRabbit took two reviews.
 
 **#1386 merged** as #1387, `25bc150f`, on 2026-12-29, a `fix`; #1386 is closed. Released in 3.17.0.
 The operator chose the refusal. `RaptorSummaryReembedder` fails a document that has per-document
@@ -148,11 +147,11 @@ closes #1038 and #1069.
 
 **Open work:**
 - gergroen's #1344 and #1345 add public API and need the operator's request before a merge.
-- Features: #1107, #1108 and #1235, after #1105. #1107 and #1108 can reuse #1106's call budgets and
+- Features: #1107, #1108 and #1235. #1107 and #1108 can reuse #1106's call budgets and
   #1103's `ModelFailureHandling`.
 - The docs site's lockfile has 18 open npm alerts on 2026-12-29, one critical: websocket-driver,
   domutils, parse5 and css-what. No NuGet package is affected.
-- #1393: deep research, FLARE and time weighting order the results after Lost-in-the-Middle has placed
+- #1393: deep research, FLARE and time weighting in `Score` mode order the results after Lost-in-the-Middle has placed
   them, and the first two read its positions as ranks. Needs a decision on where the placement belongs.
 - Blocked: #1207, remove the simulator's store-certificate override once dotnet/aspnetcore#70027
   ships.
