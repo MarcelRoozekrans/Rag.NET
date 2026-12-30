@@ -1,5 +1,19 @@
 # Changelog
 
+## [3.18.0](https://github.com/MarcelRoozekrans/Rag.NET/compare/v3.17.0...v3.18.0) (2026-12-30)
+
+
+### Features
+
+* add time weighting that keeps the reranker's order ([#1396](https://github.com/MarcelRoozekrans/Rag.NET/issues/1396)) ([b748641](https://github.com/MarcelRoozekrans/Rag.NET/commit/b7486413cc89940423ffd5e5cdb4577372fad59b)), refs [#1105](https://github.com/MarcelRoozekrans/Rag.NET/issues/1105)
+* put the reranker's relevance on search results ([#1392](https://github.com/MarcelRoozekrans/Rag.NET/issues/1392)) ([6e88af4](https://github.com/MarcelRoozekrans/Rag.NET/commit/6e88af424957f95e65239dee828fe850332d468e)), refs [#1105](https://github.com/MarcelRoozekrans/Rag.NET/issues/1105)
+
+
+### Bug Fixes
+
+* **deps:** update dependency langchain-core to v1.9.7 ([#1395](https://github.com/MarcelRoozekrans/Rag.NET/issues/1395)) ([25bc5b7](https://github.com/MarcelRoozekrans/Rag.NET/commit/25bc5b7ca9479505f07746ee7ea7170dfd59929a))
+* keep the reranker's order through parent documents, FLARE, RAPTOR and CRAG ([#1389](https://github.com/MarcelRoozekrans/Rag.NET/issues/1389)) ([2d35792](https://github.com/MarcelRoozekrans/Rag.NET/commit/2d35792a0d16985ad3fe21482a5078eebd2d77b7)), refs [#1105](https://github.com/MarcelRoozekrans/Rag.NET/issues/1105)
+
 ## [3.17.0](https://github.com/MarcelRoozekrans/Rag.NET/compare/v3.16.1...v3.17.0) (2026-12-29)
 
 
