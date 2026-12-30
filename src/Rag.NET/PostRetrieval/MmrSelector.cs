@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using Microsoft.Extensions.AI;
 using Rag.NET.Models;
 using Rag.NET.Models.Options;
@@ -69,6 +68,11 @@ public static class MmrSelector
         var selected = new List<(SearchResult Result, ReadOnlyMemory<float> Vector)>(k);
         var remaining = new bool[candidates.Count]; // true = already selected/removed
 
+        // Neither changes from one pick to the next except by the last pick, so nothing is compared twice.
+        // Time weighting by rank selects the whole pool, where comparing again on each pick is cubic.
+        var querySimilarities = Array.ConvertAll(chunkVecs, vector => EmbeddingMath.CosineSimilarity(vector, queryVec));
+        var maxSimilarities = new float[candidates.Count]; // to any selected result
+
         for (int iter = 0; iter < k; iter++)
         {
             int bestIdx = -1;
@@ -78,13 +82,11 @@ public static class MmrSelector
             {
                 if (remaining[i]) continue;
 
-                var simQuery = EmbeddingMath.CosineSimilarity(chunkVecs[i], queryVec);
+                if (iter > 0)
+                    maxSimilarities[i] = Math.Max(
+                        maxSimilarities[i], EmbeddingMath.CosineSimilarity(chunkVecs[i], selected[^1].Vector));
 
-                float maxSimSelected = 0f;
-                foreach (ref readonly var sel in CollectionsMarshal.AsSpan(selected))
-                    maxSimSelected = Math.Max(maxSimSelected, EmbeddingMath.CosineSimilarity(chunkVecs[i], sel.Vector));
-
-                var score = lambda * simQuery - (1f - lambda) * maxSimSelected;
+                var score = lambda * querySimilarities[i] - (1f - lambda) * maxSimilarities[i];
                 if (score > bestScore)
                 {
                     bestScore = score;

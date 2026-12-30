@@ -182,6 +182,7 @@ public sealed class RagPipeline(
                 RagError.ModelCallFailed e => e.Inner,
                 RagError.TransportFailed e => e.Inner,
                 RagError.CallRefused e => e.Inner,
+                RagError.ValidationFailed e => new RetrievalValidationException(e.Failures),
                 _ => null,
             });
         }

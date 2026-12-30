@@ -90,6 +90,9 @@ The same rules as in-process apply, and the server answers `400` with the offend
   `RagApiOptions.AllowClientPromptOverrides`. It is off by default, so a client cannot replace the
   server's prompt unless the server allows it. Retrieval fields are always accepted.
 
+Options the pipeline itself rejects, such as a `topK` of 0 or a `timeWeightingHalfLife` that is not
+greater than zero, are a `422` that names them, on the ask endpoints too.
+
 `RetrievalOptions.Filter` is a specification object, code rather than data, so it has no field.
 The clients throw `NotSupportedException` when it is set instead of dropping it.
 
