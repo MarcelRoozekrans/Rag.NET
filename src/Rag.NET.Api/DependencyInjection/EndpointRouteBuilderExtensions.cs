@@ -183,16 +183,22 @@ public static class EndpointRouteBuilderExtensions
             var result = await pipeline.AskAsync(req.Query, RagOptionsMapper.ToRagOptions(req.Options), ct).ConfigureAwait(false);
             return Results.Ok(new AskResponse(result.Answer, result.Sources.Select(SearchResultMapper.ToDto).ToList()));
         }
-        catch (Exception ex) when (AsRefusal(ex) is { } refusal)
+        catch (Exception ex) when (AsClientError(ex) is { } error)
         {
-            return MapRagError(new RagError.CallRefused(refusal));
+            return MapRagError(error);
         }
     }
 
     // AskAsync throws a refusal itself when an answer engine's call is refused, and wraps it in an
-    // InvalidOperationException when retrieval is; either way it is a 429, not a 500 (#937).
-    private static CallRefusedException? AsRefusal(Exception ex) =>
-        ex as CallRefusedException ?? ex.InnerException as CallRefusedException;
+    // InvalidOperationException when retrieval is; either way it is a 429, not a 500 (#937). It wraps the
+    // failures of options the retrieval rejects the same way, which are a 422 as for a retrieval.
+    private static RagError? AsClientError(Exception ex) => ex switch
+    {
+        CallRefusedException refusal => new RagError.CallRefused(refusal),
+        { InnerException: CallRefusedException refusal } => new RagError.CallRefused(refusal),
+        { InnerException: RetrievalValidationException invalid } => new RagError.ValidationFailed(invalid.Failures),
+        _ => null,
+    };
 
     // POST with the same body as the ask endpoint, so the stream takes the same options (#944).
     private static async Task<IResult> HandleAskStreamAsync(
@@ -211,10 +217,10 @@ public static class EndpointRouteBuilderExtensions
             }
         }
         // Only before the first byte: a response that has started cannot change its status.
-        catch (Exception ex) when (!ctx.Response.HasStarted && AsRefusal(ex) is { } refusal)
+        catch (Exception ex) when (!ctx.Response.HasStarted && AsClientError(ex) is { } error)
         {
             ctx.Response.ContentType = null;
-            return MapRagError(new RagError.CallRefused(refusal));
+            return MapRagError(error);
         }
 
         return Results.Empty;

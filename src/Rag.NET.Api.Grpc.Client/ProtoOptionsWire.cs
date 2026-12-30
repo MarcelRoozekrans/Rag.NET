@@ -104,6 +104,7 @@ internal static class ProtoOptionsWire
             UseTimeWeighting = options.UseTimeWeighting,
         };
 
+        if (options.TimeWeightingHalfLife is { } halfLife) proto.TimeWeightingHalfLife = Duration.FromTimeSpan(halfLife);
         if (options.UseSparseSearch is { } useSparse) proto.UseSparseSearch = useSparse;
         if (options.MaxContextTokens is { } maxTokens) proto.MaxContextTokens = maxTokens;
         if (options.MmrCandidateCount is { } mmrCandidates) proto.MmrCandidateCount = mmrCandidates;

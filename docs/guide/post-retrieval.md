@@ -6,7 +6,7 @@ sidebar_position: 5
 
 # Post-Retrieval
 
-After the vector store returns a ranked list of chunks, optional post-processors can improve the quality of what the LLM receives. Each has a per-call setting on `RetrievalOptions`. In the default chain they run in this order: cross-encoder reranking, parent documents, the redundancy filter, MMR, the context budget and Lost-in-the-Middle reordering. See [Execution order](#execution-order).
+After the vector store returns a ranked list of chunks, optional post-processors can improve the quality of what the LLM receives. Each has a per-call setting on `RetrievalOptions`. In the default chain they run in this order: cross-encoder reranking, parent documents, the redundancy filter, MMR, time weighting by rank, the context budget and Lost-in-the-Middle reordering. See [Execution order](#execution-order).
 
 ## Lost-in-the-Middle reordering
 
@@ -255,16 +255,18 @@ flowchart TD
     PARENT["ParentDocumentRetrievalBehavior<br>replaces children by their parents"]
     REDUN["RedundancyFilterBehavior<br>removes near-duplicate chunks"]
     MMR["MmrBehavior<br>diverse + relevant selection"]
+    TIME["TimeWeightingBehavior<br>weighs the ranking by age"]
     BUDGET["ContextBudgetBehavior<br>drops chunks past MaxContextTokens"]
     LITM["LostInTheMiddleBehavior<br>outside-in placement"]
     OUT["Final IReadOnlyList&lt;SearchResult&gt;"]
 
-    VS --> RERANK --> PARENT --> REDUN --> MMR --> BUDGET --> LITM --> OUT
+    VS --> RERANK --> PARENT --> REDUN --> MMR --> TIME --> BUDGET --> LITM --> OUT
 
     style RERANK fill:#e8f4fd,stroke:#4a90d9
     style PARENT fill:#e8f4fd,stroke:#4a90d9
     style REDUN fill:#e8f4fd,stroke:#4a90d9
     style MMR fill:#e8f4fd,stroke:#4a90d9
+    style TIME fill:#e8f4fd,stroke:#4a90d9
     style BUDGET fill:#e8f4fd,stroke:#4a90d9
     style LITM fill:#e8f4fd,stroke:#4a90d9
 ```
@@ -273,11 +275,12 @@ flowchart TD
 2. **Parent documents** replace each child chunk by its parent. The list keeps the order it arrives in: a parent takes the place, the `Score` and the `RelevanceScore` of its first child. Only active after `UseParentDocumentRetrieval()`.
 3. **Redundancy filter** drops a chunk that is nearly the same as a higher-ranked one, and keeps the order. Opt-in with `UseRedundancyFilter = true`.
 4. **MMR** selects `TopK` diverse, query-relevant results and orders them itself. Opt-in with `UseMmr = true`.
-5. **Context budget** drops chunks that do not fit in `MaxContextTokens`, starting from the best-ranked chunk and keeping each one that fits.
-6. **Lost-in-the-Middle reordering** places the highest-ranked chunks at the context extremes. Opt-in with `UseLostInTheMiddleReordering = true`.
+5. **Time weighting by rank** moves recent results up and returns the best `TopK`. Only active with `TimeWeightingHalfLife` on the call, or after `UseTimeWeighting` with `Mode = TimeWeightingMode.Rank`. [`Score` mode](retrieval.md#rank-and-score) is not a step in this chain; it runs after it.
+6. **Context budget** drops chunks that do not fit in `MaxContextTokens`, starting from the best-ranked chunk and keeping each one that fits.
+7. **Lost-in-the-Middle reordering** places the highest-ranked chunks at the context extremes. Opt-in with `UseLostInTheMiddleReordering = true`.
 
-A step that has to choose from more results than `TopK` asks the steps before it for more: reranking, parent documents and MMR each ask for three times the `TopK` they are given by default. With several of them on, the store search therefore fetches a multiple of that.
+A step that has to choose from more results than `TopK` asks the steps before it for more: reranking, parent documents and MMR each ask for three times the `TopK` they are given by default. With several of them on, the store search therefore fetches a multiple of that. [Time weighting by rank](retrieval.md#rank-and-score) chooses from what MMR or the reranker looks at anyway, and asks for `CandidateCount` results, by default three times `TopK`, when neither is on.
 
-**`Score` is not the ranking.** It is the number the chunk was found with, and reranking does not change it. After a reranker the scores are usually not in descending order, so do not sort the results by `Score`. What the reranker said is in [`RelevanceScore`](retrieval.md#reading-the-relevance), and MMR can reorder that too. [What the order of the returned list means](retrieval.md#searchresult) lists the features that order it after this chain.
+**`Score` is not the ranking.** It is the number the chunk was found with, and reranking does not change it. After a reranker the scores are usually not in descending order, so do not sort the results by `Score`. What the reranker said is in [`RelevanceScore`](retrieval.md#reading-the-relevance), and MMR and time weighting by rank can reorder that too. [What the order of the returned list means](retrieval.md#searchresult) lists the features that order it after this chain.
 
 The full chain, with the steps before the search, is in [Architecture](architecture.md#retrieval-behavior-chain).

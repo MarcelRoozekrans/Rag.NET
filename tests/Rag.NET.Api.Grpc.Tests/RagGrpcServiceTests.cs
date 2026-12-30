@@ -4,11 +4,13 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 using Rag.NET.Abstractions;
 using Rag.NET.Api.Grpc.DependencyInjection;
 using Rag.NET.Api.Grpc.Proto;
+using Rag.NET.DependencyInjection;
 using Rag.NET.Models;
 using Rag.NET.Models.Options;
 using Xunit;
@@ -236,6 +238,54 @@ public sealed class RagGrpcServiceTests : IAsyncLifetime
         });
 
         Assert.Equal(StatusCode.ResourceExhausted, ex.StatusCode);
+    }
+
+    /// <summary>
+    /// Options the retrieval validator rejects are the caller's fault on the ask methods as well, with the
+    /// failures in the trailers, as they are for a retrieval. The pipeline behind the server is the real one.
+    /// </summary>
+    [Theory]
+    [InlineData(false, 0, nameof(RetrievalOptions.TimeWeightingHalfLife))]
+    [InlineData(false, -1, nameof(RetrievalOptions.TimeWeightingHalfLife))]
+    [InlineData(false, 0, nameof(RetrievalOptions.TopK))]
+    [InlineData(true, 0, nameof(RetrievalOptions.TimeWeightingHalfLife))]
+    [InlineData(true, -1, nameof(RetrievalOptions.TimeWeightingHalfLife))]
+    [InlineData(true, 0, nameof(RetrievalOptions.TopK))]
+    public async Task Ask_AnOptionTheRetrievalRejects_IsInvalidArgumentNamingIt(bool stream, int value, string property)
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton(Substitute.For<IEmbeddingGenerator<string, Embedding<float>>>());
+        services.AddSingleton(Substitute.For<IVectorStore>());
+        services.AddSingleton(Substitute.For<IChatClient>());
+        services.AddRagNet();
+        await using var host = services.BuildServiceProvider();
+        var real = host.GetRequiredService<IRagPipeline>();
+        _pipeline.AskAsync(Arg.Any<string>(), Arg.Any<RagOptions?>(), Arg.Any<CancellationToken>())
+            .Returns(call => real.AskAsync(call.Arg<string>(), call.Arg<RagOptions?>(), call.Arg<CancellationToken>()));
+        _pipeline.AskStreamingAsync(Arg.Any<string>(), Arg.Any<RagOptions?>(), Arg.Any<CancellationToken>())
+            .Returns(call => real.AskStreamingAsync(call.Arg<string>(), call.Arg<RagOptions?>(), call.Arg<CancellationToken>()));
+        var client = new RagService.RagServiceClient(_channel);
+        var ct = TestContext.Current.CancellationToken;
+        var retrieval = string.Equals(property, nameof(RetrievalOptions.TopK), StringComparison.Ordinal)
+            ? new RetrievalOptionsProto { TopK = value }
+            : new RetrievalOptionsProto { TimeWeightingHalfLife = new Google.Protobuf.WellKnownTypes.Duration { Seconds = value } };
+        var request = new AskRequest { Query = "q", Options = new RagOptionsProto { Retrieval = retrieval } };
+
+        var ex = await Assert.ThrowsAsync<RpcException>(async () =>
+        {
+            if (!stream)
+            {
+                await client.AskAsync(request, cancellationToken: ct);
+                return;
+            }
+
+            using var call = client.AskStream(request, cancellationToken: ct);
+            while (await call.ResponseStream.MoveNext(ct)) { }
+        });
+
+        Assert.Equal(StatusCode.InvalidArgument, ex.StatusCode);
+        Assert.Contains(property, ex.Status.Detail, StringComparison.Ordinal);
+        Assert.Contains(ex.Trailers, t => string.Equals(t.Key, "rag-validation-failure-bin", StringComparison.Ordinal));
     }
 
     private static async IAsyncEnumerable<RagStreamingUpdate> Throwing(Exception ex)

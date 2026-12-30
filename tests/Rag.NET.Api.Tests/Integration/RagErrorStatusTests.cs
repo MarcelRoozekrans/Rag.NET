@@ -4,11 +4,13 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 using Rag.NET.Abstractions;
 using Rag.NET.Api.Contracts;
 using Rag.NET.Api.DependencyInjection;
+using Rag.NET.DependencyInjection;
 using Rag.NET.Mediator;
 using Rag.NET.Mediator.Requests;
 using Rag.NET.Models;
@@ -103,6 +105,37 @@ public sealed class RagErrorStatusTests
             TestContext.Current.CancellationToken);
 
         Assert.Equal(HttpStatusCode.TooManyRequests, response.StatusCode);
+    }
+
+    /// <summary>
+    /// Options the retrieval validator rejects are the caller's fault on the ask endpoints as well, and the
+    /// body names the option, as it does for a retrieval. The pipeline is the real one.
+    /// </summary>
+    [Theory]
+    [InlineData("/rag/ask", "timeWeightingHalfLife", "00:00:00", "TimeWeightingHalfLife")]
+    [InlineData("/rag/ask", "timeWeightingHalfLife", "-1.00:00:00", "TimeWeightingHalfLife")]
+    [InlineData("/rag/ask", "topK", 0, "TopK")]
+    [InlineData("/rag/ask/stream", "timeWeightingHalfLife", "00:00:00", "TimeWeightingHalfLife")]
+    [InlineData("/rag/ask/stream", "timeWeightingHalfLife", "-1.00:00:00", "TimeWeightingHalfLife")]
+    [InlineData("/rag/ask/stream", "topK", 0, "TopK")]
+    public async Task Ask_AnOptionTheRetrievalRejects_Is422NamingIt(string path, string option, object value, string property)
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton(Substitute.For<IEmbeddingGenerator<string, Embedding<float>>>());
+        services.AddSingleton(Substitute.For<IVectorStore>());
+        services.AddSingleton(Substitute.For<IChatClient>());
+        services.AddRagNet();
+        await using var host = services.BuildServiceProvider();
+        using var server = CreateServer(Substitute.For<IRagMediator>(), host.GetRequiredService<IRagPipeline>());
+        using var client = server.CreateClient();
+        var retrieval = new Dictionary<string, object>(StringComparer.Ordinal) { [option] = value };
+
+        using var response = await client.PostAsJsonAsync(path, new { query = "q", options = new { retrieval } },
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, response.StatusCode);
+        Assert.Equal("application/json", response.Content.Headers.ContentType?.MediaType);
+        Assert.Contains($"\"{property}\"", await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken), StringComparison.Ordinal);
     }
 
     private static async IAsyncEnumerable<RagStreamingUpdate> Throwing(Exception ex)

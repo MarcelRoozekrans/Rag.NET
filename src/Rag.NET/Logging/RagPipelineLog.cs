@@ -137,4 +137,7 @@ internal static partial class RagPipelineLog
 
     [LoggerMessage(EventId = 1102409317, EventName = "pipeline_placement_missed", Level = LogLevel.Warning, Message = "{Problem} See issue #1102")]
     internal static partial void PipelinePlacementMissed(ILogger logger, string problem);
+
+    [LoggerMessage(EventName = "time_weighting_mode_not_set", Level = LogLevel.Information, Message = "UseTimeWeighting is registered without TimeWeightedOptions.Mode, so it uses Score, which sorts by the decayed store score and replaces a reranker's order. Rag.NET 4.0 uses Rank by default, which keeps that order. Set Mode to choose")]
+    internal static partial void TimeWeightingModeNotSet(ILogger logger);
 }

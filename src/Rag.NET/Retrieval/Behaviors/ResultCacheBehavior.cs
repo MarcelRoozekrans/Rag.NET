@@ -21,6 +21,8 @@ public sealed class ResultCacheBehavior : IRetrievalBehavior
     [Inject(Required = false)] public IEmbeddingGenerator<string, Embedding<float>>? Embedder { get; set; }
     /// <summary>The purpose hook, whose profile is part of the model's identity.</summary>
     [Inject(Required = false)] public EmbeddingPurposeOptions? EmbeddingPurposeOptions { get; set; }
+    /// <summary>For a call that is weighted by rank, the values it uses are part of the key (#1105).</summary>
+    [Inject(Required = false)] public TimeWeightedOptions? TimeWeighting { get; set; }
 
     /// <summary>
     /// The guards that run inside this cache. What they let through can depend on the caller, which
@@ -38,7 +40,7 @@ public sealed class ResultCacheBehavior : IRetrievalBehavior
             return await next(ctx, ct).ConfigureAwait(false);
 
         if (!CacheKeyGenerator.TryAddActiveModel(
-                CacheKeyGenerator.ForResult(ctx.Query, ctx.Options),
+                CacheKeyGenerator.ForResult(ctx.Query, ctx.Options, RankTimeWeighting.For(ctx.Options, TimeWeighting)),
                 VersioningOptions, Embedder, EmbeddingPurposeOptions, out var cacheKey))
         {
             return await next(ctx, ct).ConfigureAwait(false);

@@ -94,6 +94,12 @@ public sealed record RetrievalOptionsDto
     public bool? UseTimeWeighting { get; init; }
 
     /// <summary>
+    /// Mirrors <c>RetrievalOptions.TimeWeightingHalfLife</c>, written as <c>d.hh:mm:ss</c>: thirty days is
+    /// <c>"30.00:00:00"</c>.
+    /// </summary>
+    public TimeSpan? TimeWeightingHalfLife { get; init; }
+
+    /// <summary>
     /// Mirrors <c>RetrievalOptions.MaxLlmCalls</c>. Left out means the server's registered default;
     /// 0 means no chat calls.
     /// </summary>

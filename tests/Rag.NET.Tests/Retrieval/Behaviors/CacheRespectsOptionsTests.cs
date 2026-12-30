@@ -50,6 +50,7 @@ public class CacheRespectsOptionsTests
         [nameof(RetrievalOptions.UseParentDocument)] = new() { UseParentDocument = false },
         [nameof(RetrievalOptions.MaxLlmCalls)] = new() { MaxLlmCalls = 0 },
         [nameof(RetrievalOptions.MaxLlmTokens)] = new() { MaxLlmTokens = 10 },
+        [nameof(RetrievalOptions.TimeWeightingHalfLife)] = new() { TimeWeightingHalfLife = TimeSpan.FromDays(7) },
     };
 
     /// <summary>Options no key needs, with the reason.</summary>
@@ -60,7 +61,7 @@ public class CacheRespectsOptionsTests
         nameof(RetrievalOptions.UseCacheResult),
         nameof(RetrievalOptions.UseSelfQuery), // read outside both caches; its rewrite is in both keys
         nameof(RetrievalOptions.UseTagRetrieval),
-        nameof(RetrievalOptions.UseTimeWeighting),
+        nameof(RetrievalOptions.UseTimeWeighting), // Score mode runs outside both; for Rank see the hosts test
     ];
 
     public static TheoryData<string> SearchOptionNames => [.. SearchVariants.Keys];
@@ -75,7 +76,8 @@ public class CacheRespectsOptionsTests
 
     private static EmbeddingCacheBehavior EmbeddingCache() => new() { Cache = Cache(), CachingOptions = new CachingOptions() };
 
-    private static ResultCacheBehavior ResultCache() => new() { Cache = Cache(), CachingOptions = new CachingOptions() };
+    private static ResultCacheBehavior ResultCache(HybridCache? shared = null, TimeWeightedOptions? timeWeighting = null) =>
+        new() { Cache = shared ?? Cache(), CachingOptions = new CachingOptions(), TimeWeighting = timeWeighting };
 
     /// <summary>How many of the requests, sent in order, reached the search.</summary>
     private static async Task<int> SearchesAsync(IRetrievalBehavior sut, params (string Query, RetrievalOptions Options)[] requests)
@@ -120,6 +122,41 @@ public class CacheRespectsOptionsTests
             Assert.Equal(1, await SearchesAsync(EmbeddingCache(), ("q", options), ("q", options with { })));
             Assert.Equal(1, await SearchesAsync(ResultCache(), ("q", options), ("q", options with { })));
         }
+    }
+
+    /// <summary>What two hosts on one distributed cache may have registered, each with another order as a result.</summary>
+    private static readonly TimeWeightedOptions[] RankModes =
+    [
+        new() { Mode = TimeWeightingMode.Rank },
+        new() { Mode = TimeWeightingMode.Rank, RankK = 30 },
+        new() { Mode = TimeWeightingMode.Rank, DecayRate = 0.5 },
+        new() { Mode = TimeWeightingMode.Rank, HalfLife = TimeSpan.FromDays(7) },
+        new() { Mode = TimeWeightingMode.Rank, FallbackMetadataKeys = ["event_date"] },
+        new() { Mode = TimeWeightingMode.Rank, FallbackMetadataKeys = ["event", "date"] },
+    ];
+
+    [Fact]
+    public async Task HostsWithOtherRankWeighting_DoNotShareAResult()
+    {
+        var cache = Cache();
+        var searches = 0;
+
+        foreach (var registered in RankModes.Prepend<TimeWeightedOptions?>(null))
+            searches += await SearchesAsync(ResultCache(cache, registered), ("q", new RetrievalOptions()), ("q", new RetrievalOptions()));
+
+        Assert.Equal(RankModes.Length + 1, searches);
+    }
+
+    /// <remarks>Score mode runs outside the cache, and a call that opts out is not weighted at all.</remarks>
+    [Fact]
+    public async Task HostsWithoutRankWeightingForTheCall_ShareAResult()
+    {
+        var cache = Cache();
+        var off = new RetrievalOptions { UseTimeWeighting = false, TimeWeightingHalfLife = TimeSpan.FromDays(7) };
+
+        Assert.Equal(1, await SearchesAsync(ResultCache(cache), ("q", new RetrievalOptions()), ("q", off)));
+        Assert.Equal(0, await SearchesAsync(ResultCache(cache, new TimeWeightedOptions { RankK = 30 }), ("q", new RetrievalOptions())));
+        Assert.Equal(0, await SearchesAsync(ResultCache(cache, new TimeWeightedOptions { Mode = TimeWeightingMode.Rank }), ("q", off)));
     }
 
     /// <remarks>A specification is code, so no key can tell two of them apart.</remarks>

@@ -172,4 +172,48 @@ public class MmrSelectorTests
         Assert.Equal("A", result[0].Chunk.Text);
         Assert.Equal("B", result[1].Chunk.Text);
     }
+
+    /// <summary>
+    /// The selection keeps running maxima instead of comparing every pair again on each pick. Selecting the
+    /// whole pool, as time weighting by rank does, has to give the order of the plain definition.
+    /// </summary>
+    [Theory]
+    [InlineData(0f)]
+    [InlineData(0.5f)]
+    [InlineData(1f)]
+    public async Task SelectAsync_TheWholePool_IsInTheOrderOfThePlainDefinition(float lambda)
+    {
+        var random = new Random(1105);
+        var texts = Enumerable.Range(0, 41).Select(i => $"t{i}").ToArray();
+        var vectors = texts.Select(_ => Enumerable.Range(0, 6).Select(_ => random.NextSingle() * 2 - 1).ToArray()).ToArray();
+        var candidates = texts.Skip(1).Select(t => MakeResult(t)).ToArray();
+
+        var result = await MmrSelector.SelectAsync(
+            texts[0], candidates, MakeEmbedder(texts, vectors), topK: 40, lambda: lambda,
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        var expected = new List<int>();
+        while (expected.Count < 40)
+        {
+            var best = 0;
+            var bestScore = float.NegativeInfinity;
+            for (var i = 1; i <= 40; i++)
+            {
+                if (expected.Contains(i))
+                    continue;
+
+                var closest = 0f;
+                foreach (var j in expected)
+                    closest = Math.Max(closest, EmbeddingMath.CosineSimilarity(vectors[i], vectors[j]));
+
+                var score = lambda * EmbeddingMath.CosineSimilarity(vectors[i], vectors[0]) - (1f - lambda) * closest;
+                if (score > bestScore)
+                    (best, bestScore) = (i, score);
+            }
+
+            expected.Add(best);
+        }
+
+        Assert.Equal(expected.Select(i => texts[i]), result.Select(r => r.Chunk.Text), StringComparer.Ordinal);
+    }
 }

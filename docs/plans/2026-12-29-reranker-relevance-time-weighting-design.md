@@ -181,3 +181,13 @@ Chosen by the operator on 2026-12-29, while building step 1.
    time of the query until that date passes. A cached result can then go out of date until its entry
    expires. Counting from the future date itself was rejected: one wrong far-future date would push the
    weight of every other result to zero. Step 3 tests such a pool at two query times.
+
+Found while building step 3. Neither changes what was decided.
+
+5. **Decision 7 with parent documents and without MMR.** Parent documents run between the new step and the
+   reranker and ask it for three times the results, so "exactly the pool" would give the reranker a third of
+   the candidates it scores without time weighting. The step passes on the count it scores without it. A
+   `CandidateCount` or `MmrCandidateCount` the caller set is passed on unchanged, also when it is below `TopK`.
+6. **Decision 13 also covers `FallbackMetadataKeys`.** They decide which results have a date, so the key
+   gets them too. The key holds the values that apply to the call, not `Mode`: with a half-life per call two
+   hosts that differ only in `Mode` return the same order and can share it.

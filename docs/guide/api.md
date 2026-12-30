@@ -69,7 +69,8 @@ with `retrieval` nested inside it the way `RagOptions.Retrieval` is. `/rag/retri
 `IngestionOptions`, so `overwrite`, the embedding batch settings and the `maxLlmCalls` and
 `maxLlmTokens` caps reach the server's pipeline. Every field is optional. One you leave out takes
 the value the in-process `RagPipeline` uses when a caller does not set it, so hybrid search is off
-unless you turn it on.
+unless you turn it on. `timeWeightingHalfLife` is written as `d.hh:mm:ss`, so `"30.00:00:00"` is thirty
+days; the gRPC API takes a `google.protobuf.Duration`.
 
 ```json
 {
@@ -88,6 +89,9 @@ The same rules as in-process apply, and the server answers `400` with the offend
   map-reduce and refine prompt templates, are rejected unless the server opts in with
   `RagApiOptions.AllowClientPromptOverrides`. It is off by default, so a client cannot replace the
   server's prompt unless the server allows it. Retrieval fields are always accepted.
+
+Options the pipeline itself rejects, such as a `topK` of 0 or a `timeWeightingHalfLife` that is not
+greater than zero, are a `422` that names them, on the ask endpoints too.
 
 `RetrievalOptions.Filter` is a specification object, code rather than data, so it has no field.
 The clients throw `NotSupportedException` when it is set instead of dropping it.

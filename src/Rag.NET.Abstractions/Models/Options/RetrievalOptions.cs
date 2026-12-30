@@ -153,7 +153,8 @@ public sealed record RetrievalOptions
     /// <summary>
     /// Number of candidates to fetch before MMR selection.
     /// Defaults to <see cref="TopK"/> * 3 when <see langword="null"/>.
-    /// Ignored when <see cref="UseMmr"/> is <see langword="false"/>.
+    /// Ignored when <see cref="UseMmr"/> is <see langword="false"/>. Time weighting by rank also
+    /// chooses from this many when MMR is on; see <see cref="TimeWeightingHalfLife"/>.
     /// <para>
     /// When set, must be greater than 0 — enforced by the validation attribute
     /// (<see langword="null"/> passes). <c>MmrBehavior</c> overwrites the downstream
@@ -187,7 +188,8 @@ public sealed record RetrievalOptions
     /// Number of candidates to fetch from vector search before reranking.
     /// When an <see cref="Rag.NET.Abstractions.IReranker"/> is registered and this is
     /// <see langword="null"/>, defaults to <see cref="TopK"/> * 3.
-    /// Ignored when no reranker is registered or <see cref="UseReranking"/> is <see langword="false"/>.
+    /// Without a reranker, or with <see cref="UseReranking"/> <see langword="false"/>, only time weighting
+    /// by rank reads it, and only when MMR is off; see <see cref="TimeWeightingHalfLife"/>.
     /// <para>
     /// When set, must be greater than 0 — enforced by the validation attribute
     /// (<see langword="null"/> passes). <c>RerankingBehavior</c> overwrites the downstream
@@ -286,11 +288,33 @@ public sealed record RetrievalOptions
     public bool UseTagRetrieval { get; init; } = true;
 
     /// <summary>
-    /// Set to <see langword="false"/> to skip time-weighted re-scoring for this call,
-    /// even when <c>RagBuilder.UseTimeWeighting()</c> is registered.
-    /// Has no effect when time-weighting is not registered.
+    /// Set to <see langword="false"/> to skip time weighting for this call, even when
+    /// <c>RagBuilder.UseTimeWeighting()</c> is registered or <see cref="TimeWeightingHalfLife"/> is set.
+    /// Has no effect when neither is.
     /// </summary>
     public bool UseTimeWeighting { get; init; } = true;
+
+    /// <summary>
+    /// Turns on time weighting by rank for this call, with this half-life: the age at which a result
+    /// counts for half. It needs no <c>RagBuilder.UseTimeWeighting()</c>. When that is registered, this
+    /// replaces its rate and its <see cref="TimeWeightedOptions.Mode"/> for this call, and its other
+    /// options still apply. <see langword="null"/>, the default, keeps what is registered.
+    /// <para>
+    /// Must be greater than zero, enforced by the validation attribute;
+    /// <c>PipelineRetriever.RetrieveAsync</c> rejects another value with a validation failure.
+    /// </para>
+    /// <para>
+    /// The results are chosen from <see cref="MmrCandidateCount"/> candidates with <see cref="UseMmr"/>,
+    /// and from <see cref="CandidateCount"/> otherwise, by default three times <see cref="TopK"/>.
+    /// </para>
+    /// </summary>
+    [Must(nameof(TimeWeightingHalfLifeIsPositive), Message = "TimeWeightingHalfLife must be greater than zero.")]
+    public TimeSpan? TimeWeightingHalfLife { get; init; }
+
+    /// <summary>Reports whether <see cref="TimeWeightingHalfLife"/> is unset or greater than zero.</summary>
+    /// <param name="value">The <see cref="TimeWeightingHalfLife"/> under validation.</param>
+    /// <returns>Whether the value is <see langword="null"/> or positive.</returns>
+    internal bool TimeWeightingHalfLifeIsPositive(TimeSpan? value) => value is not { } halfLife || halfLife > TimeSpan.Zero;
 
     /// <summary>
     /// Internal override for the text to embed instead of the query.

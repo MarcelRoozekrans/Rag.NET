@@ -67,9 +67,9 @@ internal sealed class RagGrpcService(
         {
             result = await pipeline.AskAsync(request.Query, options, context.CancellationToken).ConfigureAwait(false);
         }
-        catch (Exception ex) when (AsRefusal(ex) is { } refusal)
+        catch (Exception ex) when (AsClientError(ex) is { } error)
         {
-            throw Refused(refusal);
+            throw AskFailed(error);
         }
 
         var response = new AskResponse { Answer = result.Answer };
@@ -93,19 +93,26 @@ internal sealed class RagGrpcService(
                 }
             }
         }
-        catch (Exception ex) when (AsRefusal(ex) is { } refusal)
+        catch (Exception ex) when (AsClientError(ex) is { } error)
         {
-            throw Refused(refusal);
+            throw AskFailed(error);
         }
     }
 
     // AskAsync throws a refusal itself when an answer engine's call is refused, and wraps it in an
-    // InvalidOperationException when retrieval is; either way it is ResourceExhausted (#937).
-    private static CallRefusedException? AsRefusal(Exception ex) =>
-        ex as CallRefusedException ?? ex.InnerException as CallRefusedException;
+    // InvalidOperationException when retrieval is; either way it is ResourceExhausted (#937). It wraps the
+    // failures of options the retrieval rejects the same way, which are InvalidArgument as for a retrieval.
+    private static RagError? AsClientError(Exception ex) => ex switch
+    {
+        CallRefusedException refusal => new RagError.CallRefused(refusal),
+        { InnerException: CallRefusedException refusal } => new RagError.CallRefused(refusal),
+        { InnerException: RetrievalValidationException invalid } => new RagError.ValidationFailed(invalid.Failures),
+        _ => null,
+    };
 
-    private static RpcException Refused(CallRefusedException refusal) =>
-        new(new Status(StatusCode.ResourceExhausted, $"Call refused: {refusal.Message}"));
+    private static RpcException AskFailed(RagError error) => error is RagError.CallRefused refused
+        ? new RpcException(new Status(StatusCode.ResourceExhausted, $"Call refused: {refused.Inner.Message}"))
+        : Failed(error, "Retrieval failed");
 
     public override async Task<DeleteResponse> Delete(DeleteRequest request, ServerCallContext context)
     {

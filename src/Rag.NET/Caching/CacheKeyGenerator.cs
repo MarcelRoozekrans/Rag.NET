@@ -42,7 +42,13 @@ internal static class CacheKeyGenerator
     }
 
     /// <summary>The result cache's key: the query and every option the pipeline inside that cache reads.</summary>
-    internal static string ForResult(string query, RetrievalOptions options)
+    /// <param name="query">The query.</param>
+    /// <param name="options">The call's options.</param>
+    /// <param name="timeWeighting">
+    /// The time weighting by rank that applies to the call. Part of it is registered with the host, and
+    /// hosts can share a cache, so all of it is in the key. Without any the key is what it always was.
+    /// </param>
+    internal static string ForResult(string query, RetrievalOptions options, RankTimeWeighting? timeWeighting = null)
     {
         var sb = new StringBuilder();
         AppendText(sb, query);
@@ -66,6 +72,14 @@ internal static class CacheKeyGenerator
         Append(sb, options.UseParentDocument);
         Append(sb, options.MaxLlmCalls);
         Append(sb, options.MaxLlmTokens);
+        if (timeWeighting is { } weighting)
+        {
+            Append(sb, weighting.DecayRate);
+            Append(sb, weighting.RankK);
+            foreach (var key in weighting.FallbackMetadataKeys)
+                AppendText(sb, key);
+        }
+
         return "rag:result:" + Hash(sb);
     }
 

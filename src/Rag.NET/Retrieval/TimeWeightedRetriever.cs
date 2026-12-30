@@ -9,7 +9,7 @@ namespace Rag.NET.Retrieval;
 
 /// <summary>
 /// <see cref="IRetriever"/> decorator that re-scores search results by multiplying each
-/// similarity score by <c>e^(−λ × age_hours)</c> where age is derived from
+/// similarity score by <c>e^(−λ × age_hours)</c>, where age is derived from
 /// <c>chunk.Metadata["updated_at"]</c>, falling back to <c>chunk.Metadata["created_at"]</c> and
 /// then <see cref="TimeWeightedOptions.FallbackMetadataKeys"/> (all written at ingest time by
 /// <see cref="Rag.NET.Ingestion.Behaviors.MetadataBehavior"/> from
@@ -17,6 +17,11 @@ namespace Rag.NET.Retrieval;
 /// Results are re-sorted by the combined score before being returned. See
 /// <see cref="ResolveTimestamp"/> for the exact precedence.
 /// </summary>
+/// <remarks>
+/// This is <see cref="TimeWeightingMode.Score"/>. It passes a call through when that call is weighted by
+/// rank, by <see cref="TimeWeightingMode.Rank"/> or <see cref="RetrievalOptions.TimeWeightingHalfLife"/>:
+/// <see cref="Behaviors.TimeWeightingBehavior"/> in the retrieval pipeline does that.
+/// </remarks>
 public sealed class TimeWeightedRetriever : IRetriever
 {
     /// <summary>Alias of the canonical constant — see <see cref="ReservedMetadataKeys.CreatedAt"/>.</summary>
@@ -46,7 +51,7 @@ public sealed class TimeWeightedRetriever : IRetriever
     {
         var effective = options ?? new RetrievalOptions();
 
-        if (!effective.UseTimeWeighting)
+        if (!effective.UseTimeWeighting || RankTimeWeighting.For(effective, _options) is not null)
             return await _inner.RetrieveAsync(query, effective, cancellationToken).ConfigureAwait(false);
 
         var result = await _inner.RetrieveAsync(query, effective, cancellationToken).ConfigureAwait(false);
@@ -64,31 +69,31 @@ public sealed class TimeWeightedRetriever : IRetriever
 
     private double ComputeDecay(TextChunk chunk, DateTime now)
     {
-        var timestamp = ResolveTimestamp(chunk);
+        var timestamp = ResolveTimestamp(chunk, _options.FallbackMetadataKeys, _logger);
         if (timestamp is null)
             return 1.0;
 
         var ageHours = Math.Max(0.0, (now - timestamp.Value).TotalHours);
-        return Math.Exp(-_options.DecayRate * ageHours);
+        return Math.Exp(-RankTimeWeighting.RateOf(_options) * ageHours);
     }
 
     /// <summary>
     /// Resolution order: <see cref="UpdatedAtKey"/> → <see cref="CreatedAtKey"/> →
-    /// <see cref="TimeWeightedOptions.FallbackMetadataKeys"/> → absent (neutral). Freshness is a
+    /// <see cref="TimeWeightedOptions.FallbackMetadataKeys"/> → absent. Freshness is a
     /// last-changed question, so a dedicated modified timestamp outranks a creation timestamp,
     /// which in turn outranks any connector-specific fallback key.
     /// </summary>
-    private DateTime? ResolveTimestamp(TextChunk chunk)
+    internal static DateTime? ResolveTimestamp(TextChunk chunk, IReadOnlyList<string> fallbackMetadataKeys, ILogger? logger)
     {
-        if (TryResolveKey(chunk, UpdatedAtKey, out var updatedAt))
+        if (TryResolveKey(chunk, UpdatedAtKey, logger, out var updatedAt))
             return updatedAt;
 
-        if (TryResolveKey(chunk, CreatedAtKey, out var createdAt))
+        if (TryResolveKey(chunk, CreatedAtKey, logger, out var createdAt))
             return createdAt;
 
-        foreach (var key in _options.FallbackMetadataKeys)
+        foreach (var key in fallbackMetadataKeys)
         {
-            if (TryResolveKey(chunk, key, out var fallback))
+            if (TryResolveKey(chunk, key, logger, out var fallback))
                 return fallback;
         }
 
@@ -122,7 +127,7 @@ public sealed class TimeWeightedRetriever : IRetriever
     /// <see langword="false"/> both when the key is absent and when its value fails to parse —
     /// either way, resolution must fall through to the next key in the order, not stop here.
     /// </summary>
-    private bool TryResolveKey(TextChunk chunk, string key, out DateTime timestamp)
+    private static bool TryResolveKey(TextChunk chunk, string key, ILogger? logger, out DateTime timestamp)
     {
         timestamp = default;
         if (!chunk.Metadata.TryGetValue(key, out var raw))
@@ -139,7 +144,7 @@ public sealed class TimeWeightedRetriever : IRetriever
         if (raw.Kind == MetadataValueKind.String && TryParseTimestamp(raw.StringValue, out timestamp))
             return true;
 
-        _logger?.LogWarning("Chunk {DocumentId}[{ChunkIndex}] has unparseable \"{Key}\" value \"{Value}\"; skipping",
+        logger?.LogWarning("Chunk {DocumentId}[{ChunkIndex}] has unparseable \"{Key}\" value \"{Value}\"; skipping",
             chunk.DocumentId, chunk.ChunkIndex, key, raw);
         return false;
     }

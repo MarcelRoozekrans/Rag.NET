@@ -49,6 +49,19 @@ public class TimeWeightedRetrieverTests
     }
 
     [Fact]
+    public async Task AHalfLife_ReplacesTheDecayRate()
+    {
+        var chunk = MakeChunk(DateTime.UtcNow.AddHours(-100).ToString("O"));
+        var sut = new TimeWeightedRetriever(
+            MockInner([new SearchResult { Chunk = chunk, Score = 1.0 }]),
+            new TimeWeightedOptions { DecayRate = 5, HalfLife = TimeSpan.FromHours(50) });
+
+        var result = await sut.RetrieveAsync("q", null, TestContext.Current.CancellationToken);
+
+        Assert.InRange(result.Value[0].Score, 0.24, 0.26);
+    }
+
+    [Fact]
     public async Task TwoResults_ResortedByDecayedScore()
     {
         var ct     = TestContext.Current.CancellationToken;

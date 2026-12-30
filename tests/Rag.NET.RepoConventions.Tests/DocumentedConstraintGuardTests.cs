@@ -27,10 +27,11 @@ namespace Rag.NET.RepoConventions.Tests;
 /// <b>What counts as a claim.</b> Doc-comment lines attached directly to a property
 /// declaration, in files named <c>*Options.cs</c> under <c>src/</c>, matching one of the
 /// phrase shapes in <see cref="ConstraintClaim"/>. <b>What counts as enforcement</b> — any
-/// one of five shapes, each pinned to a live example by
+/// one of six shapes, each pinned to a live example by
 /// <see cref="TheScanSeesEveryShapeEnforcementTakes"/>: a ZeroAlloc validation attribute on
 /// the property in a <c>[Validate]</c> class (the generated validator's production invocation
-/// is <see cref="InertValidatorGuardTests"/>' subject); a member-access comparison of the
+/// is <see cref="InertValidatorGuardTests"/>' subject); a <c>[Must(nameof(M))]</c> in such a class
+/// whose predicate <c>M</c> compares something; a member-access comparison of the
 /// property against something (<c>options.VariantCount &lt; 1</c>); a
 /// <c>ThrowIf*</c> helper naming the property; <c>Math.Clamp</c> over the property; or
 /// <c>nameof(Property)</c> in the declaring file, the shape of a self-validating setter's
@@ -161,6 +162,7 @@ public sealed partial class DocumentedConstraintGuardTests
     [InlineData("ChunkingOptions", "MaxChunkSize", "a ZeroAlloc [GreaterThan] attribute in a [Validate] class")]
     [InlineData("TimeWeightedOptions", "DecayRate", "a ZeroAlloc [GreaterThanOrEqualTo] attribute in a [Validate] class")]
     [InlineData("RetrievalOptions", "RedundancyThreshold", "a ZeroAlloc [InclusiveBetween] attribute in a [Validate] record")]
+    [InlineData("TimeWeightedOptions", "HalfLife", "a ZeroAlloc [Must] attribute whose predicate compares the value")]
     [InlineData("MultiQueryOptions", "VariantCount", "a member-access comparison in UseMultiQueryRetrieval (RagBuilderExtensions)")]
     [InlineData("CostBudgetOptions", "InputPricePerMTokens", "a ThrowIf* helper naming the property")]
     [InlineData("ShadowPipelineOptions", "SampleRate", "a self-validating setter whose throw message uses nameof")]
@@ -405,7 +407,7 @@ public sealed partial class DocumentedConstraintGuardTests
 
     /// <summary>
     /// Decides whether anything detectably enforces the property's documented constraint. The
-    /// five accepted shapes are pinned by <see cref="TheScanSeesEveryShapeEnforcementTakes"/>;
+    /// six accepted shapes are pinned by <see cref="TheScanSeesEveryShapeEnforcementTakes"/>;
     /// see the type remarks for what none of them can catch.
     /// </summary>
     /// <param name="property">The constrained property.</param>
@@ -466,7 +468,9 @@ public sealed partial class DocumentedConstraintGuardTests
     private static bool HasValidationAttribute(
         ConstrainedProperty property, IReadOnlyList<(string RelativePath, string Text)> sources)
     {
-        if (!ValidationAttribute().IsMatch(property.Declaration))
+        var isNumeric = ValidationAttribute().IsMatch(property.Declaration);
+        var predicate = MustPredicate().Match(property.Declaration);
+        if (!isNumeric && !predicate.Success)
         {
             return false;
         }
@@ -475,12 +479,31 @@ public sealed partial class DocumentedConstraintGuardTests
         {
             if (string.Equals(relativePath, property.RelativePath, StringComparison.Ordinal))
             {
-                return text.Contains("[Validate]", StringComparison.Ordinal);
+                return text.Contains("[Validate]", StringComparison.Ordinal) &&
+                    (isNumeric || PredicateCompares(predicate.Groups["name"].Value, text));
             }
         }
 
         return false;
     }
+
+    /// <summary>
+    /// Whether the expression-bodied predicate of a <c>[Must]</c> compares something. One that only asks
+    /// for a finite or a defined value enforces no bound, so it earns nothing.
+    /// </summary>
+    /// <param name="predicate">The predicate's name.</param>
+    /// <param name="text">The declaring file, comments stripped.</param>
+    /// <returns>Whether its body holds a <c>&lt;</c> or <c>&gt;</c> comparison.</returns>
+    private static bool PredicateCompares(string predicate, string text) =>
+        new Regex(
+            @"\bbool\s+" + Regex.Escape(predicate) + @"\([^)]*\)\s*=>[^;]*\s(?:<=|>=|<|>)\s",
+            RegexOptions.None, MatchTimeout).IsMatch(text);
+
+    /// <summary>Matches a ZeroAlloc <c>[Must]</c> on a declaration and captures its predicate.</summary>
+    /// <returns>The compiled matcher.</returns>
+    [GeneratedRegex(
+        @"\[Must\(\s*nameof\((?<name>\w+)\)", RegexOptions.ExplicitCapture, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex MustPredicate();
 
     /// <summary>Matches a property declaration line and captures the property name.</summary>
     /// <remarks>
