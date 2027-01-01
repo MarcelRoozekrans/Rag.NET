@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.18.1](https://github.com/MarcelRoozekrans/Rag.NET/compare/v3.18.0...v3.18.1) (2027-01-01)
+
+
+### Bug Fixes
+
+* **deps:** update dependency numpy to v2.6.0 ([#1402](https://github.com/MarcelRoozekrans/Rag.NET/issues/1402)) ([40ef6c5](https://github.com/MarcelRoozekrans/Rag.NET/commit/40ef6c59d4f4f8a04f60e50f6367abf53989df0a))
+
 ## [3.18.0](https://github.com/MarcelRoozekrans/Rag.NET/compare/v3.17.0...v3.18.0) (2026-12-30)
 
 
