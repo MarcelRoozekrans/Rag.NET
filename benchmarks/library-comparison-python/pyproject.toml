@@ -20,7 +20,7 @@ dependencies = [
     "langchain-core==1.9.7",
     "langchain-text-splitters==1.2.0",
     "llama-index-core==0.14.26",
-    "numpy==2.5.5",
+    "numpy==2.6.0",
     "onnxruntime==1.32.0",
     "tokenizers==1.0.1",
 ]
