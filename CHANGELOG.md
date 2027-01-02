@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.18.3](https://github.com/MarcelRoozekrans/Rag.NET/compare/v3.18.2...v3.18.3) (2027-01-02)
+
+
+### Bug Fixes
+
+* **deps:** update dependency pillow to v13.1.0 [security] ([#1408](https://github.com/MarcelRoozekrans/Rag.NET/issues/1408)) ([b55bc68](https://github.com/MarcelRoozekrans/Rag.NET/commit/b55bc6807eadc9b1d487cee4711fb8e342f63b9c))
+
 ## [3.18.2](https://github.com/MarcelRoozekrans/Rag.NET/compare/v3.18.1...v3.18.2) (2027-01-01)
 
 
